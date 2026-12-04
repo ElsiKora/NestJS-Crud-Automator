@@ -380,7 +380,7 @@ Limits:
 
 - A handler can finish after `app.close()` when its client disconnected during the request or the adapter uses `new FastifyAdapter({ forceCloseConnections: true })`. Its connection no longer holds the server open, so subscribers can be removed while it runs, and hooks it reaches after that, such as after-subscribers, are silently skipped. Automator does not track running requests.
 - Two applications alive at the same time in one process still share the registry. Until one of them closes, a matching operation in either application runs the subscribers of both.
-- Removal runs only when close reaches `onApplicationShutdown`. Subscribers can stay registered if another provider's hook throws during close, or if `TestingModule.init()` fails during bootstrap after discovery has run.
+- Removal runs only when close reaches `onApplicationShutdown`. Subscribers can stay registered if another provider's hook throws during close, or if `TestingModule.init()` fails after discovery has run and the application is never closed; `close()` after a failed `init()` still removes them.
 
 ### Migration Notes
 

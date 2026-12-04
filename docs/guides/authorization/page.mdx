@@ -451,7 +451,7 @@ Use the narrower methods when the backing change is scoped to one cache family: 
 - A process that builds several applications one after another, such as an e2e fixture, authorizes each application with its own policies only. Close each application; do not call `ApiAuthorizationPolicyRegistry.clear()` between them.
 - Policies of other applications that are still alive stay registered. Two applications alive at the same time in one process share the registry, so the policies of both decide for an entity they share.
 - Nest closes the HTTP server before this hook, so a request whose connection stays open until its response is still authorized with its application's policies. A handler whose client disconnected, or one running under `FastifyAdapter({ forceCloseConnections: true })`, can outlive the removal; an authorization check it runs afterwards finds none of its application's policies.
-- Removal runs only when close reaches `onApplicationShutdown`. Policies stay registered if another provider's hook throws during close, or if `TestingModule.init()` fails during bootstrap after discovery has run.
+- Removal runs only when close reaches `onApplicationShutdown`. Policies stay registered if another provider's hook throws during close, or if `TestingModule.init()` fails after discovery has run and the application is never closed; `close()` after a failed `init()` still removes them.
 
 Before 5.4.1, a closed application's policies stayed registered and kept deciding for the next application in the same process.
 

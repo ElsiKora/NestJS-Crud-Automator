@@ -69,13 +69,13 @@ UPDATE exposes a detached, top-level frozen shallow `context.DATA.currentEntity`
 
 The server close does not wait for handlers. A handler whose client disconnected, or one running under `FastifyAdapter({ forceCloseConnections: true })`, can finish after `app.close()` and silently skip its remaining subscribers, such as after-subscribers. Automator does not track running requests.
 
-Two applications alive at the same time in one process still share the registry: until one closes, a matching operation in either runs the subscribers of both. Subscribers can also stay registered if another provider's hook throws during close or `TestingModule.init()` fails during bootstrap.
+Two applications alive at the same time in one process still share the registry: until one closes, a matching operation in either runs the subscribers of both. Subscribers can also stay registered if another provider's hook throws during close, or if `TestingModule.init()` fails after discovery has run and the application is never closed; `close()` after a failed `init()` still removes them.
 
 Do not call services that need subscribers from another provider's `onApplicationShutdown`, such as an audit write or outbox flush. Nest runs this hook by module depth, shallower first, and at the same depth a later import runs first, so whether subscribers are still registered depends on `imports` order. Use `beforeApplicationShutdown`.
 
 ## Policy Registry Lifetime
 
-`apiAuthorizationPolicyRegistry` is process-wide too. `ApiAuthorizationModule` removes exactly the policy registrations an application made, with the rules they cached, in `onApplicationShutdown`; policies of other, still-live applications stay. Do not call `ApiAuthorizationPolicyRegistry.clear()` between sequential applications and do not add a manual unregister: close each application. Two applications alive at the same time in one process share the registry, so the policies of both decide for an entity they share. Policies stay registered if another provider's hook throws during close or `TestingModule.init()` fails during bootstrap.
+`apiAuthorizationPolicyRegistry` is process-wide too. `ApiAuthorizationModule` removes exactly the policy registrations an application made, with the rules they cached, in `onApplicationShutdown`; policies of other, still-live applications stay. Do not call `ApiAuthorizationPolicyRegistry.clear()` between sequential applications and do not add a manual unregister: close each application. Two applications alive at the same time in one process share the registry, so the policies of both decide for an entity they share. Policies stay registered if another provider's hook throws during close, or if `TestingModule.init()` fails after discovery has run and the application is never closed; `close()` after a failed `init()` still removes them.
 
 ## Principal-Dependent Guards Before Authentication
 
