@@ -20,6 +20,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { MethodController, MethodEmailPayloadDto, MethodEmailResponseDto, MethodEntity, MethodPhonePayloadDto, MethodPhoneResponseDto } from "./method/fixture";
 
+class MethodPayloadLazyResponseDto {}
+
 const createMetadata = (overrides: Partial<IApiRouteMetadata<MethodEntity>> = {}): IApiRouteMetadata<MethodEntity> => ({
 	documentation: {
 		summary: "Create method entity",
@@ -292,6 +294,70 @@ describe("ApiMethod", () => {
 
 		expect(readApiResponses()[HttpStatus.NO_CONTENT]).toEqual(expect.objectContaining({ description: "Success" }));
 		expect(readApiResponses()[HttpStatus.NO_CONTENT]).not.toHaveProperty("content");
+	});
+
+	it("documents every other 2xx response under the configured media types, and keeps a 204, own content and errors as declared", () => {
+		applyDecorator(
+			ApiMethod({
+				metadata: createMetadata({
+					documentation: {
+						response: {
+							mediaTypes: ["application/vnd.casino+json"],
+							statuses: [
+								{ description: "Accepted", status: HttpStatus.ACCEPTED, type: MethodPhoneResponseDto },
+								{ description: "Accepted elsewhere", status: HttpStatus.NON_AUTHORITATIVE_INFORMATION, type: (): typeof MethodPayloadLazyResponseDto => MethodPayloadLazyResponseDto },
+								{ description: "Accepted as text", status: HttpStatus.PARTIAL_CONTENT, type: String },
+								{ description: "Done", status: HttpStatus.NO_CONTENT, type: MethodPhoneResponseDto },
+								{ content: { "application/pdf": { schema: { format: "binary", type: "string" } } }, description: "Receipt", status: HttpStatus.CREATED },
+								{ description: "Missing", status: HttpStatus.NOT_FOUND, type: MethodPhoneResponseDto },
+							],
+						},
+					},
+					response: { status: HttpStatus.OK, type: MethodEmailResponseDto },
+				}),
+			}),
+		);
+
+		const responses: Record<string, Record<string, unknown>> = readApiResponses();
+
+		expect(responses[HttpStatus.OK]).toEqual(expect.objectContaining({ content: { "application/vnd.casino+json": { schema: { $ref: "#/components/schemas/MethodEmailResponseDto" } } } }));
+		expect(responses[HttpStatus.ACCEPTED]).toEqual(expect.objectContaining({ content: { "application/vnd.casino+json": { schema: { $ref: "#/components/schemas/MethodPhoneResponseDto" } } }, description: "Accepted" }));
+		expect(responses[HttpStatus.ACCEPTED]?.type).toBeUndefined();
+		expect(responses[HttpStatus.NON_AUTHORITATIVE_INFORMATION]).toEqual(expect.objectContaining({ content: { "application/vnd.casino+json": { schema: { $ref: "#/components/schemas/MethodPayloadLazyResponseDto" } } } }));
+		expect(responses[HttpStatus.PARTIAL_CONTENT]).toEqual(expect.objectContaining({ content: { "application/vnd.casino+json": { schema: { type: "string" } } } }));
+		expect(responses[HttpStatus.NO_CONTENT]).not.toHaveProperty("content");
+		expect(responses[HttpStatus.NO_CONTENT]?.type).toBeUndefined();
+		expect(responses[HttpStatus.CREATED]).toEqual(expect.objectContaining({ content: { "application/pdf": { schema: { format: "binary", type: "string" } } } }));
+		expect(responses[HttpStatus.NOT_FOUND]).not.toHaveProperty("content");
+		expect(responses[HttpStatus.NOT_FOUND]?.type).toBe(MethodPhoneResponseDto);
+		expect(readHandlerMetadata<Array<unknown>>(SWAGGER_TEST_METADATA_CONSTANT.EXTRA_MODELS)).toEqual(expect.arrayContaining([MethodEmailResponseDto, MethodPhoneResponseDto, MethodPayloadLazyResponseDto]));
+	});
+
+	it("fails when a documented 2xx response declares a standardSchema under the configured media types, naming the route", () => {
+		expect(() => {
+			applyDecorator(
+				ApiMethod({
+					metadata: createMetadata({
+						documentation: { response: { mediaTypes: ["text/csv"], statuses: [{ description: "Accepted", standardSchema: { "~standard": { validate: (): object => ({}), vendor: "test", version: 1 } } as never, status: HttpStatus.ACCEPTED }] } },
+						response: { status: HttpStatus.OK, type: MethodEmailResponseDto },
+					}),
+				}),
+			);
+		}).toThrow("ApiMethod error: Route MethodController.handler documents a 202 response with a standardSchema");
+	});
+
+	it("keeps documented 2xx responses as declared on a route without configured media types", () => {
+		applyDecorator(
+			ApiMethod({
+				metadata: createMetadata({
+					documentation: { response: { statuses: [{ description: "Accepted", status: HttpStatus.ACCEPTED, type: MethodPhoneResponseDto }] } },
+					response: { status: HttpStatus.OK, type: MethodEmailResponseDto },
+				}),
+			}),
+		);
+
+		expect(readApiResponses()[HttpStatus.ACCEPTED]).not.toHaveProperty("content");
+		expect(readApiResponses()[HttpStatus.ACCEPTED]?.type).toBe(MethodPhoneResponseDto);
 	});
 
 	it("writes no-content success response headers into swagger metadata", () => {

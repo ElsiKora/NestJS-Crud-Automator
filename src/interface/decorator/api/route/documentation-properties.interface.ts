@@ -1,4 +1,5 @@
-import type { ApiHeaderOptions, ApiResponseOptions } from "@nestjs/swagger";
+import type { ApiHeaderOptions } from "@nestjs/swagger";
+import type { TApiRouteDocumentedResponse } from "@type/decorator/api/route";
 
 export interface IApiRouteDocumentationProperties {
 	description?: string;
@@ -9,7 +10,7 @@ export interface IApiRouteDocumentationProperties {
 	};
 	response?: {
 		mediaTypes?: Array<string>;
-		statuses?: Array<{ status: NonNullable<ApiResponseOptions["status"]> } & ApiResponseOptions>;
+		statuses?: Array<TApiRouteDocumentedResponse>;
 	};
 	summary?: string;
 }

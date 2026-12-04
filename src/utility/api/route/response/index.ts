@@ -1,3 +1,4 @@
-export { ApiRouteBuildBuiltInResponseOpenApiSchema } from "./build-built-in-open-api-schema.utility";
+export * from "./build";
 export { ApiRouteProjectRelationResponse } from "./project-relation.utility";
+export { ApiRouteResolveLazyResponseType } from "./resolve-lazy-type.utility";
 export { ApiRouteSerializeResponse } from "./serialize.utility";

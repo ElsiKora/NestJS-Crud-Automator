@@ -130,6 +130,16 @@ class SwaggerSessionResponseDto {
 	public sessionToken!: string;
 }
 
+class SwaggerExecutionPendingDto {
+	@ApiProperty()
+	public executionId!: string;
+}
+
+class SwaggerExecutionRedirectedDto {
+	@ApiProperty()
+	public provider!: string;
+}
+
 class SwaggerNestedEmailPayloadDto {
 	@ApiProperty()
 	public channel!: string;
@@ -482,6 +492,37 @@ class SwaggerDocumentationController {
 	}
 
 	@ApiRouteCustom<SwaggerEntity>({
+		documentation: {
+			response: {
+				mediaTypes: ["application/vnd.casino+json", "text/plain"],
+				statuses: [
+					{ description: "Execution accepted", status: HttpStatus.ACCEPTED, type: SwaggerExecutionPendingDto },
+					{ description: "Execution redirected", status: HttpStatus.NON_AUTHORITATIVE_INFORMATION, type: (): typeof SwaggerExecutionRedirectedDto => SwaggerExecutionRedirectedDto },
+					{ description: "Execution progress", status: HttpStatus.PARTIAL_CONTENT, type: String },
+					{ description: "Execution skipped", status: HttpStatus.NO_CONTENT },
+					{ content: { "application/pdf": { schema: { format: "binary", type: "string" } } }, description: "Execution receipt", status: HttpStatus.CREATED },
+					{ description: "Execution unknown", status: HttpStatus.NOT_FOUND },
+				],
+			},
+		},
+		resource: {
+			action: "swagger.execute",
+			entity: SwaggerEntity,
+		},
+		response: {
+			status: HttpStatus.OK,
+			type: SwaggerSessionResponseDto,
+		},
+		route: {
+			method: RequestMethod.POST,
+			path: "execute",
+		},
+	})
+	public execute(): SwaggerSessionResponseDto {
+		return { mode: "session", sessionToken: "token" };
+	}
+
+	@ApiRouteCustom<SwaggerEntity>({
 		dto: {
 			[EApiDtoType.BODY]: SwaggerNestedDiscriminatorBodyDto,
 		},
@@ -717,6 +758,67 @@ describe("Swagger request DTO documentation (E2E)", () => {
 				expect(responses[status], status).toEqual({ content: { "application/json": { schema: { $ref: expect.stringMatching(/^#\/components\/schemas\/Exception/u) } } }, description: expect.any(String) });
 			}
 		}
+	});
+
+	it("documents every other 2xx response of a route under its configured media types, a 204 without content, and own content as declared", () => {
+		const responses: Record<string, unknown> = getOperation("/swagger/execute").responses as Record<string, unknown>;
+
+		expect(responses["200"]).toEqual({
+			content: {
+				"application/vnd.casino+json": { schema: { $ref: "#/components/schemas/SwaggerSessionResponseDto" } },
+				"text/plain": { schema: { $ref: "#/components/schemas/SwaggerSessionResponseDto" } },
+			},
+			description: "Success",
+		});
+		expect(responses["202"]).toEqual({
+			content: {
+				"application/vnd.casino+json": { schema: { $ref: "#/components/schemas/SwaggerExecutionPendingDto" } },
+				"text/plain": { schema: { $ref: "#/components/schemas/SwaggerExecutionPendingDto" } },
+			},
+			description: "Execution accepted",
+		});
+		// A lazy type resolves to its class, which the document registers as a component.
+		expect(responses["203"]).toEqual({
+			content: {
+				"application/vnd.casino+json": { schema: { $ref: "#/components/schemas/SwaggerExecutionRedirectedDto" } },
+				"text/plain": { schema: { $ref: "#/components/schemas/SwaggerExecutionRedirectedDto" } },
+			},
+			description: "Execution redirected",
+		});
+		expect(document.components?.schemas).toHaveProperty("SwaggerExecutionRedirectedDto");
+		expect(responses["206"]).toEqual({ content: { "application/vnd.casino+json": { schema: { type: "string" } }, "text/plain": { schema: { type: "string" } } }, description: "Execution progress" });
+		expect(responses["204"]).toEqual({ description: "Execution skipped" });
+		expect(responses["201"]).toEqual({ content: { "application/pdf": { schema: { format: "binary", type: "string" } } }, description: "Execution receipt" });
+		expect(responses["404"]).toEqual({ description: "Execution unknown" });
+		expect(document.components?.schemas).toHaveProperty("SwaggerExecutionPendingDto");
+
+		for (const status of Object.keys(responses).filter((key: string): boolean => Number(key) >= HttpStatus.BAD_REQUEST && key !== "404")) {
+			expect(responses[status], status).toEqual({ content: { "application/json": { schema: { $ref: expect.stringMatching(/^#\/components\/schemas\/Exception/u) } } }, description: expect.any(String) });
+		}
+	});
+
+	it("fails at startup when a documented 2xx response declares a standardSchema under the route media types", () => {
+		expect(() => {
+			@Controller("swagger-standard-schema")
+			class SwaggerStandardSchemaController {
+				@ApiRouteCustom<SwaggerEntity>({
+					documentation: {
+						response: {
+							mediaTypes: ["text/plain"],
+							statuses: [{ description: "Execution accepted", standardSchema: { "~standard": { validate: (): object => ({}), vendor: "test", version: 1 } } as never, status: HttpStatus.ACCEPTED }],
+						},
+					},
+					resource: { action: "swagger.standardSchema", entity: SwaggerEntity },
+					response: { status: HttpStatus.OK, type: SwaggerSessionResponseDto },
+					route: { method: RequestMethod.POST, path: "execute" },
+				})
+				public execute(): SwaggerSessionResponseDto {
+					return { mode: "session", sessionToken: "token" };
+				}
+			}
+
+			return SwaggerStandardSchemaController;
+		}).toThrow("ApiMethod error: Route SwaggerStandardSchemaController.execute documents a 202 response with a standardSchema, which Swagger documents only as application/json, while documentation.response.mediaTypes sets text/plain: give the entry a type or a schema, or its own content");
 	});
 
 	it("generates pluralized documentation for generated CRUD routes", () => {

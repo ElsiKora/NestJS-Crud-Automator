@@ -1,6 +1,7 @@
 import type { IApiBaseEntity } from "@interface/api-base-entity.interface";
 import type { IApiMethodProperties } from "@interface/decorator/api";
 import type { IApiRouteSecurityRequirement } from "@interface/decorator/api/route";
+import type { IApiRouteResponseDocumentedSuccess, IApiRouteResponseOpenApiSchema } from "@interface/utility";
 import type { CanActivate, Type } from "@nestjs/common";
 import type { TSwaggerReferenceObject, TSwaggerSchemaObject, TSwaggerSecurityRequirementObject } from "@type/swagger";
 
@@ -13,11 +14,11 @@ import { FormBodyInterceptor } from "@interceptor/form-body.interceptor";
 import { RequestBodyShapeInterceptor } from "@interceptor/request-body-shape.interceptor";
 import { UuidCanonicalInterceptor } from "@interceptor/uuid-canonical.interceptor";
 import { applyDecorators, Delete, Get, HttpCode, HttpStatus, Patch, Post, Put, RequestMethod, SetMetadata, UseGuards, UseInterceptors } from "@nestjs/common";
-import { ApiConsumes, ApiExtraModels, ApiHeaders, ApiOperation, ApiResponse, ApiSecurity, getSchemaPath } from "@nestjs/swagger";
+import { ApiConsumes, ApiExtraModels, ApiHeaders, ApiOperation, ApiResponse, ApiSecurity } from "@nestjs/swagger";
 import { Throttle } from "@nestjs/throttler";
 import { ApiRouteBuildDiscriminatedDtoOpenApiSchema } from "@utility/api/route/discriminator";
 import { ApiRouteCollectDtoWithRegisteredChildren } from "@utility/api/route/dto-collect-with-registered-children.utility";
-import { ApiRouteBuildBuiltInResponseOpenApiSchema } from "@utility/api/route/response";
+import { ApiRouteBuildDocumentedSuccessResponse, ApiRouteBuildTypeResponseOpenApiSchema } from "@utility/api/route/response";
 import { DtoGenerateException } from "@utility/dto/generate/exception.utility";
 import { ErrorException } from "@utility/error/exception.utility";
 
@@ -99,15 +100,14 @@ export function ApiMethod<E extends IApiBaseEntity>(options: IApiMethodPropertie
 	if (successMediaTypes.length > 0) {
 		// Swagger applies `ApiProduces` to every response of the operation, so the configured media types describe the success response through its own content, and the error responses keep the JSON the package sends.
 		// A built-in type is documented inline as Swagger documents it for `ApiResponse({ type })`; only a class DTO becomes a component reference.
-		if (successType) {
-			const builtInSchema: TSwaggerSchemaObject | undefined = ApiRouteBuildBuiltInResponseOpenApiSchema(successType);
+		const typeSchema: IApiRouteResponseOpenApiSchema | undefined = ApiRouteBuildTypeResponseOpenApiSchema(successType);
 
-			if (builtInSchema) {
-				successSchema = builtInSchema;
-			} else {
-				successResponseDecorators.push(ApiExtraModels(successType));
-				successSchema = { $ref: getSchemaPath(successType) };
-			}
+		if (typeSchema?.model) {
+			successResponseDecorators.push(ApiExtraModels(typeSchema.model));
+		}
+
+		if (typeSchema) {
+			successSchema = typeSchema.schema;
 		}
 
 		const mediaTypeObject: { schema?: TSwaggerReferenceObject | TSwaggerSchemaObject } = successSchema ? { schema: successSchema } : {};
@@ -158,10 +158,6 @@ export function ApiMethod<E extends IApiBaseEntity>(options: IApiMethodPropertie
 
 	if (metadata.documentation?.request?.mediaTypes?.length) {
 		decorators.push(ApiConsumes(...metadata.documentation.request.mediaTypes));
-	}
-
-	for (const response of metadata.documentation?.response?.statuses ?? []) {
-		decorators.push(ApiResponse({ ...response }));
 	}
 
 	if (metadata.throttling?.default) {
@@ -307,7 +303,23 @@ export function ApiMethod<E extends IApiBaseEntity>(options: IApiMethodPropertie
 	const authenticationGuards: Array<Type<CanActivate>> = metadata.security?.authentication?.guard ? [metadata.security.authentication.guard] : [];
 	decorators.push(UseGuards(...beforeAuthenticationGuards, ...authenticationGuards, ...afterAuthenticationGuards, ApiAuthorizationGuard, ...afterAuthorizationGuards), UseInterceptors(RequestBodyShapeInterceptor, FormBodyInterceptor, UuidCanonicalInterceptor, ...(options.execution?.interceptors ?? [])));
 
-	return applyDecorators(...decorators);
+	return function (target: object, propertyKey: string | symbol, descriptor: PropertyDescriptor): void {
+		const routeDecorators: Array<MethodDecorator> = [...decorators];
+
+		// Every other 2xx response the route documents shares the media types of the success response; `ApiRouteBuildDocumentedSuccessResponse` leaves a 204, a response with its own content, and the error responses as declared.
+		// They join after the success response, so a status the success response also declares merges into it; the error responses skip documented statuses.
+		for (const response of metadata.documentation?.response?.statuses ?? []) {
+			const documentedResponse: IApiRouteResponseDocumentedSuccess = ApiRouteBuildDocumentedSuccessResponse(response, successMediaTypes, `${target.constructor.name}.${String(propertyKey)}`);
+
+			if (documentedResponse.models.length > 0) {
+				routeDecorators.push(ApiExtraModels(...documentedResponse.models));
+			}
+
+			routeDecorators.push(ApiResponse(documentedResponse.response));
+		}
+
+		applyDecorators(...routeDecorators)(target, propertyKey, descriptor);
+	};
 }
 
 /**
