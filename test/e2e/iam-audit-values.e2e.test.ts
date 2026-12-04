@@ -120,7 +120,7 @@ describe.each<{ database: TE2eIamAuditDatabase; databaseName: string }>([
 		}
 
 		if (mysqlContainer) {
-			return { database: mysqlContainer.getDatabase(), dropSchema: true, entities, host: mysqlContainer.getHost(), password: mysqlContainer.getUserPassword(), port: mysqlContainer.getPort(), synchronize: true, type: "mysql", username: mysqlContainer.getUsername() };
+			return { database: mysqlContainer.getDatabase(), dropSchema: true, entities, extra: { allowPublicKeyRetrieval: true }, host: mysqlContainer.getHost(), password: mysqlContainer.getUserPassword(), port: mysqlContainer.getPort(), synchronize: true, type: "mysql", username: mysqlContainer.getUsername() };
 		}
 
 		if (postgresContainer) {

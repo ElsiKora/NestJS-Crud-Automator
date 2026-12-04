@@ -176,7 +176,7 @@ const DRIVERS: Array<IDriver> = [
 		start: async () => {
 			const container = await new MySqlContainer("mysql:8.4").start();
 
-			return { container, options: { database: container.getDatabase(), host: container.getHost(), password: container.getUserPassword(), port: container.getPort(), type: "mysql", username: container.getUsername() } };
+			return { container, options: { database: container.getDatabase(), extra: { allowPublicKeyRetrieval: true }, host: container.getHost(), password: container.getUserPassword(), port: container.getPort(), type: "mysql", username: container.getUsername() } };
 		},
 	},
 ];

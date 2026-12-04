@@ -171,7 +171,12 @@ describe.each(DRIVERS)("Generated CREATE concurrency conflict on $name (E2E)", (
 
 		@Module({
 			controllers: [OpenRaceItemController, ScopedRaceItemController],
-			imports: [TypeOrmModule.forRoot({ ...started.options, dropSchema: true, entities: [RaceItemEntity], extra: driver.name === "postgres" ? { max: RACE_SIZE * 2 } : { connectionLimit: RACE_SIZE * 2 }, logging: false, synchronize: true } as never), TypeOrmModule.forFeature([RaceItemEntity]), ApiAuthorizationModule.forRoot({ principalResolver: { resolve: (user: unknown) => AuthorizationResolveDefaultPrincipal(user as never) } } as never), ApiSubscriberModule],
+			imports: [
+				TypeOrmModule.forRoot({ ...started.options, dropSchema: true, entities: [RaceItemEntity], extra: driver.name === "postgres" ? { max: RACE_SIZE * 2 } : { connectionLimit: RACE_SIZE * 2, ...(driver.name === "mysql" ? { allowPublicKeyRetrieval: true } : {}) }, logging: false, synchronize: true } as never),
+				TypeOrmModule.forFeature([RaceItemEntity]),
+				ApiAuthorizationModule.forRoot({ principalResolver: { resolve: (user: unknown) => AuthorizationResolveDefaultPrincipal(user as never) } } as never),
+				ApiSubscriberModule,
+			],
 			providers: [RaceAuthGuard, RaceItemPolicy, RaceItemService],
 		})
 		class RaceModule {}

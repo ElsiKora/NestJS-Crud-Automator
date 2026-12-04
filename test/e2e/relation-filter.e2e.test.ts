@@ -190,7 +190,7 @@ describe.each<{ database: TDatabase }>([{ database: "sqlite" }, { database: "pos
 		}
 
 		if (mysqlContainer) {
-			return { database: mysqlContainer.getDatabase(), dropSchema: true, entities: RELATION_FILTER_ENTITIES, host: mysqlContainer.getHost(), password: mysqlContainer.getUserPassword(), port: mysqlContainer.getPort(), synchronize: true, type: "mysql", username: mysqlContainer.getUsername() };
+			return { database: mysqlContainer.getDatabase(), dropSchema: true, entities: RELATION_FILTER_ENTITIES, extra: { allowPublicKeyRetrieval: true }, host: mysqlContainer.getHost(), password: mysqlContainer.getUserPassword(), port: mysqlContainer.getPort(), synchronize: true, type: "mysql", username: mysqlContainer.getUsername() };
 		}
 
 		if (postgresContainer) {

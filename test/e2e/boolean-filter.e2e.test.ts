@@ -65,7 +65,7 @@ async function startDatabase(database: TDatabase): Promise<{ options: (extra: Re
 		const container: StartedMySqlContainer = await new MySqlContainer("mysql:8.4").start();
 
 		return {
-			options: (extra: Record<string, unknown>) => ({ ...extra, database: container.getDatabase(), dropSchema: true, host: container.getHost(), password: container.getUserPassword(), port: container.getPort(), synchronize: true, type: "mysql", username: container.getUsername() }) as TypeOrmModuleOptions,
+			options: (extra: Record<string, unknown>) => ({ ...extra, database: container.getDatabase(), dropSchema: true, extra: { allowPublicKeyRetrieval: true }, host: container.getHost(), password: container.getUserPassword(), port: container.getPort(), synchronize: true, type: "mysql", username: container.getUsername() }) as TypeOrmModuleOptions,
 			stop: async () => void (await container.stop()),
 		};
 	}

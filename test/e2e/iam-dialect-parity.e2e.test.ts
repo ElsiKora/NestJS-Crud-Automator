@@ -158,7 +158,7 @@ describe.each<{ database: TDatabase; databaseName: string; dialect: EApiAuthoriz
 		}
 
 		if (mysqlContainer) {
-			return { database: mysqlContainer.getDatabase(), dropSchema: true, entities, host: mysqlContainer.getHost(), password: mysqlContainer.getUserPassword(), port: mysqlContainer.getPort(), synchronize: true, type: "mysql", username: mysqlContainer.getUsername() };
+			return { database: mysqlContainer.getDatabase(), dropSchema: true, entities, extra: { allowPublicKeyRetrieval: true }, host: mysqlContainer.getHost(), password: mysqlContainer.getUserPassword(), port: mysqlContainer.getPort(), synchronize: true, type: "mysql", username: mysqlContainer.getUsername() };
 		}
 
 		if (postgresContainer) {

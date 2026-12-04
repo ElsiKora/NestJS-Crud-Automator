@@ -134,7 +134,7 @@ describe.each<{ database: TE2eIamPathDatabase; databaseName: string }>([
 		}
 
 		if (mysqlContainer) {
-			return { ...schema, database: mysqlContainer.getDatabase(), host: mysqlContainer.getHost(), password: mysqlContainer.getRootPassword(), port: mysqlContainer.getPort(), type: "mysql", username: "root" };
+			return { ...schema, database: mysqlContainer.getDatabase(), extra: { allowPublicKeyRetrieval: true }, host: mysqlContainer.getHost(), password: mysqlContainer.getRootPassword(), port: mysqlContainer.getPort(), type: "mysql", username: "root" };
 		}
 
 		if (postgresContainer) {

@@ -71,7 +71,7 @@ function startMysqlFamily(image: string, type: "mariadb" | "mysql", environment:
 			.withStartupTimeout(CONTAINER_START_TIMEOUT)
 			.start();
 
-		return { container, options: { database: MYSQL_DATABASE, host: container.getHost(), password: MYSQL_PASSWORD, port: container.getMappedPort(MYSQL_PORT), type, username: "root" } as DataSourceOptions };
+		return { container, options: { database: MYSQL_DATABASE, ...(type === "mysql" ? { extra: { allowPublicKeyRetrieval: true } } : {}), host: container.getHost(), password: MYSQL_PASSWORD, port: container.getMappedPort(MYSQL_PORT), type, username: "root" } as DataSourceOptions };
 	};
 }
 

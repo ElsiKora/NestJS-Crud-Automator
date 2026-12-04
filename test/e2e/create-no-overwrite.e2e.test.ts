@@ -221,7 +221,7 @@ const DRIVERS: Array<IDriver> = [
 				.withStartupTimeout(180_000)
 				.start();
 
-			return { container, options: { database: MYSQL_DATABASE, extra: { connectionLimit: RACE_SIZE * 2 }, host: container.getHost(), password: MYSQL_PASSWORD, port: container.getMappedPort(MYSQL_PORT), type: "mysql", username: "root" } };
+			return { container, options: { database: MYSQL_DATABASE, extra: { allowPublicKeyRetrieval: true, connectionLimit: RACE_SIZE * 2 }, host: container.getHost(), password: MYSQL_PASSWORD, port: container.getMappedPort(MYSQL_PORT), type: "mysql", username: "root" } };
 		},
 	},
 ];

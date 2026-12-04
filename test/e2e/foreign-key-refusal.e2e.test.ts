@@ -280,7 +280,7 @@ describe.each<{ database: TDatabase; databaseName: string }>([
 		}
 
 		if (mysqlContainer) {
-			return { database: mysqlContainer.getDatabase(), dropSchema: true, entities: ENTITIES, host: mysqlContainer.getHost(), password: mysqlContainer.getUserPassword(), port: mysqlContainer.getPort(), synchronize: true, type: "mysql", username: mysqlContainer.getUsername() };
+			return { database: mysqlContainer.getDatabase(), dropSchema: true, entities: ENTITIES, extra: { allowPublicKeyRetrieval: true }, host: mysqlContainer.getHost(), password: mysqlContainer.getUserPassword(), port: mysqlContainer.getPort(), synchronize: true, type: "mysql", username: mysqlContainer.getUsername() };
 		}
 
 		if (postgresContainer) {

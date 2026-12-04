@@ -306,7 +306,7 @@ async function startDatabase(database: TDatabase): Promise<{ options: TypeOrmMod
 	if (database === "mysql") {
 		const container: StartedMySqlContainer = await new MySqlContainer("mysql:8.4").start();
 
-		return { options: { database: container.getDatabase(), host: container.getHost(), password: container.getUserPassword(), port: container.getPort(), type: "mysql", username: container.getUsername() }, stop: async () => void (await container.stop()) };
+		return { options: { database: container.getDatabase(), extra: { allowPublicKeyRetrieval: true }, host: container.getHost(), password: container.getUserPassword(), port: container.getPort(), type: "mysql", username: container.getUsername() }, stop: async () => void (await container.stop()) };
 	}
 
 	return { options: { database: ":memory:", type: "better-sqlite3" }, stop: async () => {} };
