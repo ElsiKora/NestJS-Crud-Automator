@@ -283,6 +283,31 @@ async onAfterErrorDelete(
 ): Promise<void> { /* ... */ }
 ```
 
+## Generated and Custom Routes
+
+A route subscriber filters by route type, not by how the route was declared. `routes: [EApiRouteType.CREATE]` runs on the generated CREATE route and on every `@ApiRouteCustom` route whose `route.type` is `EApiRouteType.CREATE`, with the same `onBeforeCreate`, `onAfterCreate` and error hooks. A custom route without `route.type` runs the `Custom` hooks (`onBeforeCustom`, `onAfterCustom`, `onBeforeErrorCustom`, `onAfterErrorCustom`) and matches only subscribers without a `routes` filter.
+
+The route action tells the two apart. A custom route always carries its `resource.action` (it is required) as `context.action` in every hook, before, after and error. A generated route never sets `context.action`. So an `actions` filter matches custom routes only, and a hook that must act on generated routes only returns early when `context.action` is set:
+
+```typescript filename="post-slug.subscriber.ts" copy
+@Injectable()
+@ApiRouteSubscriber({ entity: PostEntity, routes: [EApiRouteType.CREATE] })
+export class PostSlugSubscriber extends ApiRouteSubscriberBase<PostEntity> {
+	async onBeforeCreate(context: TApiSubscriberRouteBeforeCreateContext<PostEntity>): Promise<TApiSubscriberRouteBeforeCreateContext<PostEntity>["result"] | undefined> {
+		// A custom CREATE route, such as an import, carries its resource.action here; the generated CREATE route never does.
+		if (context.action !== undefined) {
+			return context.result;
+		}
+
+		context.result.body.slug = slugify(context.result.body.title);
+
+		return context.result;
+	}
+}
+```
+
+There is no separate selector for generated routes: `context.action === undefined` is the supported check.
+
 ## Accessing Request Data
 
 Route subscribers have different DATA types for before and after hooks:

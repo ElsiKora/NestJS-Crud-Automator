@@ -71,6 +71,10 @@ Do not expect PATCH to refuse a body member that is no column before the BEFORE 
 
 `EApiRouteSubscriberAuthorizationExpectation.REQUIRED` narrows before-route subscriber helper types only. It does not authenticate the request or run authorization by itself; the observed route must already guarantee auth through route security/runtime configuration.
 
+## Route Subscribers Assumed Generated-Only
+
+`@ApiRouteSubscriber({ routes: [EApiRouteType.CREATE] })` also runs on an `@ApiRouteCustom` route whose `route.type` is CREATE. Do not add a custom selector or inspect the path: a custom route always sets `context.action` to its `resource.action`, and a generated route never does, so return early when `context.action !== undefined` to keep a hook on generated routes.
+
 ## Subscriber Registry Lifetime
 
 `apiSubscriberRegistry` is process-wide. `ApiSubscriberModule` removes an application's subscribers in `onApplicationShutdown`, after the HTTP server closed, and `app.close()` runs that hook without `enableShutdownHooks()`. Do not add a reset, a manual unregister, or an `onModuleDestroy` removal for sequential applications; an application that is not closed keeps its subscribers registered.

@@ -17,14 +17,14 @@ Registers a class as a route-level subscriber for a specific entity. Subscribers
 
 ## Options
 
-| Option                      | Description                                                                                                                                  |
-| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `actions`                   | Optional custom route action filters. Use with `@ApiRouteCustom`/custom action names.                                                        |
-| `authorization.expectation` | Optional type-only route subscriber authorization expectation. `REQUIRED` narrows before-hook `authenticationRequest.authorizationDecision`. |
-| `controllers`               | Optional controller class/factory filters when the same entity is served by multiple controllers.                                            |
-| `entity`                    | Entity that the subscriber observes.                                                                                                         |
-| `priority`                  | Execution order (higher runs first). Defaults to `0`.                                                                                        |
-| `routes`                    | Optional generated CRUD route filters such as `EApiRouteType.CREATE` or `EApiRouteType.PARTIAL_UPDATE`.                                      |
+| Option                      | Description                                                                                                                                                                                                  |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `actions`                   | Optional route action filters. Only `@ApiRouteCustom` routes carry an action (their `resource.action`), so this filter never matches a generated route.                                                      |
+| `authorization.expectation` | Optional type-only route subscriber authorization expectation. `REQUIRED` narrows before-hook `authenticationRequest.authorizationDecision`.                                                                 |
+| `controllers`               | Optional controller class/factory filters when the same entity is served by multiple controllers.                                                                                                            |
+| `entity`                    | Entity that the subscriber observes.                                                                                                                                                                         |
+| `priority`                  | Execution order (higher runs first). Defaults to `0`.                                                                                                                                                        |
+| `routes`                    | Optional route type filters such as `EApiRouteType.CREATE` or `EApiRouteType.PARTIAL_UPDATE`. They match the generated route of that type and every `@ApiRouteCustom` route whose `route.type` is that type. |
 
 ## Usage steps
 
@@ -47,6 +47,21 @@ export class PostAuditSubscriber extends ApiRouteSubscriberBase<PostEntity> {
 		this.logger.log("Post created", context.result);
 		return context.result;
 	}
+}
+```
+
+### Generated routes only
+
+`routes` matches generated routes and custom routes of the same type alike. A custom route always sets `context.action` to its `resource.action` in every hook, and a generated route never sets it, so `context.action === undefined` is the supported way to act on generated routes only:
+
+```typescript
+async onBeforeCreate(context: TApiSubscriberRouteBeforeCreateContext<PostEntity>) {
+	if (context.action !== undefined) {
+		return context.result; // a custom CREATE route
+	}
+
+	// the generated CREATE route
+	return context.result;
 }
 ```
 

@@ -303,6 +303,17 @@ Route before create result shape:
 
 When a route subscriber only observes routes that guarantee authorization, use `EApiRouteSubscriberAuthorizationExpectation.REQUIRED` in both `@ApiRouteSubscriber({ authorization: { expectation } })` and the `ApiRouteSubscriberBase`/before-context generics. That narrows `context.result.authenticationRequest.authorizationDecision`; it does not add runtime guards.
 
+Route subscriber dispatch: `routes` filters by route type and matches the generated route and every `@ApiRouteCustom` route with that `route.type`; a custom route without `route.type` runs `on<Phase>Custom` hooks and matches only subscribers without `routes`. `context.action` (top level, not in `DATA`) is the custom route's required `resource.action` in before, after and error hooks; generated routes never set it. `actions` therefore matches custom routes only. To act on generated routes only:
+
+```ts
+async onBeforeCreate(context: TApiSubscriberRouteBeforeCreateContext<PostEntity>) {
+	if (context.action !== undefined) return context.result; // custom CREATE route
+
+	// generated CREATE route only
+	return context.result;
+}
+```
+
 Function before create result shape:
 
 ```ts
