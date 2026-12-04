@@ -1,5 +1,6 @@
 export default {
 	classes: "Classes",
+	constants: "Constants",
 	decorators: "Decorators",
 	enums: "Enums",
 	interceptors: "Interceptors",

@@ -1,0 +1,52 @@
+# Constants
+
+Constants exported from the package root.
+
+## Decorator Metadata Keys
+
+The public decorators store their options with `Reflect.defineMetadata` under these keys. Read them with `Reflect.getMetadata(key, target)` when your own code, such as a startup check or a custom discovery, needs to know how a class was decorated. Each key is a constant string; import the bag, not the string.
+
+```typescript
+import { CONTROLLER_API_DECORATOR_CONSTANT, SERVICE_API_DECORATOR_CONSTANT, SUBSCRIBER_API_DECORATOR_CONSTANT } from "@elsikora/nestjs-crud-automator";
+```
+
+### `CONTROLLER_API_DECORATOR_CONSTANT`
+
+| Key                                | Written by                   | Target                    | Value                          |
+| ---------------------------------- | ---------------------------- | ------------------------- | ------------------------------ |
+| `ENTITY_METADATA_KEY`              | `@ApiController`             | Controller class          | The entity class               |
+| `PROPERTIES_METADATA_KEY`          | `@ApiController`             | Controller class          | The `@ApiController` options   |
+| `GET_LIST_QUERY_PLAN_METADATA_KEY` | `@ApiController`             | Generated GET_LIST method | The list query plan (internal) |
+| `OBSERVABLE_METADATA_KEY`          | `@ApiControllerObservable()` | Controller class          | `true`                         |
+| `SECURABLE_METADATA_KEY`           | `@ApiControllerSecurable()`  | Controller class          | `true`                         |
+
+The bag also carries `RESERVED_METHOD_PREFIX`, the prefix of generated route method names.
+
+### `SUBSCRIBER_API_DECORATOR_CONSTANT`
+
+| Key                     | Written by               | Target           | Value                                            |
+| ----------------------- | ------------------------ | ---------------- | ------------------------------------------------ |
+| `FUNCTION_METADATA_KEY` | `@ApiFunctionSubscriber` | Subscriber class | The `IApiFunctionSubscriberProperties` passed in |
+| `ROUTE_METADATA_KEY`    | `@ApiRouteSubscriber`    | Subscriber class | The `IApiRouteSubscriberProperties` passed in    |
+
+`ApiSubscriberModule` registers a provider as a subscriber when its class carries one of these keys and extends the matching base class.
+
+### `SERVICE_API_DECORATOR_CONSTANT`
+
+| Key                       | Written by                | Target        | Value  |
+| ------------------------- | ------------------------- | ------------- | ------ |
+| `OBSERVABLE_METADATA_KEY` | `@ApiServiceObservable()` | Service class | `true` |
+
+Function subscribers run only for a service that carries this key.
+
+```typescript
+const isObservable: boolean = Reflect.getMetadata(SERVICE_API_DECORATOR_CONSTANT.OBSERVABLE_METADATA_KEY, PostService) === true;
+const subscriberOptions: IApiRouteSubscriberProperties<PostEntity> | undefined = Reflect.getMetadata(SUBSCRIBER_API_DECORATOR_CONSTANT.ROUTE_METADATA_KEY, PostRouteSubscriber);
+```
+
+Write these keys only through the decorators. Metadata set by hand is read the same way, but its shape is not checked.
+
+## Related resources
+
+- [Decorators](/docs/nestjs-crud-automator/api-reference/decorators)
+- [Subscriber System](/docs/nestjs-crud-automator/subscriber-system)
