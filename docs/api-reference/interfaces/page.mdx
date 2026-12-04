@@ -138,7 +138,7 @@ interface IApiControllerPropertiesPathScopeParameter<E> {
 }
 ```
 
-`parameters` is a non-empty array of `{ parameter, field }` mappings. With at least one generated route enabled, every `:parameter` of the controller path must appear exactly once, and wildcard and optional parameters fail at startup. Each `field` must be a different described direct scalar entity column. Unknown or duplicate parameters, duplicate fields, relations and objects are also rejected. A row parameter cannot share a name with a bound parameter.
+`parameters` is a non-empty array of `{ parameter, field }` mappings. With at least one generated route enabled, every `:parameter` of the controller path must appear exactly once, and wildcard and optional parameters fail at startup. Each `field` must be a different described direct scalar entity column. Unknown or duplicate parameters, duplicate fields, relations and objects are also rejected. Startup names the cause for a field it refuses: not a column of the entity (such as `owner.id`), a relation, no `@ApiPropertyDescribe` metadata, `isAutoDtoEnabled: false`, or a describe type of `object` or `relation`. `isAutoDtoEnabled: false` is refused on purpose: the generated route binds path fields through its generated PARAMETERS DTO, so disable such a field per route and DTO type in its describe `properties` instead. A row parameter cannot share a name with a bound parameter.
 
 Automator creates a route-scoped PARAMETERS DTO and OpenAPI metadata using each field's `ApiPropertyDescribe` metadata under the external path-parameter name. `pathScope` is mutually exclusive with a manual `dto[EApiDtoType.PARAMETERS]`; `autoDto[PARAMETERS]` validators remain available on the generated DTO.
 

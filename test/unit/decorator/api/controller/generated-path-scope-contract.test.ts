@@ -999,8 +999,8 @@ describe("generated path scope contract", () => {
 		["an inherited owner parameter omitted from the mapping", "tenant/:tenantId/brand/:brandAccountId/generated-read-contract", [{ field: "tenantId", parameter: "tenantId" }], "is not bound to an entity field for the generated get route"],
 		["a controller path parameter left unbound", "tenant/:tenantId/generated-read-contract/:id", [{ field: "tenantId", parameter: "tenantId" }], 'path parameter "id" is not bound to an entity field for the generated get route'],
 		["a scope parameter named like the row path", "tenant/:id/generated-read-contract", [{ field: "tenantId", parameter: "id" }], 'path parameter "id" conflicts with the row path of the generated get route'],
-		["a non-direct entity path", "tenant/:tenantId/generated-read-contract", [{ field: "owner.id", parameter: "tenantId" }], "described direct scalar entity field"],
-		["a non-scalar entity field", "tenant/:tenantId/generated-read-contract", [{ field: "owner", parameter: "tenantId" }], "described direct scalar entity field"],
+		["a non-direct entity path", "tenant/:tenantId/generated-read-contract", [{ field: "owner.id", parameter: "tenantId" }], 'path field "owner.id" is not a column of the controller entity'],
+		["a non-scalar entity field", "tenant/:tenantId/generated-read-contract", [{ field: "owner", parameter: "tenantId" }], 'path field "owner" is a relation, which a path parameter cannot bind'],
 		[
 			"duplicate parameter mappings",
 			"tenant/:tenantId/generated-read-contract",
@@ -1309,7 +1309,7 @@ describe("generated path scope contract", () => {
 			compileInvalidPathScopeConfiguration("internal/:internalSequence/generated-read-contract", {
 				parameters: [{ field: "internalSequence", parameter: "internalSequence" }],
 			});
-		}).toThrow('path field "internalSequence" must be a described direct scalar entity field');
+		}).toThrow('path field "internalSequence" sets isAutoDtoEnabled: false, which keeps it out of every generated DTO, but the generated get route binds path fields through its generated PARAMETERS DTO');
 	});
 
 	it("rejects GET_LIST PARAMETERS request configuration without pathScope", () => {

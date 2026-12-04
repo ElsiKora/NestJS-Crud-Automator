@@ -78,11 +78,14 @@ export class ApiControllerPathPlanCompiler {
 
 		for (const mapping of [...pathPlan.scopeParameters, ...rowMappings]) {
 			const column: IApiEntityColumn<E> | undefined = entityMetadata.columns.find((candidate: IApiEntityColumn<E>): boolean => String(candidate.name) === mapping.field);
-			const metadata: TApiPropertyDescribeProperties | undefined = column?.metadata?.[PROPERTY_DESCRIBE_DECORATOR_API_CONSTANT.METADATA_KEY] as TApiPropertyDescribeProperties | undefined;
 
-			if (!column || column.relation || !metadata || metadata.isAutoDtoEnabled === false || metadata.type === EApiPropertyDescribeType.OBJECT || metadata.type === EApiPropertyDescribeType.RELATION) {
-				throw ErrorException(`Controller ${pathPlan.controllerName} path field "${mapping.field}" must be a described direct scalar entity field`);
+			if (!column) {
+				throw ErrorException(`Controller ${pathPlan.controllerName} path field "${mapping.field}" is not a column of the controller entity: bind the path parameter to a direct column of the entity, not to a nested path or an unknown name`);
 			}
+
+			const metadata: TApiPropertyDescribeProperties | undefined = column.metadata?.[PROPERTY_DESCRIBE_DECORATOR_API_CONSTANT.METADATA_KEY] as TApiPropertyDescribeProperties | undefined;
+
+			this.assertPathField(pathPlan.controllerName, method, mapping.field, column, metadata);
 
 			if (!DtoBuildDecorator(method, metadata, entityMetadata, EApiDtoType.PARAMETERS, mapping.parameter, currentGuard)) {
 				throw ErrorException(`Controller ${pathPlan.controllerName} path field "${mapping.field}" is unavailable for the PARAMETERS DTO of the generated ${method} route`);
@@ -131,6 +134,34 @@ export class ApiControllerPathPlanCompiler {
 		const signature: string = createHash("sha256").update(JSON.stringify({ rowParameters, scopeParameters })).digest("hex");
 
 		return Object.freeze({ controllerName: controller.name, isDefaultRowPath, isKeyCovered, isRowPathDeclared, primaryFields, rowParameters, scopeParameters, signature });
+	}
+
+	/**
+	 * Fails startup when a path field cannot be bound by the generated PARAMETERS DTO of a route, with one message per cause.
+	 * @template E - Entity type owned by the controller.
+	 * @param {string} controllerName - Controller class name.
+	 * @param {EApiRouteType} method - Enabled generated route type.
+	 * @param {string} field - Entity field bound to the path parameter.
+	 * @param {IApiEntityColumn<E>} column - Entity column of the field.
+	 * @param {TApiPropertyDescribeProperties | undefined} metadata - Describe metadata of the field.
+	 * @returns {void}
+	 */
+	private static assertPathField<E extends IApiBaseEntity>(controllerName: string, method: EApiRouteType, field: string, column: IApiEntityColumn<E>, metadata: TApiPropertyDescribeProperties | undefined): asserts metadata is TApiPropertyDescribeProperties {
+		if (column.relation) {
+			throw ErrorException(`Controller ${controllerName} path field "${field}" is a relation, which a path parameter cannot bind: bind a scalar column instead, such as the foreign key column of the relation declared on the entity`);
+		}
+
+		if (!metadata) {
+			throw ErrorException(`Controller ${controllerName} path field "${field}" has no @ApiPropertyDescribe metadata, which the generated ${method} route builds its PARAMETERS DTO from: describe the field with @ApiPropertyDescribe`);
+		}
+
+		if (metadata.isAutoDtoEnabled === false) {
+			throw ErrorException(`Controller ${controllerName} path field "${field}" sets isAutoDtoEnabled: false, which keeps it out of every generated DTO, but the generated ${method} route binds path fields through its generated PARAMETERS DTO: remove isAutoDtoEnabled: false, and disable the field per route and DTO type in its describe properties to keep it out of other DTOs`);
+		}
+
+		if (metadata.type === EApiPropertyDescribeType.OBJECT || metadata.type === EApiPropertyDescribeType.RELATION) {
+			throw ErrorException(`Controller ${controllerName} path field "${field}" is described as ${metadata.type}, which a path parameter cannot carry: bind a field described as a scalar type (boolean, date, enum, number, string or uuid)`);
+		}
 	}
 
 	/**
