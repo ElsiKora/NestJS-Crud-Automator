@@ -10,13 +10,13 @@ Factory decorator that selects the appropriate CRUD decorator (`create`, `update
 
 ## Options
 
-| Option             | Type                                | Description                                                                                                                             |
-| ------------------ | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `entity`           | `new () => E`                       | Entity constructor used to instantiate temporary instances for metadata generation.                                                     |
-| `type`             | `EApiFunctionType`                  | Target operation (`CREATE`, `UPDATE`, `DELETE`, `GET`, `GET_LIST`, `GET_MANY`, `CUSTOM`).                                               |
-| `action`           | `string`                            | Optional action name for custom function subscriber filtering.                                                                          |
-| `transaction.mode` | `EApiFunctionTransactionMode`       | Optional transaction mode. Defaults to `SUPPORTS`.                                                                                      |
-| `persistenceMode`  | `EApiFunctionUpdatePersistenceMode` | UPDATE only: `SAVE` by default; explicit `PATCH` writes only supplied selected writable columns and requires `REQUIRED` or `MANDATORY`. |
+| Option             | Type                                | Description                                                                                                                                                                          |
+| ------------------ | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `entity`           | `new () => E`                       | Entity constructor used to instantiate temporary instances for metadata generation.                                                                                                  |
+| `type`             | `EApiFunctionType`                  | Target operation (`CREATE`, `UPDATE`, `DELETE`, `GET`, `GET_LIST`, `GET_MANY`, `CUSTOM`).                                                                                            |
+| `action`           | `string`                            | Optional action name for custom function subscriber filtering.                                                                                                                       |
+| `transaction.mode` | `EApiFunctionTransactionMode`       | Optional transaction mode. Defaults to `SUPPORTS`.                                                                                                                                   |
+| `persistenceMode`  | `EApiFunctionUpdatePersistenceMode` | UPDATE only: `SAVE` by default; explicit `PATCH` writes only supplied selected writable columns and needs `REQUIRED` or `MANDATORY`; another mode fails when the method is declared. |
 
 ## Behavior
 
@@ -25,6 +25,7 @@ Factory decorator that selects the appropriate CRUD decorator (`create`, `update
 - Enforces `NONE`, `SUPPORTS`, `MANDATORY`, and `REQUIRED` transaction modes without exposing `EntityManager` as a public method argument.
 - Loads relations through the TypeORM options passed to `get`, `getList`, or `getMany`, for example `getList({ relations: { author: true } })`.
 - Throws a descriptive error if the `type` is not supported.
+- Checks an UPDATE in `PATCH` persistence when the method is declared, although the specialized decorator is built at the first call: a transaction mode other than `REQUIRED` or `MANDATORY` throws `Function "<Service>.<method>": PATCH persistence needs transaction mode REQUIRED or MANDATORY`, so the application does not start.
 
 ## Example
 

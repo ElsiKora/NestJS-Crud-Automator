@@ -20,17 +20,37 @@ describe("ApiService", () => {
 		expect(() => ApiService({ entity: ServiceEntity, functions: { [EApiFunctionType.GET]: { persistenceMode: EApiFunctionUpdatePersistenceMode.PATCH, transaction: { mode: EApiFunctionTransactionMode.SUPPORTS } } } } as unknown as TApiServiceProperties<ServiceEntity>)).toThrow("only supported for UPDATE");
 	});
 
-	it("forwards generated UPDATE persistence mode to native transaction preflight", async () => {
-		const repository = { findOne: vi.fn(), save: vi.fn() };
-		@ApiService({ entity: ServiceEntity, functions: { [EApiFunctionType.UPDATE]: { persistenceMode: EApiFunctionUpdatePersistenceMode.PATCH, transaction: { mode: EApiFunctionTransactionMode.SUPPORTS } } } })
-		class Service {
-			public constructor(public repository: unknown) {}
-		}
-		const service = new Service(repository) as Service & { update(criteria: { id: string }, properties: { name: string }): Promise<ServiceEntity> };
-		vi.spyOn(ApiSubscriberExecutor, "executeFunctionErrorSubscribers").mockResolvedValue(undefined);
-		await expect(service.update({ id: "id-1" }, { name: "new" })).rejects.toThrow(/PATCH/);
-		expect(repository.findOne).not.toHaveBeenCalled();
-		expect(repository.save).not.toHaveBeenCalled();
+	it.each([undefined, EApiFunctionTransactionMode.NONE, EApiFunctionTransactionMode.SUPPORTS])("refuses at class decoration a generated PATCH update in transaction mode %s", (mode) => {
+		expect(() => {
+			@ApiService({ entity: ServiceEntity, functions: { [EApiFunctionType.UPDATE]: { persistenceMode: EApiFunctionUpdatePersistenceMode.PATCH, ...(mode ? { transaction: { mode } } : {}) } } } as TApiServiceProperties<ServiceEntity>)
+			class PatchSupportsService {
+				public constructor(public repository: unknown) {}
+			}
+
+			return PatchSupportsService;
+		}).toThrow('[NestJS-Crud-Automator] Function "PatchSupportsService.update": PATCH persistence needs transaction mode REQUIRED or MANDATORY');
+	});
+
+	it.each([EApiFunctionTransactionMode.REQUIRED, EApiFunctionTransactionMode.MANDATORY])("declares a generated PATCH update in transaction mode %s", (mode) => {
+		expect(() => {
+			@ApiService({ entity: ServiceEntity, functions: { [EApiFunctionType.UPDATE]: { persistenceMode: EApiFunctionUpdatePersistenceMode.PATCH, transaction: { mode } } } })
+			class PatchTransactionService {
+				public constructor(public repository: unknown) {}
+			}
+
+			return PatchTransactionService;
+		}).not.toThrow();
+	});
+
+	it("declares a generated SAVE update in any transaction mode", () => {
+		expect(() => {
+			@ApiService({ entity: ServiceEntity, functions: { [EApiFunctionType.UPDATE]: { persistenceMode: EApiFunctionUpdatePersistenceMode.SAVE, transaction: { mode: EApiFunctionTransactionMode.NONE } } } })
+			class SaveNoneService {
+				public constructor(public repository: unknown) {}
+			}
+
+			return SaveNoneService;
+		}).not.toThrow();
 	});
 
 	afterEach(() => {

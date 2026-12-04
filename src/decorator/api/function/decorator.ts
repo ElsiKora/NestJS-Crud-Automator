@@ -11,6 +11,7 @@ import { ApiFunctionGetList } from "@decorator/api/function/get/list.decorator";
 import { ApiFunctionGetMany } from "@decorator/api/function/get/many.decorator";
 import { ApiFunctionUpdate } from "@decorator/api/function/update.decorator";
 import { EApiFunctionTransactionMode, EApiFunctionType } from "@enum/decorator/api";
+import { ApiFunctionAssertUpdatePersistence } from "@utility/api/function/assert-update-persistence.utility";
 import { ErrorException } from "@utility/error/exception.utility";
 
 /**
@@ -29,7 +30,9 @@ export function ApiFunction<E extends IApiBaseEntity, R>(properties: TApiFunctio
 		throw ErrorException("Persistence mode is only supported for UPDATE");
 	}
 
-	return function (_target: unknown, propertyKey: string, descriptor: PropertyDescriptor): PropertyDescriptor {
+	return function (target: unknown, propertyKey: string, descriptor: PropertyDescriptor): PropertyDescriptor {
+		// The update decorator is built at call time, so a misconfigured PATCH is checked here, when the method is declared.
+		if (type === EApiFunctionType.UPDATE) ApiFunctionAssertUpdatePersistence(target, propertyKey, properties.persistenceMode, properties.transaction?.mode);
 		const originalMethod: unknown = descriptor.value;
 
 		// eslint-disable-next-line @elsikora/typescript/naming-convention

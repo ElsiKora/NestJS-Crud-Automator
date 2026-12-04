@@ -25,6 +25,7 @@ import { EApiFunctionUpdatePersistenceMode } from "@enum/decorator/api/function/
 import { EErrorStringAction } from "@enum/utility";
 import { BadRequestException, HttpException, InternalServerErrorException, NotFoundException } from "@nestjs/common";
 import { ApiFunctionExecuteWithTransaction } from "@utility/api/function-transaction.utility";
+import { ApiFunctionAssertUpdatePersistence } from "@utility/api/function/assert-update-persistence.utility";
 import { AuthorizationScopeMergeWhere } from "@utility/authorization/scope-merge-where.utility";
 import { DatabaseTypeOrmAssertRequiredWhere } from "@utility/database/typeorm/assert/required-where.utility";
 import { DatabaseTypeOrmIsEntityMetadataNotFound } from "@utility/database/typeorm/is/entity/metadata-not-found.utility";
@@ -58,7 +59,10 @@ export function ApiFunctionUpdate<E extends IApiBaseEntity>(properties: IApiFunc
 	const getDecorator: (target: unknown, propertyKey: string, descriptor: PropertyDescriptor) => PropertyDescriptor = ApiFunctionGet<E>({ entity, transaction: properties.transaction });
 	let getFunction: ((this: { repository: Repository<E> }, properties: TApiFunctionGetProperties<E>) => Promise<E>) | undefined;
 
-	return function (_target: unknown, propertyKey: string, descriptor: PropertyDescriptor): PropertyDescriptor {
+	return function (target: unknown, propertyKey: string, descriptor: PropertyDescriptor): PropertyDescriptor {
+		// A misconfigured PATCH fails when the service is declared, so the application does not start instead of refusing every update.
+		ApiFunctionAssertUpdatePersistence(target, propertyKey, persistenceMode, transactionMode);
+
 		descriptor.value = async function (this: { repository: Repository<E> }, criteria: TApiFunctionUpdateCriteria<E>, updateProperties: TApiFunctionUpdateProperties<E>): Promise<E> {
 			const mandatoryWhere: TApiAuthorizationScopeWhere<E> | undefined = ApiControllerGeneratedReadScopeStorage.claim(EApiFunctionType.UPDATE, criteria);
 			const normalizedUpdateProperties: TApiFunctionUpdateProperties<E> = normalizeUpdateProperties(updateProperties);
@@ -104,10 +108,6 @@ export function ApiFunctionUpdate<E extends IApiBaseEntity>(properties: IApiFunc
 						}
 
 						if (persistenceMode === EApiFunctionUpdatePersistenceMode.PATCH) {
-							if (transactionMode !== EApiFunctionTransactionMode.REQUIRED && transactionMode !== EApiFunctionTransactionMode.MANDATORY) {
-								throw new BadRequestException("PATCH requires an explicit REQUIRED or MANDATORY transaction");
-							}
-
 							assertPatchDataGraph(criteria, true);
 							protectedCriteria = ApiControllerGeneratedSecuritySnapshot.detach(criteria);
 							isMatchingNothing = isPatchCriteriaMatchingNothing(repository, protectedCriteria);

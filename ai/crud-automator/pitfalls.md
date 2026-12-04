@@ -59,6 +59,10 @@ Do not throw from `onBeforeUpdate`/`onBeforeDelete` after reading `currentEntity
 
 UPDATE exposes a detached, top-level frozen shallow `context.DATA.currentEntity`. Nested relations, arrays, JSON values, dates, buffers, and lazy values can still alias the internal loaded entity and affect persistence; do not mutate them. A missing decorated GET skips `onBeforeUpdate` and flows through GET then UPDATE error lifecycle.
 
+## Declaring PATCH Persistence Without A Transaction
+
+Do not declare `persistenceMode: EApiFunctionUpdatePersistenceMode.PATCH` without transaction mode `REQUIRED` or `MANDATORY`, and do not leave the mode out (it defaults to `SUPPORTS`). The application does not start: `@ApiService` throws when the class is declared, `@ApiFunction` and `@ApiFunctionUpdate` when the method is, with `Function "<Service>.<method>": PATCH persistence needs transaction mode REQUIRED or MANDATORY`. No request answers this; a test of the misconfiguration expects the throw when the class is declared, not a `400`.
+
 ## Route Authorization Expectation As Guard
 
 `EApiRouteSubscriberAuthorizationExpectation.REQUIRED` narrows before-route subscriber helper types only. It does not authenticate the request or run authorization by itself; the observed route must already guarantee auth through route security/runtime configuration.

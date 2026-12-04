@@ -842,11 +842,18 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 		expect(fixture.after.mock.calls.filter((call) => call[2] === EApiFunctionType.UPDATE)).toHaveLength(1);
 	});
 
-	it.each([EApiFunctionTransactionMode.NONE, EApiFunctionTransactionMode.SUPPORTS])("rejects PATCH with %s before repository I/O", async (mode) => {
+	it.each([EApiFunctionTransactionMode.NONE, EApiFunctionTransactionMode.SUPPORTS])("refuses PATCH with %s when the method is declared, before any call", (mode) => {
 		const fixture = createPatchFixture();
-		const service = buildUpdateService(fixture.baseRepository, mode, EApiFunctionUpdatePersistenceMode.PATCH);
-		await expect(service.update({ id: "id-1" }, { name: "new" })).rejects.toThrow("PATCH");
+		expect(() => buildUpdateService(fixture.baseRepository, mode, EApiFunctionUpdatePersistenceMode.PATCH)).toThrow('[NestJS-Crud-Automator] Function "UpdateService.update": PATCH persistence needs transaction mode REQUIRED or MANDATORY');
 		expect(fixture.repository.findOne).not.toHaveBeenCalled();
 		expect(fixture.transaction.dataSource.createQueryRunner).not.toHaveBeenCalled();
+	});
+
+	it("refuses PATCH without a transaction when the method is declared", () => {
+		expect(() => ApiFunctionUpdate({ entity: UpdateEntity, persistenceMode: EApiFunctionUpdatePersistenceMode.PATCH })({}, "rename", { value: undefined })).toThrow('[NestJS-Crud-Automator] Function "Object.rename": PATCH persistence needs transaction mode REQUIRED or MANDATORY');
+	});
+
+	it("declares PATCH in MANDATORY transaction mode", () => {
+		expect(() => ApiFunctionUpdate({ entity: UpdateEntity, persistenceMode: EApiFunctionUpdatePersistenceMode.PATCH, transaction: { mode: EApiFunctionTransactionMode.MANDATORY } })({}, "rename", { value: undefined })).not.toThrow();
 	});
 });

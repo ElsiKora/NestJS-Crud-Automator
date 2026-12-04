@@ -33,14 +33,18 @@ describe("ApiFunction", () => {
 		expect(() => ApiFunction({ entity: FunctionEntity, type: EApiFunctionType.GET, persistenceMode: EApiFunctionUpdatePersistenceMode.PATCH } as unknown as TApiFunctionProperties<FunctionEntity>)).toThrow("only supported for UPDATE");
 	});
 
-	it("forwards UPDATE persistence mode to its native transaction preflight", async () => {
-		const repository = { findOne: vi.fn(), save: vi.fn() } as unknown as Repository<FunctionEntity>;
-		const service = new FunctionService(repository);
-		vi.spyOn(ApiSubscriberExecutor, "executeFunctionErrorSubscribers").mockResolvedValue(undefined);
-		applyDecorator(ApiFunction({ entity: FunctionEntity, type: EApiFunctionType.UPDATE, persistenceMode: EApiFunctionUpdatePersistenceMode.PATCH, transaction: { mode: EApiFunctionTransactionMode.SUPPORTS } }));
-		await expect(service.handler({ id: "id-1" }, { name: "new" })).rejects.toThrow(/PATCH/);
-		expect(repository.findOne).not.toHaveBeenCalled();
-		expect(repository.save).not.toHaveBeenCalled();
+	it.each([undefined, EApiFunctionTransactionMode.NONE, EApiFunctionTransactionMode.SUPPORTS])("refuses at method decoration a PATCH update in transaction mode %s", (mode) => {
+		const decorator = ApiFunction({ entity: FunctionEntity, type: EApiFunctionType.UPDATE, persistenceMode: EApiFunctionUpdatePersistenceMode.PATCH, transaction: mode ? { mode } : undefined });
+		const descriptor: PropertyDescriptor = { value: FunctionService.prototype.handler };
+
+		expect(() => decorator(FunctionService.prototype, "handler", descriptor)).toThrow('[NestJS-Crud-Automator] Function "FunctionService.handler": PATCH persistence needs transaction mode REQUIRED or MANDATORY');
+		expect(descriptor.value).toBe(FunctionService.prototype.handler);
+	});
+
+	it.each([EApiFunctionTransactionMode.REQUIRED, EApiFunctionTransactionMode.MANDATORY])("declares a PATCH update in transaction mode %s", (mode) => {
+		const decorator = ApiFunction({ entity: FunctionEntity, type: EApiFunctionType.UPDATE, persistenceMode: EApiFunctionUpdatePersistenceMode.PATCH, transaction: { mode } });
+
+		expect(() => decorator(FunctionService.prototype, "handler", { value: FunctionService.prototype.handler })).not.toThrow();
 	});
 
 	afterEach(() => {

@@ -7,6 +7,7 @@ import { ApiControllerGeneratedFunctionCapability } from "@class/api/controller/
 import { ApiServiceBase } from "@class/api/service-base.class";
 import { ApiFunction } from "@decorator/api/function";
 import { EApiFunctionTransactionMode, EApiFunctionType } from "@enum/decorator/api";
+import { ApiFunctionAssertUpdatePersistence } from "@utility/api/function/assert-update-persistence.utility";
 import { ErrorException } from "@utility/error/exception.utility";
 
 /**
@@ -28,6 +29,8 @@ export function ApiService<E extends IApiBaseEntity>(properties: TApiServiceProp
 
 	// eslint-disable-next-line @elsikora/typescript/no-explicit-any
 	return function <TFunction extends new (...arguments_: Array<any>) => object>(target: TFunction): TFunction {
+		// The generated update is built at call time, so a misconfigured PATCH is checked here, when the service class is declared.
+		ApiFunctionAssertUpdatePersistence(target, EApiFunctionType.UPDATE, functions?.[EApiFunctionType.UPDATE]?.persistenceMode, functions?.[EApiFunctionType.UPDATE]?.transaction?.mode);
 		const originalConstructor: TFunction = target;
 
 		// eslint-disable-next-line @elsikora/typescript/no-explicit-any
