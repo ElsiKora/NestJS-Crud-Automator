@@ -25,7 +25,7 @@ Factory decorator that selects the appropriate CRUD decorator (`create`, `update
 - Enforces `NONE`, `SUPPORTS`, `MANDATORY`, and `REQUIRED` transaction modes without exposing `EntityManager` as a public method argument.
 - Loads relations through the TypeORM options passed to `get`, `getList`, or `getMany`, for example `getList({ relations: { author: true } })`.
 - Throws a descriptive error if the `type` is not supported.
-- Checks an UPDATE in `PATCH` persistence when the method is declared, although the specialized decorator is built at the first call: a transaction mode other than `REQUIRED` or `MANDATORY` throws `Function "<Service>.<method>": PATCH persistence needs transaction mode REQUIRED or MANDATORY`, so the application does not start.
+- Checks an UPDATE in `PATCH` persistence when the method is declared, although the specialized decorator is built at the first call: a transaction mode other than `REQUIRED` or `MANDATORY` throws `Function "<Service>.<method>": PATCH persistence needs transaction mode REQUIRED or MANDATORY`, so the application does not start. See [ApiFunctionUpdate](/docs/nestjs-crud-automator/api-reference/decorators/api-function/api-function-update#supplied-column-persistence) for when PATCH judges the columns of a patch.
 
 ## Example
 

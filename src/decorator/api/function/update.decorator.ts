@@ -141,7 +141,8 @@ export function ApiFunctionUpdate<E extends IApiBaseEntity>(properties: IApiFunc
 
 						if (identity && !patch) throw new BadRequestException("PATCH read properties were not captured");
 
-						if (patch) readPatchValues(repository, patch.selectedColumns, normalizedUpdateProperties);
+						// Only the shape is checked before the BEFORE subscribers: they may take out a member that is no column, so the columns are judged on the patch they return.
+						if (patch) assertPatchRecord(normalizedUpdateProperties);
 					} catch (caughtError) {
 						const errorExecutionContext: IApiSubscriberFunctionErrorExecutionContext<E, IApiSubscriberFunctionExecutionContextData<E>> = {
 							DATA: { criteria, eventManager, principal: ApiFunctionPrincipalStorage.get(), properties: normalizedUpdateProperties, repository },
@@ -236,6 +237,26 @@ function assertPatchDataGraph(value: unknown, isCriteria: boolean = false, visit
 
 		if (typeof key !== "string" || !descriptor?.enumerable || !("value" in descriptor)) throw new BadRequestException("PATCH data must contain enumerable data properties only");
 		assertPatchDataGraph(descriptor.value, isCriteria, visited);
+	}
+}
+
+/**
+ * Checks the shape of a PATCH: a data record whose members are enumerable own data properties with string keys, none of them a function or a proxy.
+ * It judges no member as a column, so a member a BEFORE subscriber takes out passes; the columns are judged once, on the patch the BEFORE subscribers return.
+ * @param {unknown} properties - Caller or subscriber patch.
+ * @throws {BadRequestException} When the patch is no data record, or a member is an accessor, a symbol key, a function or a proxy.
+ */
+function assertPatchRecord(properties: unknown): void {
+	if (!properties || typeof properties !== "object" || Array.isArray(properties) || utilityTypes.isProxy(properties)) throw new BadRequestException("PATCH must be a data record");
+
+	for (const key of Reflect.ownKeys(properties)) {
+		const descriptor: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(properties, key);
+
+		if (typeof key !== "string" || !descriptor?.enumerable || !("value" in descriptor)) throw new BadRequestException("PATCH must contain enumerable data properties only");
+
+		if (utilityTypes.isProxy(descriptor.value)) throw new BadRequestException("PATCH data cannot contain proxies");
+
+		if (typeof descriptor.value === "function") throw new BadRequestException("PATCH data cannot contain executable values");
 	}
 }
 
@@ -812,24 +833,20 @@ function readPatchSelectedColumns<E extends IApiBaseEntity>(repository: Reposito
  * @throws {BadRequestException} When a field is no selected writable physical column, or names its column twice with different values.
  */
 function readPatchValues<E extends IApiBaseEntity>(repository: Repository<E>, selected: ReadonlySet<string>, properties: TApiFunctionUpdateProperties<E>): TApiFunctionUpdateProperties<E> {
-	if (!properties || typeof properties !== "object" || Array.isArray(properties) || utilityTypes.isProxy(properties)) throw new BadRequestException("PATCH must be a data record");
+	assertPatchRecord(properties);
 	const values: Map<string, unknown> = new Map<string, unknown>();
 
-	for (const key of Reflect.ownKeys(properties)) {
-		const descriptor: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(properties, key);
-
-		if (typeof key !== "string" || !descriptor?.enumerable || !("value" in descriptor)) throw new BadRequestException("PATCH must contain enumerable data properties only");
-
-		if (descriptor.value === undefined) continue;
-		const columnName: string = descriptor.value === null ? (readPatchClearedRelationColumn(repository, key) ?? key) : key;
+	for (const [key, value] of Object.entries(properties as Record<string, unknown>)) {
+		if (value === undefined) continue;
+		const columnName: string = value === null ? (readPatchClearedRelationColumn(repository, key) ?? key) : key;
 		const column: TTypeOrmColumnMetadata | undefined = repository.metadata.columns.find((candidate: TTypeOrmColumnMetadata): boolean => candidate.propertyName === columnName && candidate.propertyPath === columnName && !candidate.embeddedMetadata && !candidate.isVirtual && !candidate.isVirtualProperty);
 
 		if (!column || !selected.has(columnName) || !column.isUpdate || column.isGenerated || column.isPrimary || column.isCreateDate || column.isUpdateDate || column.isVersion || column.isDeleteDate) throw new BadRequestException("PATCH can write only selected writable physical columns");
-		assertPatchDataGraph(descriptor.value);
+		assertPatchDataGraph(value);
 
 		// A relation and its own join column both in the patch must agree, since one SET receives a single value for the column.
-		if (values.has(columnName) && !isDeepStrictEqual(values.get(columnName), descriptor.value)) throw createPatchParameterException(key, PATCH_RELATION_CONFLICT_REJECTION_REASON);
-		values.set(columnName, descriptor.value);
+		if (values.has(columnName) && !isDeepStrictEqual(values.get(columnName), value)) throw createPatchParameterException(key, PATCH_RELATION_CONFLICT_REJECTION_REASON);
+		values.set(columnName, value);
 	}
 
 	return ApiControllerGeneratedSecuritySnapshot.detach(Object.fromEntries(values)) as TApiFunctionUpdateProperties<E>;

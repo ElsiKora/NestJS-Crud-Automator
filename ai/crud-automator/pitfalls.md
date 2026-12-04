@@ -63,6 +63,10 @@ UPDATE exposes a detached, top-level frozen shallow `context.DATA.currentEntity`
 
 Do not declare `persistenceMode: EApiFunctionUpdatePersistenceMode.PATCH` without transaction mode `REQUIRED` or `MANDATORY`, and do not leave the mode out (it defaults to `SUPPORTS`). The application does not start: `@ApiService` throws when the class is declared, `@ApiFunction` and `@ApiFunctionUpdate` when the method is, with `Function "<Service>.<method>": PATCH persistence needs transaction mode REQUIRED or MANDATORY`. No request answers this; a test of the misconfiguration expects the throw when the class is declared, not a `400`.
 
+## Refusing Non-Column PATCH Members Before `onBeforeUpdate`
+
+Do not expect PATCH to refuse a body member that is no column before the BEFORE subscribers run. Before them PATCH checks only the patch shape; it judges the columns on the patch `onBeforeUpdate` returns. A subscriber that authors content from `description` and `sourceLanguage` takes them out and returns `contentId`. A member it leaves in that is no selected writable column still answers `400 PATCH can write only selected writable physical columns`, after the BEFORE subscribers, through the UPDATE AFTER_ERROR subscribers, and nothing is written. A generated route validates its body first, so admit such a member in the route body DTO. A non-null relation reference is still refused under PATCH: send the scalar join column.
+
 ## Route Authorization Expectation As Guard
 
 `EApiRouteSubscriberAuthorizationExpectation.REQUIRED` narrows before-route subscriber helper types only. It does not authenticate the request or run authorization by itself; the observed route must already guarantee auth through route security/runtime configuration.

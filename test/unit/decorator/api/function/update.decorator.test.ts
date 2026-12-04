@@ -709,10 +709,63 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 		["a null relation over several join columns", { region: null }, "PARAMETERS_NOT_VALID"],
 		["a relation reference", { operator: "operator-2" }, "PATCH can write only selected writable physical columns"],
 		["a null relation whose join column the entity does not declare", { owner: null }, "PATCH can write only selected writable physical columns"],
-	])("rejects %s before any subscriber", async (_label, patch, message) => {
+	])("rejects %s after the BEFORE subscribers, through the AFTER_ERROR subscribers", async (_label, patch, message) => {
 		const fixture = createPatchFixture();
 		await expect(fixture.service.update({ id: "id-1" }, patch as never)).rejects.toMatchObject({ message, status: 400 });
+		expect(fixture.before.mock.calls.some((call) => call[2] === EApiFunctionType.UPDATE)).toBe(true);
+		expect(fixture.error.mock.calls.map((call) => [call[2], call[3], (call[5] as Error).message])).toEqual([[EApiFunctionType.UPDATE, EApiSubscriberOnType.AFTER_ERROR, message]]);
+		expect(fixture.execute).not.toHaveBeenCalled();
+	});
+
+	it("writes the columns a BEFORE subscriber makes of members that are no column, which it takes out", async () => {
+		const fixture = createPatchFixture();
+		fixture.before.mockImplementation(async (_constructor, _entity, functionType, context) => {
+			if (functionType !== EApiFunctionType.UPDATE) return undefined;
+			const { description, sourceLanguage, ...rest } = (context as { result: Record<string, unknown> }).result;
+			return { ...rest, name: `${String(description)}:${String(sourceLanguage)}` } as never;
+		});
+		await fixture.service.update({ id: "id-1" }, { count: 2, description: "Text", sourceLanguage: "en" } as never);
+		expect(fixture.builder.set).toHaveBeenCalledExactlyOnceWith({ count: 2, name: "Text:en" });
+		expect(fixture.error).not.toHaveBeenCalled();
+	});
+
+	it("writes a body that has only members a BEFORE subscriber takes out as the column it makes of them", async () => {
+		const fixture = createPatchFixture();
+		fixture.before.mockImplementation(async (_constructor, _entity, functionType) => (functionType === EApiFunctionType.UPDATE ? ({ name: "authored" } as never) : undefined));
+		await fixture.service.update({ id: "id-1" }, { sourceLanguage: "en" } as never);
+		expect(fixture.builder.set).toHaveBeenCalledExactlyOnceWith({ name: "authored" });
+	});
+
+	it("rereads the row without an UPDATE when a BEFORE subscriber takes out every member", async () => {
+		const fixture = createPatchFixture();
+		fixture.before.mockImplementation(async (_constructor, _entity, functionType) => (functionType === EApiFunctionType.UPDATE ? ({} as never) : undefined));
+		await fixture.service.update({ id: "id-1" }, { sourceLanguage: "en" } as never);
+		expect(fixture.repository.createQueryBuilder).not.toHaveBeenCalled();
+		expect(fixture.repository.findOneOrFail).toHaveBeenCalledOnce();
+	});
+
+	it("refuses a member no BEFORE subscriber takes out that is no column, after the subscribers, through the AFTER_ERROR subscribers", async () => {
+		const fixture = createPatchFixture();
+		await expect(fixture.service.update({ id: "id-1" }, { name: "new", sourceLanguage: "en" } as never)).rejects.toMatchObject({ message: "PATCH can write only selected writable physical columns", status: 400 });
+		expect(fixture.before.mock.calls.some((call) => call[2] === EApiFunctionType.UPDATE)).toBe(true);
+		expect(fixture.error.mock.calls.map((call) => [call[2], call[3]])).toEqual([[EApiFunctionType.UPDATE, EApiSubscriberOnType.AFTER_ERROR]]);
+		expect((fixture.error.mock.calls[0]?.[4] as { DATA: { properties: unknown } }).DATA.properties).toEqual({ name: "new", sourceLanguage: "en" });
+		expect(fixture.execute).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["an accessor member", () => Object.defineProperty({}, "sourceLanguage", { enumerable: true, get: () => "en" }), "PATCH must contain enumerable data properties only"],
+		["a non-enumerable member", () => Object.defineProperty({}, "sourceLanguage", { enumerable: false, value: "en" }), "PATCH must contain enumerable data properties only"],
+		["a symbol member", () => ({ [Symbol("member")]: "en" }), "PATCH must contain enumerable data properties only"],
+		["a function member", () => ({ sourceLanguage: () => "en" }), "PATCH data cannot contain executable values"],
+		["a proxy member", () => ({ sourceLanguage: new Proxy({}, {}) }), "PATCH data cannot contain proxies"],
+		["an array body", () => [], "PATCH must be a data record"],
+		["a proxy body", () => new Proxy({ name: "new" }, {}), "PATCH must be a data record"],
+	])("refuses %s before the BEFORE subscribers", async (_label: string, createPatch: () => unknown, message: string) => {
+		const fixture = createPatchFixture();
+		await expect(fixture.service.update({ id: "id-1" }, createPatch() as never)).rejects.toMatchObject({ message, status: 400 });
 		expect(fixture.before.mock.calls.some((call) => call[2] === EApiFunctionType.UPDATE)).toBe(false);
+		expect(fixture.error.mock.calls.map((call) => call[3])).toEqual([EApiSubscriberOnType.AFTER_ERROR]);
 		expect(fixture.execute).not.toHaveBeenCalled();
 	});
 
