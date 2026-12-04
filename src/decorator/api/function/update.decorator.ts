@@ -241,10 +241,10 @@ function assertPatchDataGraph(value: unknown, isCriteria: boolean = false, visit
 }
 
 /**
- * Checks the shape of a PATCH: a data record whose members are enumerable own data properties with string keys, none of them a function or a proxy.
+ * Checks the shape of a PATCH: a data record whose members are enumerable own data properties with string keys, holding plain data at every depth, with no accessor, function, proxy or container other than a plain object, an array, a date or binary data.
  * It judges no member as a column, so a member a BEFORE subscriber takes out passes; the columns are judged once, on the patch the BEFORE subscribers return.
  * @param {unknown} properties - Caller or subscriber patch.
- * @throws {BadRequestException} When the patch is no data record, or a member is an accessor, a symbol key, a function or a proxy.
+ * @throws {BadRequestException} When the patch is no data record, or a member breaks the shape at any depth: a symbol key, an accessor, a non-enumerable property, a function, a proxy or another container.
  */
 function assertPatchRecord(properties: unknown): void {
 	if (!properties || typeof properties !== "object" || Array.isArray(properties) || utilityTypes.isProxy(properties)) throw new BadRequestException("PATCH must be a data record");
@@ -253,10 +253,7 @@ function assertPatchRecord(properties: unknown): void {
 		const descriptor: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(properties, key);
 
 		if (typeof key !== "string" || !descriptor?.enumerable || !("value" in descriptor)) throw new BadRequestException("PATCH must contain enumerable data properties only");
-
-		if (utilityTypes.isProxy(descriptor.value)) throw new BadRequestException("PATCH data cannot contain proxies");
-
-		if (typeof descriptor.value === "function") throw new BadRequestException("PATCH data cannot contain executable values");
+		assertPatchDataGraph(descriptor.value);
 	}
 }
 
@@ -828,9 +825,9 @@ function readPatchSelectedColumns<E extends IApiBaseEntity>(repository: Reposito
  * @template E Entity type.
  * @param {Repository<E>} repository - Native metadata owner.
  * @param {ReadonlySet<string>} selected - Actual selected physical columns.
- * @param {TApiFunctionUpdateProperties<E>} properties - Caller or subscriber patch.
+ * @param {TApiFunctionUpdateProperties<E>} properties - The patch the BEFORE subscribers returned, the caller's patch when none returned one.
  * @returns {TApiFunctionUpdateProperties<E>} Detached writable values, with undefined omitted.
- * @throws {BadRequestException} When a field is no selected writable physical column, or names its column twice with different values.
+ * @throws {BadRequestException} When the patch breaks the shape `assertPatchRecord` checks (no data record; a symbol key, an accessor, a non-enumerable property, a function, a proxy or another container at any depth), when a field is no selected writable physical column, when a null relation joins over several columns, or when a field names its column twice with different values.
  */
 function readPatchValues<E extends IApiBaseEntity>(repository: Repository<E>, selected: ReadonlySet<string>, properties: TApiFunctionUpdateProperties<E>): TApiFunctionUpdateProperties<E> {
 	assertPatchRecord(properties);
@@ -842,7 +839,6 @@ function readPatchValues<E extends IApiBaseEntity>(repository: Repository<E>, se
 		const column: TTypeOrmColumnMetadata | undefined = repository.metadata.columns.find((candidate: TTypeOrmColumnMetadata): boolean => candidate.propertyName === columnName && candidate.propertyPath === columnName && !candidate.embeddedMetadata && !candidate.isVirtual && !candidate.isVirtualProperty);
 
 		if (!column || !selected.has(columnName) || !column.isUpdate || column.isGenerated || column.isPrimary || column.isCreateDate || column.isUpdateDate || column.isVersion || column.isDeleteDate) throw new BadRequestException("PATCH can write only selected writable physical columns");
-		assertPatchDataGraph(value);
 
 		// A relation and its own join column both in the patch must agree, since one SET receives a single value for the column.
 		if (values.has(columnName) && !isDeepStrictEqual(values.get(columnName), value)) throw createPatchParameterException(key, PATCH_RELATION_CONFLICT_REJECTION_REASON);

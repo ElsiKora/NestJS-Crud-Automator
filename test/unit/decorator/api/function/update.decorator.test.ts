@@ -761,11 +761,49 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 		["a proxy member", () => ({ sourceLanguage: new Proxy({}, {}) }), "PATCH data cannot contain proxies"],
 		["an array body", () => [], "PATCH must be a data record"],
 		["a proxy body", () => new Proxy({ name: "new" }, {}), "PATCH must be a data record"],
+		["a nested function in a member that is no column", () => ({ sourceLanguage: { resolve: () => "en" } }), "PATCH data cannot contain executable values"],
+		["a nested function in a column", () => ({ metadata: { items: [() => "label"] } }), "PATCH data cannot contain executable values"],
+		["a nested proxy", () => ({ metadata: { label: new Proxy({}, {}) } }), "PATCH data cannot contain proxies"],
+		["a nested accessor", () => ({ metadata: Object.defineProperty({}, "label", { enumerable: true, get: () => "label" }) }), "PATCH data must contain enumerable data properties only"],
+		["a class instance", () => ({ metadata: new (class PatchBox {})() }), "PATCH data must contain plain data containers"],
 	])("refuses %s before the BEFORE subscribers", async (_label: string, createPatch: () => unknown, message: string) => {
 		const fixture = createPatchFixture();
 		await expect(fixture.service.update({ id: "id-1" }, createPatch() as never)).rejects.toMatchObject({ message, status: 400 });
 		expect(fixture.before.mock.calls.some((call) => call[2] === EApiFunctionType.UPDATE)).toBe(false);
 		expect(fixture.error.mock.calls.map((call) => call[3])).toEqual([EApiSubscriberOnType.AFTER_ERROR]);
+		expect(fixture.execute).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["the primary column", "id"],
+		["the version column", "version"],
+		["the update date column", "updatedAt"],
+		["an unselected column", "secret"],
+	])("refuses %s a BEFORE subscriber returns after taking out a member that is no column, through the AFTER_ERROR subscribers, and writes nothing", async (_label: string, key: string) => {
+		const fixture = createPatchFixture();
+		fixture.before.mockImplementation(async (_constructor, _entity, functionType) => (functionType === EApiFunctionType.UPDATE ? ({ [key]: "authored" } as never) : undefined));
+		await expect(fixture.service.update({ id: "id-1" }, { sourceLanguage: "en" } as never)).rejects.toMatchObject({ message: "PATCH can write only selected writable physical columns", status: 400 });
+		expect(fixture.error.mock.calls.map((call) => [call[2], call[3]])).toEqual([[EApiFunctionType.UPDATE, EApiSubscriberOnType.AFTER_ERROR]]);
+		expect(fixture.repository.createQueryBuilder).not.toHaveBeenCalled();
+		expect(fixture.execute).not.toHaveBeenCalled();
+		expect(fixture.repository.findOneOrFail).not.toHaveBeenCalled();
+		expect(fixture.after.mock.calls.some((call) => call[2] === EApiFunctionType.UPDATE)).toBe(false);
+	});
+
+	it.each([
+		["a top-level accessor", (trap: () => never) => Object.defineProperty({}, "name", { enumerable: true, get: trap }), "PATCH must contain enumerable data properties only"],
+		// Resolving an async subscriber's result reads `then` on it, a step of every promise, so that one read is let through.
+		["a proxy", (trap: () => never) => new Proxy({ name: "new" }, { get: (_target: object, key: PropertyKey): unknown => (key === "then" ? undefined : trap()), getOwnPropertyDescriptor: trap, getPrototypeOf: trap, has: trap, ownKeys: trap }), "PATCH must be a data record"],
+	])("refuses %s a BEFORE subscriber returns without running its getter or trap", async (_label: string, createPatch: (trap: () => never) => object, message: string) => {
+		const fixture = createPatchFixture();
+		const trap = vi.fn((): never => {
+			throw new Error("must not execute");
+		});
+		const returned: object = createPatch(trap);
+		fixture.before.mockImplementation(async (_constructor, _entity, functionType) => (functionType === EApiFunctionType.UPDATE ? (returned as never) : undefined));
+		await expect(fixture.service.update({ id: "id-1" }, { name: "incoming" })).rejects.toMatchObject({ message, status: 400 });
+		expect(trap).not.toHaveBeenCalled();
+		expect(fixture.error.mock.calls.map((call) => [call[2], call[3]])).toEqual([[EApiFunctionType.UPDATE, EApiSubscriberOnType.AFTER_ERROR]]);
 		expect(fixture.execute).not.toHaveBeenCalled();
 	});
 
