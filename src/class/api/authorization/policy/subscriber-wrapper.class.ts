@@ -23,4 +23,17 @@ export class PolicySubscriberWrapper {
 	public getRegistrationCount(): number {
 		return this.registrations.length;
 	}
+
+	/**
+	 * Removes one registration by identity and keeps the priority order of the rest.
+	 * @param {IApiAuthorizationPolicySubscriberRegistration<IApiBaseEntity>} registration - Stored registration to remove.
+	 * @returns {boolean} True when the registration was found and removed.
+	 */
+	public removeRegistration(registration: IApiAuthorizationPolicySubscriberRegistration<IApiBaseEntity>): boolean {
+		const registrationCount: number = this.registrations.length;
+
+		this.registrations = this.registrations.filter((storedRegistration: IApiAuthorizationPolicySubscriberRegistration<IApiBaseEntity>) => storedRegistration !== registration);
+
+		return this.registrations.length !== registrationCount;
+	}
 }

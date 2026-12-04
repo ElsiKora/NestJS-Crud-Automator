@@ -13,4 +13,5 @@ export interface IApiAuthorizationPolicyRegistry {
 	hasSubscriberForEntity(entity: new () => IApiBaseEntity): boolean;
 	invalidateCache(entity?: new () => IApiBaseEntity): void;
 	registerSubscriber<E extends IApiBaseEntity, M extends EApiControllerGetListQueryPaginationMode = EApiControllerGetListQueryPaginationMode.PAGE>(registration: IApiAuthorizationPolicySubscriberRegistration<E, M>): void;
+	unregisterSubscriber<E extends IApiBaseEntity, M extends EApiControllerGetListQueryPaginationMode = EApiControllerGetListQueryPaginationMode.PAGE>(registration: IApiAuthorizationPolicySubscriberRegistration<E, M>): void;
 }

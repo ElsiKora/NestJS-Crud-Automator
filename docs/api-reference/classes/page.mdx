@@ -325,6 +325,24 @@ Base class for hooks-mode authorization policies. Provides helper methods such a
 
 **Location:** `src/class/api/authorization/policy/base.class.ts`
 
+### ApiAuthorizationPolicyDiscoveryService
+
+Service for discovering, registering, and removing hooks-mode policies.
+
+**Location:** `src/class/api/authorization/policy/discovery-service.class.ts`
+
+**Usage:** Automatically used by `ApiAuthorizationModule`.
+
+**Lifecycle:** Registers every `@ApiAuthorizationPolicy` provider of the application in `onModuleInit` and removes exactly those registrations in `onApplicationShutdown`, after the HTTP server has closed. `app.close()` runs this hook without `enableShutdownHooks()`. Policies of other applications that are still alive stay registered. See [Policy Lifetime](/docs/nestjs-crud-automator/guides/authorization#policy-lifetime).
+
+### ApiAuthorizationPolicyRegistry
+
+Process-wide registry of hooks-mode policy registrations. `ApiAuthorizationModule` provides the single `apiAuthorizationPolicyRegistry` instance to every application in the process.
+
+**Location:** `src/class/api/authorization/policy/registry.class.ts`
+
+**Methods:** `registerSubscriber(registration)` adds a registration; `unregisterSubscriber(registration)` removes the registrations made with that same object and drops the rules they cached, and keeps every other registration of the entity; `buildAggregatedPolicy(entity, action, options?)`, `hasSubscriberForEntity(entity)`, `configureCache(options?)`, `invalidateCache(entity?)` and `clear()`.
+
 ### ApiAuthorizationModule
 
 Global module that wires the authorization registry, discovery service, guard, hooks runtime, IAM runtime, bootstrap validation, and simulator services.

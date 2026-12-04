@@ -73,6 +73,10 @@ Two applications alive at the same time in one process still share the registry:
 
 Do not call services that need subscribers from another provider's `onApplicationShutdown`, such as an audit write or outbox flush. Nest runs this hook by module depth, shallower first, and at the same depth a later import runs first, so whether subscribers are still registered depends on `imports` order. Use `beforeApplicationShutdown`.
 
+## Policy Registry Lifetime
+
+`apiAuthorizationPolicyRegistry` is process-wide too. `ApiAuthorizationModule` removes exactly the policy registrations an application made, with the rules they cached, in `onApplicationShutdown`; policies of other, still-live applications stay. Do not call `ApiAuthorizationPolicyRegistry.clear()` between sequential applications and do not add a manual unregister: close each application. Two applications alive at the same time in one process share the registry, so the policies of both decide for an entity they share. Policies stay registered if another provider's hook throws during close or `TestingModule.init()` fails during bootstrap.
+
 ## Principal-Dependent Guards Before Authentication
 
 Plain `execution.guards` entries run before `security.authentication.guard`, so `request.user` is not set yet. Do not run the authentication guard twice or move it into `execution.guards`; declare the dependent guard as `{ guard, stage: EApiRouteGuardStage.AFTER_AUTHENTICATION }` (or `AFTER_AUTHORIZATION` when it needs the authorization decision). Global guards registered with `APP_GUARD`, such as a globally registered `ThrottlerGuard`, always run before the whole staged route chain and never see the principal. The stock `ThrottlerGuard` tracks `request.ip`; override `getTracker` to key limits by the principal.

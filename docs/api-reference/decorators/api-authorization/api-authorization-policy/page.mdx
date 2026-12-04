@@ -34,6 +34,8 @@ Registers a hooks-mode authorization policy for a specific entity. Policies are 
 
 This decorator has no effect in IAM mode.
 
+The policy stays registered while its application runs. When the application closes, its `onApplicationShutdown` removes this application's policies from the shared registry; policies of other applications that are still alive stay. See [Policy Lifetime](/docs/nestjs-crud-automator/guides/authorization#policy-lifetime).
+
 ## Example
 
 ```typescript

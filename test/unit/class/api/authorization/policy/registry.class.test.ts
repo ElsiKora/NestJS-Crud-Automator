@@ -448,4 +448,113 @@ describe("ApiAuthorizationPolicyRegistry", () => {
 		expect(() => registry.invalidateCache()).not.toThrowError();
 		expect(() => registry.invalidateCache("PolicyEntity" as never)).toThrowError(new TypeError('ApiAuthorizationPolicyRegistry.invalidateCache expects the entity class, got the string "PolicyEntity". From 5.0.0, pass the class itself.'));
 	});
+	describe("unregisterSubscriber", () => {
+		const createSubscriber = (effect: EApiPolicyEffect) => {
+			const onBeforeGet = vi.fn().mockResolvedValue([{ effect }]);
+
+			return { onBeforeGet, subscriber: { onBeforeGet } as IApiAuthorizationPolicySubscriber<PolicyEntity> };
+		};
+
+		it("removes exactly the given registration and keeps the priority order of the rest", async () => {
+			const registry = new ApiAuthorizationPolicyRegistry();
+			const low = createSubscriber(EApiPolicyEffect.ALLOW);
+			const middle = createSubscriber(EApiPolicyEffect.DENY);
+			const high = createSubscriber(EApiPolicyEffect.ALLOW);
+			const middleRegistration = { entity: PolicyEntity, policyId: "policy-middle", priority: 5, subscriber: middle.subscriber };
+
+			registry.registerSubscriber({ entity: PolicyEntity, policyId: "policy-low", priority: 1, subscriber: low.subscriber });
+			registry.registerSubscriber(middleRegistration);
+			registry.registerSubscriber({ entity: PolicyEntity, policyId: "policy-high", priority: 10, subscriber: high.subscriber });
+
+			registry.unregisterSubscriber(middleRegistration);
+
+			const policy = await registry.buildAggregatedPolicy(PolicyEntity, EApiRouteType.GET, { routeType: EApiRouteType.GET });
+
+			expect(policy?.policyIds).toEqual(["policy-high", "policy-low"]);
+			expect(policy?.rules.map((rule) => rule.policyId)).toEqual(["policy-high", "policy-low"]);
+			expect(middle.onBeforeGet).not.toHaveBeenCalled();
+		});
+
+		it("keeps another registration of the same subscriber and policy id", async () => {
+			const registry = new ApiAuthorizationPolicyRegistry();
+			const shared = createSubscriber(EApiPolicyEffect.ALLOW);
+			const removedRegistration = { entity: PolicyEntity, policyId: "policy-shared", priority: 0, subscriber: shared.subscriber };
+
+			registry.registerSubscriber(removedRegistration);
+			registry.registerSubscriber({ entity: PolicyEntity, policyId: "policy-shared", priority: 0, subscriber: shared.subscriber });
+
+			registry.unregisterSubscriber(removedRegistration);
+
+			const policy = await registry.buildAggregatedPolicy(PolicyEntity, EApiRouteType.GET, { routeType: EApiRouteType.GET });
+
+			expect(policy?.rules).toHaveLength(1);
+			expect(shared.onBeforeGet).toHaveBeenCalledTimes(1);
+		});
+
+		it("removes the entity when its last registration is removed", async () => {
+			const registry = new ApiAuthorizationPolicyRegistry();
+			const only = createSubscriber(EApiPolicyEffect.ALLOW);
+			const registration = { entity: PolicyEntity, policyId: "policy-only", priority: 0, subscriber: only.subscriber };
+
+			registry.registerSubscriber(registration);
+			registry.unregisterSubscriber(registration);
+
+			expect(registry.hasSubscriberForEntity(PolicyEntity)).toBe(false);
+			await expect(registry.buildAggregatedPolicy(PolicyEntity, EApiRouteType.GET, { routeType: EApiRouteType.GET })).resolves.toBeUndefined();
+			expect(only.onBeforeGet).not.toHaveBeenCalled();
+		});
+
+		it("removes every registration made with one object that was registered twice", () => {
+			const registry = new ApiAuthorizationPolicyRegistry();
+			const twice = createSubscriber(EApiPolicyEffect.ALLOW);
+			const registration = { entity: PolicyEntity, policyId: "policy-twice", priority: 0, subscriber: twice.subscriber };
+
+			registry.registerSubscriber(registration);
+			registry.registerSubscriber(registration);
+			registry.unregisterSubscriber(registration);
+
+			expect(registry.hasSubscriberForEntity(PolicyEntity)).toBe(false);
+		});
+
+		it("ignores a registration that was never registered or was already removed", async () => {
+			const registry = new ApiAuthorizationPolicyRegistry();
+			const kept = createSubscriber(EApiPolicyEffect.ALLOW);
+			const registration = { entity: PolicyEntity, policyId: "policy-kept", priority: 0, subscriber: kept.subscriber };
+			const removedRegistration = { entity: PolicyEntity, policyId: "policy-removed", priority: 0, subscriber: createSubscriber(EApiPolicyEffect.DENY).subscriber };
+
+			registry.registerSubscriber(registration);
+			registry.registerSubscriber(removedRegistration);
+			registry.unregisterSubscriber(removedRegistration);
+			registry.unregisterSubscriber(removedRegistration);
+			registry.unregisterSubscriber({ ...registration });
+
+			const policy = await registry.buildAggregatedPolicy(PolicyEntity, EApiRouteType.GET, { routeType: EApiRouteType.GET });
+
+			expect(policy?.policyIds).toEqual(["policy-kept"]);
+		});
+
+		it("drops the removed registration's cached rules and keeps the cached rules of the rest", async () => {
+			const registry = new ApiAuthorizationPolicyRegistry();
+			registry.configureCache({ isEnabled: true, ttlMs: 60_000 });
+
+			const removed = createSubscriber(EApiPolicyEffect.DENY);
+			const kept = createSubscriber(EApiPolicyEffect.ALLOW);
+			const removedRegistration = { entity: PolicyEntity, policyId: "policy-removed", priority: 10, subscriber: removed.subscriber };
+
+			registry.registerSubscriber(removedRegistration);
+			registry.registerSubscriber({ entity: PolicyEntity, policyId: "policy-kept", priority: 0, subscriber: kept.subscriber });
+
+			const before = await registry.buildAggregatedPolicy(PolicyEntity, EApiRouteType.GET, { routeType: EApiRouteType.GET });
+
+			registry.unregisterSubscriber(removedRegistration);
+
+			const after = await registry.buildAggregatedPolicy(PolicyEntity, EApiRouteType.GET, { routeType: EApiRouteType.GET });
+
+			expect(before?.policyIds).toEqual(["policy-removed", "policy-kept"]);
+			expect(after?.policyIds).toEqual(["policy-kept"]);
+			expect(after?.rules.map((rule) => rule.effect)).toEqual([EApiPolicyEffect.ALLOW]);
+			expect(removed.onBeforeGet).toHaveBeenCalledTimes(1);
+			expect(kept.onBeforeGet).toHaveBeenCalledTimes(1);
+		});
+	});
 });

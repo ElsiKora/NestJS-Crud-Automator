@@ -444,6 +444,17 @@ export class PermissionAdminService {
 
 Use the narrower methods when the backing change is scoped to one cache family: `clearPolicyCache(entity?)`, `clearHookPermissionCache()`, `clearIamAttachmentCache()`, `clearIamDocumentCache()`, or `clearIamCache()`. Resolver-cache clear methods are harmless in source-first mode because those maps remain empty.
 
+### Policy Lifetime
+
+`ApiAuthorizationModule` adds an application's `@ApiAuthorizationPolicy` providers to the process-wide `apiAuthorizationPolicyRegistry` in `onModuleInit` and removes exactly those registrations, with the rules they cached, in `onApplicationShutdown`. No consumer code is required, and `app.close()` runs this hook without `enableShutdownHooks()`.
+
+- A process that builds several applications one after another, such as an e2e fixture, authorizes each application with its own policies only. Close each application; do not call `ApiAuthorizationPolicyRegistry.clear()` between them.
+- Policies of other applications that are still alive stay registered. Two applications alive at the same time in one process share the registry, so the policies of both decide for an entity they share.
+- Nest closes the HTTP server before this hook, so a request whose connection stays open until its response is still authorized with its application's policies. A handler whose client disconnected, or one running under `FastifyAdapter({ forceCloseConnections: true })`, can outlive the removal; an authorization check it runs afterwards finds none of its application's policies.
+- Removal runs only when close reaches `onApplicationShutdown`. Policies stay registered if another provider's hook throws during close, or if `TestingModule.init()` fails during bootstrap after discovery has run.
+
+Before 5.4.1, a closed application's policies stayed registered and kept deciding for the next application in the same process.
+
 ## IAM Mode
 
 IAM mode does not use `@ApiAuthorizationPolicy` classes. Instead, the runtime:

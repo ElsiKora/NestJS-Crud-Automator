@@ -27,9 +27,12 @@ export class ApiAuthorizationPolicyRegistry implements IApiAuthorizationPolicyRe
 
 	private readonly POLICY_RULE_CACHE: Map<TMetadataStorageTarget, WeakMap<IApiAuthorizationPolicySubscriberRegistration<IApiBaseEntity>, Map<string, { cachedAt: number; rules: Array<IApiAuthorizationPolicySubscriberRule<IApiBaseEntity, unknown>> }>>>;
 
+	private readonly STORED_REGISTRATIONS: WeakMap<object, Array<IApiAuthorizationPolicySubscriberRegistration<IApiBaseEntity>>>;
+
 	constructor() {
 		this.POLICY_RULE_CACHE = new Map();
 		this.POLICY_REGISTRY = new Map();
+		this.STORED_REGISTRATIONS = new WeakMap();
 		this.cacheOptions = { isEnabled: false };
 	}
 
@@ -157,9 +160,41 @@ export class ApiAuthorizationPolicyRegistry implements IApiAuthorizationPolicyRe
 		}
 
 		wrapper.addRegistration(normalizedRegistration);
+		this.STORED_REGISTRATIONS.set(registration, [...(this.STORED_REGISTRATIONS.get(registration) ?? []), normalizedRegistration]);
 		policyRegistryLogger.debug(`Total registrations for entity "${entityName}": ${wrapper.getRegistrationCount()}`);
 
 		this.invalidateCache(normalizedRegistration.entity);
+	}
+
+	/**
+	 * Removes exactly the registrations made by passing this registration object to `registerSubscriber`, and drops the rules they cached.
+	 * Other registrations of the same entity, subscriber or policy id stay. An entity left without registrations is removed from the registry.
+	 * @template E - Entity type of the registration.
+	 * @template M - Pagination mode of the subscriber's GET_LIST hooks.
+	 * @param {IApiAuthorizationPolicySubscriberRegistration<E, M>} registration - The same object that was passed to `registerSubscriber`.
+	 * @returns {void}
+	 */
+	public unregisterSubscriber<E extends IApiBaseEntity, M extends EApiControllerGetListQueryPaginationMode = EApiControllerGetListQueryPaginationMode.PAGE>(registration: IApiAuthorizationPolicySubscriberRegistration<E, M>): void {
+		const storedRegistrations: Array<IApiAuthorizationPolicySubscriberRegistration<IApiBaseEntity>> = this.STORED_REGISTRATIONS.get(registration) ?? [];
+
+		this.STORED_REGISTRATIONS.delete(registration);
+
+		for (const storedRegistration of storedRegistrations) {
+			const wrapper: PolicySubscriberWrapper | undefined = this.POLICY_REGISTRY.get(storedRegistration.entity);
+
+			this.POLICY_RULE_CACHE.get(storedRegistration.entity)?.delete(storedRegistration);
+
+			if (!wrapper?.removeRegistration(storedRegistration)) {
+				continue;
+			}
+
+			policyRegistryLogger.verbose(`Removed policy subscriber for entity "${this.getEntityName(storedRegistration.entity)}" with policyId "${storedRegistration.policyId}"`);
+
+			if (wrapper.getRegistrationCount() === 0) {
+				this.POLICY_REGISTRY.delete(storedRegistration.entity);
+				this.POLICY_RULE_CACHE.delete(storedRegistration.entity);
+			}
+		}
 	}
 
 	/**

@@ -351,6 +351,7 @@ Observation is a separate diagnostic projection. It neither expands the ordinary
 ## Authorization Notes
 
 - Generated CRUD route actions map to the authorization runtime automatically.
+- `ApiAuthorizationPolicyDiscoveryService` registers an application's `@ApiAuthorizationPolicy` providers in the process-wide `apiAuthorizationPolicyRegistry` in `onModuleInit` and removes exactly those registrations in `onApplicationShutdown` through `ApiAuthorizationPolicyRegistry.unregisterSubscriber(registration)`, which takes the object passed to `registerSubscriber` and drops the rules it cached. Policies of other, still-live applications stay.
 - Custom route action identity is `metadata.resource.action` for `@ApiMethod` and `resource.action` for `@ApiRouteCustom`.
 - On a securable controller, startup checks each custom route, declared or inherited, for `resource.action` and a `resource.entity` equal to the controller entity. The closest definition of a method name is the one checked. A route without `security.authorization.mode` runs in `authorization.defaultMode`, and the resolved mode selects the prerequisites: a route that resolves to hooks needs a registered policy, a route that resolves to IAM needs the IAM configuration.
 - Custom `@ApiMethod(...)` and `@ApiRouteCustom(...)` routes without `metadata.route.type` do not dispatch to CRUD policy hooks; handle them in `getCustomActionRule(action, context)` and branch on the declared `resource.action`.
