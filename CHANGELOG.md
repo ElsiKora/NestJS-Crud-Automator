@@ -1,3 +1,15 @@
+## [5.4.1](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v5.4.0...v5.4.1) (2026-12-07)
+
+### Bug Fixes
+
+- **authorization:** remove policies when their application shuts down ([845dfb6](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/845dfb6b353ebb45ec9bcb3c442fdbd102845b4e))
+- **constant:** export the subscriber and service metadata key bags ([cec8d79](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/cec8d795b018c66b3290f4109a2a3e0aac730526))
+- **controller:** name the cause when a path field cannot be bound ([6382f5e](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/6382f5e569ef7df333b0b7a80aedbb02959b2612))
+- **decorator:** document extra 2xx responses under the route media types ([5ea9477](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/5ea9477129059cce5bb5e871d3002b97aba08bd2))
+- **function:** check nested patch data before the before subscribers ([9b6ea89](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/9b6ea8950dbb6209a3a19bb3f5d9b77091def00e))
+- **function:** judge patch columns on the patch the before subscribers return ([0f64f77](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/0f64f77d274014971f4c23af41ae65258168fa90))
+- **function:** refuse a patch update without a required transaction at startup ([a6d546d](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/a6d546d02aa0a737858c9dee612c54c9440daf7c))
+
 # [5.4.0](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v5.3.2...v5.4.0) (2026-11-14)
 
 ### Bug Fixes
