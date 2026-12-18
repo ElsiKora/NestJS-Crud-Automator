@@ -1,3 +1,35 @@
+# [5.5.0](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v5.4.1...v5.5.0) (2026-12-18)
+
+### Bug Fixes
+
+- **constant:** export the copy source metadata key ([0fdc502](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/0fdc50232a4a60f06d16d538ab288860c3a4ce1f))
+- **controller:** refuse a millisecond cursor field over a finer physical column ([9846d4b](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/9846d4b30d44648ad8125514149ccc655cc72d8c))
+- **database:** answer a sqlite not null or check failure as postgresql does ([d4c8061](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/d4c8061448a73685e7ea7ad5f5dcea1583def91a))
+- **database:** name both tables of a postgresql row still referenced ([ba72e39](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/ba72e399dd2402513676e81bdec300b09bcbd8fc))
+- **database:** tell an mssql check conflict from a foreign key ([d075024](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/d0750240f5eb713ad7d0710a53b8dc890bab700d))
+- **decorator:** document a self-recursive object property as a reference cycle ([6ca1ee4](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/6ca1ee46b14489bdbd0fdcc6ed4f870c9e1badfd))
+- **decorator:** name the controller of a generated route in the schema refusal ([95989ec](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/95989ecd1fdd7c0e8bfb8e16b87e12b225906ec0))
+- **decorator:** refuse a body copy for a read method ([58c89b7](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/58c89b7f74d862e760baa3d8b93341b329aaf52e))
+- **decorator:** refuse a documented response with a standard schema and own content ([023fbb4](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/023fbb404367a61126c55fe451bc6353863af5e3))
+- **function:** answer patch refusals with codes ([63bb9ef](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/63bb9ef9e518cb22ae5b5ab586f825d164b0e729))
+- **function:** compare patch key literals through the column type ([2a82169](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/2a82169f06852007a9bfa615f88f8308a37f70fc))
+- **function:** keep the patch refusal when the body is a proxy ([3692234](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/3692234cc05bb185a3146665975982a9771de538))
+- **function:** read the row without relations under patch persistence ([1e17230](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/1e172303f0ff0bb13af0d0cc948018f84f44988c))
+- **route:** publish an eager reference by its target's primary key ([6f087b3](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/6f087b31e2f191e0a8c28906023770d29e37a92a))
+- **service:** name a disabled function everywhere a route reaches it ([5980377](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/59803773ea27d2494a59cabc0d890f116878b109))
+
+### Features
+
+- **authorization:** read back the request metadata the guard evaluated ([3538820](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/3538820dec8b315063c8e56100398ed130c04aa7))
+- **controller:** page timestamptz order fields of any precision exactly ([58dc8be](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/58dc8beacf944c9031ae3e91c22ad5ea5e011d88))
+- **controller:** read a finer key instant in a row path by its millisecond ([c2c2bac](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/c2c2baca2e001fddeca60879f5136cd797a92a30))
+- **function:** copy a join column bound onto the column it references ([2ab093e](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/2ab093e705c95d8f35fa7b56f95430960b726501))
+- **route:** compile a one-hop filter over a hidden relation as declared reach ([0591fc8](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/0591fc8af943aba8fdc225ffe32b20f8dbe5c35f))
+- **route:** export the discriminated body validation ([4700ced](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/4700ced16aa2bc2c00b0431ee8cb36bff378e7f5))
+- **route:** name the body property of a missing reference ([15a292f](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/15a292f7922508d8ffe10ed2e5778399f9a83563))
+- **route:** publish a response reference from its join columns ([9d2f601](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/9d2f6011a86bf5728e89b1a226558d1933489f8a))
+- **service:** let a service leave out a generated function ([3c2a1f6](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/3c2a1f6fe4c361a94e260660c8936d911ffbc7b1))
+
 ## [5.4.1](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v5.4.0...v5.4.1) (2026-12-07)
 
 ### Bug Fixes
