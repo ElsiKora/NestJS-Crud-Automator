@@ -17,14 +17,14 @@ export class ApiControllerGeneratedDisabledFunction {
 	 * @returns {void}
 	 */
 	public static define(service: object, functionType: EApiFunctionType): void {
-		const serviceName: string = service.constructor.name;
+		const message: string = this.describe(service, functionType);
 
 		/**
 		 * Refuses every call of a function the service does not generate.
 		 * @returns {Promise<never>} Always rejects with an error naming the service, the function and the switch that disabled it.
 		 */
 		const implementation: () => Promise<never> = function (): Promise<never> {
-			return Promise.reject(ErrorException(`Function "${serviceName}.${functionType}" is disabled: @ApiService sets functions.${functionType}.generation.isEnabled to false, so the service has no ${functionType.replaceAll(/([A-Z])/g, "_$1").toUpperCase()} function to call. Remove that entry to generate the function, or call another service.`));
+			return Promise.reject(ErrorException(message));
 		};
 
 		Object.defineProperty(service, functionType, {
@@ -41,6 +41,16 @@ export class ApiControllerGeneratedDisabledFunction {
 	}
 
 	/**
+	 * Describes a call of a function `@ApiService` disabled, naming the service, the function and the switch that disabled it.
+	 * @param {object} service - Service instance.
+	 * @param {EApiFunctionType} functionType - Disabled function.
+	 * @returns {string} The message a call of the function fails with.
+	 */
+	public static describe(service: object, functionType: EApiFunctionType): string {
+		return `Function "${service.constructor.name}.${functionType}" is disabled: @ApiService sets functions.${functionType}.generation.isEnabled to false, so the service has no ${functionType.replaceAll(/([A-Z])/g, "_$1").toUpperCase()} function to call. Remove that entry to generate the function, or call another service.`;
+	}
+
+	/**
 	 * Tells whether the function a service holds under a name is one `@ApiService` disabled.
 	 * @param {object} service - Service instance.
 	 * @param {EApiFunctionType} functionType - Function name.
@@ -49,6 +59,15 @@ export class ApiControllerGeneratedDisabledFunction {
 	public static isDisabled(service: object, functionType: EApiFunctionType): boolean {
 		const descriptor: PropertyDescriptor | undefined = ObjectFindPropertyDescriptor(service, functionType);
 
-		return descriptor !== undefined && "value" in descriptor && typeof descriptor.value === "function" && this.REGISTRY.has(descriptor.value as object);
+		return descriptor !== undefined && "value" in descriptor && this.isDisabledImplementation(descriptor.value);
+	}
+
+	/**
+	 * Tells whether a function is one `@ApiService` defined for a function it disabled.
+	 * @param {unknown} implementation - Function to inspect.
+	 * @returns {boolean} True when it is a disabled function.
+	 */
+	public static isDisabledImplementation(implementation: unknown): boolean {
+		return typeof implementation === "function" && this.REGISTRY.has(implementation);
 	}
 }

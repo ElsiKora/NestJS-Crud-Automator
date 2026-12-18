@@ -1,5 +1,5 @@
 import type { IApiBaseEntity } from "@interface/api-base-entity.interface";
-import type { IApiControllerPropertiesRouteBaseRelationsRequest } from "@interface/decorator/api";
+import type { IApiControllerPropertiesRouteBaseRelationsRequest, IApiControllerPropertiesRouteBaseRelationsResponse } from "@interface/decorator/api";
 import type { Type } from "@nestjs/common";
 import type { TApiEntityReference } from "@type/api-entity-reference.type";
 import type { TTypeOrmInheritanceMetadataArguments, TTypeOrmMetadataArgumentsStorage, TTypeOrmRelationMetadataArguments } from "@type/utility/typeorm";
@@ -8,6 +8,7 @@ import type { EntityMetadata } from "typeorm";
 import { ApiControllerGeneratedDisabledFunction } from "@class/api/controller/generated/disabled-function.class";
 import { ApiServiceBase } from "@class/api/service-base.class";
 import { EApiControllerRelationReferenceShape, EApiFunctionTransactionMode, EApiFunctionType, EApiRouteType } from "@enum/decorator/api";
+import { ApiControllerHasResponseRelationInclude } from "@utility/api/controller/has-response-relation-include.utility";
 import { DatabaseTypeOrmGetChildEntities } from "@utility/database/typeorm/get/child-entities.utility";
 import { DatabaseTypeOrmIsInverseSideRelation } from "@utility/database/typeorm/is/inverse-side-relation.utility";
 import { EnumIsValue } from "@utility/enum/is-value.utility";
@@ -16,7 +17,7 @@ import { GetClassHierarchy } from "@utility/get/class-hierarchy.utility";
 import { getMetadataArgsStorage, Repository } from "typeorm";
 
 const REQUEST_RELATION_LOCK_MODES: ReadonlySet<unknown> = new Set<unknown>(["pessimistic_read", "pessimistic_write"]);
-const REQUEST_RELATIONS_BOOTSTRAP_CHECKS: WeakMap<object, Array<{ owner: string; relationConfig: IApiControllerPropertiesRouteBaseRelationsRequest<IApiBaseEntity> }>> = new WeakMap<object, Array<{ owner: string; relationConfig: IApiControllerPropertiesRouteBaseRelationsRequest<IApiBaseEntity> }>>();
+const REQUEST_RELATIONS_BOOTSTRAP_CHECKS: WeakMap<object, Array<(controller: unknown) => void>> = new WeakMap<object, Array<(controller: unknown) => void>>();
 
 export class ApiControllerRequestRelationsValidator {
 	/**
@@ -58,6 +59,21 @@ export class ApiControllerRequestRelationsValidator {
 			if (typeof includeValue === "object" && repository instanceof Repository) {
 				this.assertNestedKeys(repository.metadata, includeValue as Record<string, unknown>, owner, relationKey);
 			}
+		}
+	}
+
+	/**
+	 * Refuses a custom route whose response relations reload each response row through the GET function of a controller `service` that `@ApiService` disables.
+	 * @param {unknown} controller - Controller instance with its injected service.
+	 * @param {string} owner - Route description that prefixes the message.
+	 * @returns {void}
+	 * @throws {Error} When the GET function of the controller service is disabled with `functions.get.generation.isEnabled: false`.
+	 */
+	public static assertResponseLoaded(controller: unknown, owner: string): void {
+		const service: unknown = (controller as { service?: unknown } | null | undefined)?.service;
+
+		if (typeof service === "object" && service !== null && ApiControllerGeneratedDisabledFunction.isDisabled(service, EApiFunctionType.GET)) {
+			throw ErrorException(`${owner} relations.response.load.include reloads each response row with its relations through the GET function of the controller service (service "${service.constructor.name}"), but @ApiService disables that function with functions.get.generation.isEnabled: false. Enable the function, or leave relations.response.load.include out.`);
 		}
 	}
 
@@ -144,8 +160,38 @@ export class ApiControllerRequestRelationsValidator {
 			return;
 		}
 
-		const check: { owner: string; relationConfig: IApiControllerPropertiesRouteBaseRelationsRequest<IApiBaseEntity> } = { owner, relationConfig: relationConfig };
-		const checks: Array<typeof check> | undefined = REQUEST_RELATIONS_BOOTSTRAP_CHECKS.get(prototype);
+		this.addBootstrapCheck(prototype, (controller: unknown): void => {
+			ApiControllerRequestRelationsValidator.assertLoaded(controller, owner, relationConfig);
+		});
+	}
+
+	/**
+	 * Registers the check of a custom route's response relations for application bootstrap: the route reloads each response row with its relations through the GET function of the controller `service`, which `@ApiService` must not disable.
+	 * A REQUEST-scoped controller gets no bootstrap hook from Nest, so for it the disabled function names itself on the first call.
+	 * @param {object} prototype - Prototype of the controller class.
+	 * @param {string} owner - Route description that prefixes the message.
+	 * @param {IApiControllerPropertiesRouteBaseRelationsResponse<E> | undefined} relationConfig - Response relation configuration of the route.
+	 * @returns {void}
+	 * @template E - The entity type
+	 */
+	public static registerResponse<E extends IApiBaseEntity>(prototype: object, owner: string, relationConfig: IApiControllerPropertiesRouteBaseRelationsResponse<E> | undefined): void {
+		if (!ApiControllerHasResponseRelationInclude(relationConfig?.load?.include)) {
+			return;
+		}
+
+		this.addBootstrapCheck(prototype, (controller: unknown): void => {
+			ApiControllerRequestRelationsValidator.assertResponseLoaded(controller, owner);
+		});
+	}
+
+	/**
+	 * Adds a check to the application bootstrap hook of a controller class, installing the hook once per class.
+	 * @param {object} prototype - Prototype of the controller class.
+	 * @param {(controller: unknown) => void} check - Check that receives the controller instance.
+	 * @returns {void}
+	 */
+	private static addBootstrapCheck(prototype: object, check: (controller: unknown) => void): void {
+		const checks: Array<(controller: unknown) => void> | undefined = REQUEST_RELATIONS_BOOTSTRAP_CHECKS.get(prototype);
 
 		if (checks) {
 			checks.push(check);
@@ -153,14 +199,14 @@ export class ApiControllerRequestRelationsValidator {
 			return;
 		}
 
-		const registeredChecks: Array<typeof check> = [check];
+		const registeredChecks: Array<(controller: unknown) => void> = [check];
 		const controllerHook: (() => unknown) | undefined = (prototype as { onApplicationBootstrap?: () => unknown }).onApplicationBootstrap;
 
 		REQUEST_RELATIONS_BOOTSTRAP_CHECKS.set(prototype, registeredChecks);
 
 		(prototype as { onApplicationBootstrap?: () => unknown }).onApplicationBootstrap = async function (this: unknown): Promise<void> {
 			for (const registeredCheck of registeredChecks) {
-				ApiControllerRequestRelationsValidator.assertLoaded(this, registeredCheck.owner, registeredCheck.relationConfig);
+				registeredCheck(this);
 			}
 
 			await controllerHook?.call(this);

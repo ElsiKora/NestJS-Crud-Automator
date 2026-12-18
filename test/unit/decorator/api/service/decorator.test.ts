@@ -498,7 +498,10 @@ describe("ApiService", () => {
 			}
 
 			expect(ApiControllerGeneratedDisabledFunction.isDisabled(service, functionType)).toBe(true);
-			expect(() => ApiControllerGeneratedFunctionCapability.resolve(service, functionType, functionType as never, ServiceEntity)).toThrow("is not protected by its built-in decorator");
+			// A REQUEST-scoped or lazily created controller reaches the function only at request time, where the disabled function names itself.
+			expect(() => ApiControllerGeneratedFunctionCapability.resolve(service, functionType, functionType as never, ServiceEntity)).toThrow(`[NestJS-Crud-Automator] Function "DisabledFunctionService.${functionType}" is disabled: @ApiService sets functions.${functionType}.generation.isEnabled to false`);
+			expect(() => ApiControllerGeneratedFunctionCapability.resolveTransactionMode(service, functionType, functionType as never, ServiceEntity)).toThrow(`Function "DisabledFunctionService.${functionType}" is disabled`);
+			expect(() => ApiControllerGeneratedFunctionCapability.resolve(service, functionType, functionType as never, ServiceEntity)).not.toThrow("is not protected by its built-in decorator");
 		});
 
 		it("keeps generating the functions a read-only service leaves out of the map", async () => {
@@ -564,6 +567,158 @@ describe("ApiService", () => {
 			}
 
 			expect(() => new FieldDeleteService()).toThrow('Service "FieldDeleteService" declares its own delete method and also disables the DELETE function');
+		});
+
+		describe("on a service that extends another @ApiService", () => {
+			it("lets a child disable functions its parent generates, without refusing the parent's generated functions as its own", async () => {
+				const repository: Record<string, ReturnType<typeof vi.fn>> = createRepository();
+
+				@ApiService({ entity: ServiceEntity })
+				class ParentFullService extends ApiServiceBase<ServiceEntity> {
+					public constructor(public repository: unknown) {
+						super();
+					}
+				}
+
+				@ApiService({ entity: ServiceEntity, functions: { [EApiFunctionType.CREATE]: { generation: { isEnabled: false } }, [EApiFunctionType.GET]: { generation: { isEnabled: false } } } })
+				class ChildReadlessService extends ParentFullService {}
+
+				const child: ChildReadlessService = new ChildReadlessService(repository);
+				const parent: ParentFullService = new ParentFullService(repository);
+
+				await expect(child.get({ where: { id: "id-1" } })).rejects.toThrow('Function "ChildReadlessService.get" is disabled');
+				await expect(child.create({ name: "created" })).rejects.toThrow('Function "ChildReadlessService.create" is disabled');
+				await expect(child.getMany({ where: { id: "id-1" } })).resolves.toEqual([]);
+				expect(ApiControllerGeneratedDisabledFunction.isDisabled(child, EApiFunctionType.GET)).toBe(true);
+				expect(ApiControllerGeneratedDisabledFunction.isDisabled(child, EApiFunctionType.GET_MANY)).toBe(false);
+				expect(repository.save).not.toHaveBeenCalled();
+				expect(repository.findOne).not.toHaveBeenCalled();
+				await expect(parent.get({ where: { id: "id-1" } })).resolves.toMatchObject({ id: "id-1" });
+				expect(ApiControllerGeneratedDisabledFunction.isDisabled(parent, EApiFunctionType.GET)).toBe(false);
+			});
+
+			it("does not let a parent's disabled function leak into a child that generates it", async () => {
+				const repository: Record<string, ReturnType<typeof vi.fn>> = createRepository();
+
+				@ApiService({ entity: ServiceEntity, functions: { [EApiFunctionType.CREATE]: { generation: { isEnabled: false } }, [EApiFunctionType.GET]: { generation: { isEnabled: false } } } })
+				class ParentReadlessService extends ApiServiceBase<ServiceEntity> {
+					public constructor(public repository: unknown) {
+						super();
+					}
+				}
+
+				@ApiService({ entity: ServiceEntity })
+				class ChildFullService extends ParentReadlessService {}
+
+				const child: ChildFullService = new ChildFullService(repository);
+				const parent: ParentReadlessService = new ParentReadlessService(repository);
+
+				await expect(child.get({ where: { id: "id-1" } })).resolves.toMatchObject({ id: "id-1" });
+				expect(ApiControllerGeneratedDisabledFunction.isDisabled(child, EApiFunctionType.GET)).toBe(false);
+				expect(ApiControllerGeneratedDisabledFunction.isDisabled(child, EApiFunctionType.CREATE)).toBe(false);
+				expect(ApiControllerGeneratedFunctionCapability.resolveTransactionMode(child, EApiFunctionType.CREATE, EApiFunctionType.CREATE, ServiceEntity)).toBe(EApiFunctionTransactionMode.SUPPORTS);
+				await expect(parent.get({ where: { id: "id-1" } })).rejects.toThrow('Function "ParentReadlessService.get" is disabled');
+			});
+
+			it("governs a generated function by the config of the class being constructed", () => {
+				@ApiService({ entity: ServiceEntity, functions: { [EApiFunctionType.GET]: { transaction: { mode: EApiFunctionTransactionMode.REQUIRED } } } })
+				class ParentRequiredService extends ApiServiceBase<ServiceEntity> {}
+
+				@ApiService({ entity: ServiceEntity, functions: { [EApiFunctionType.GET]: { transaction: { mode: EApiFunctionTransactionMode.SUPPORTS } } } })
+				class ChildSupportsService extends ParentRequiredService {}
+
+				expect(ApiControllerGeneratedFunctionCapability.resolveTransactionMode(new ChildSupportsService(), EApiFunctionType.GET, EApiFunctionType.GET, ServiceEntity)).toBe(EApiFunctionTransactionMode.SUPPORTS);
+				expect(ApiControllerGeneratedFunctionCapability.resolveTransactionMode(new ParentRequiredService(), EApiFunctionType.GET, EApiFunctionType.GET, ServiceEntity)).toBe(EApiFunctionTransactionMode.REQUIRED);
+			});
+
+			it("still refuses a child's own instance field and keeps it when the child generates the function", () => {
+				@ApiService({ entity: ServiceEntity })
+				class ParentFieldService extends ApiServiceBase<ServiceEntity> {}
+
+				@ApiService({ entity: ServiceEntity, functions: { [EApiFunctionType.DELETE]: { generation: { isEnabled: false } } } })
+				class ChildFieldDeleteService extends ParentFieldService {
+					public override delete: () => Promise<void> = async (): Promise<void> => undefined;
+				}
+
+				const ownGet: () => Promise<ServiceEntity> = async (): Promise<ServiceEntity> => ({ id: "own" }) as ServiceEntity;
+
+				@ApiService({ entity: ServiceEntity })
+				class ChildFieldGetService extends ParentFieldService {
+					public override get: () => Promise<ServiceEntity> = ownGet;
+				}
+
+				expect(() => new ChildFieldDeleteService()).toThrow('Service "ChildFieldDeleteService" declares its own delete method and also disables the DELETE function');
+				expect(new ChildFieldGetService().get).toBe(ownGet);
+			});
+
+			it("runs a method the child declares instead of the function its parent generates", async () => {
+				const repository: Record<string, ReturnType<typeof vi.fn>> = createRepository();
+
+				@ApiService({ entity: ServiceEntity })
+				class ParentGeneratingService extends ApiServiceBase<ServiceEntity> {
+					public constructor(public repository: unknown) {
+						super();
+					}
+				}
+
+				@ApiService({ entity: ServiceEntity })
+				class ChildOwnGetService extends ParentGeneratingService {
+					public override async get(): Promise<ServiceEntity> {
+						return { id: "own" } as ServiceEntity;
+					}
+				}
+
+				const child: ChildOwnGetService = new ChildOwnGetService(repository);
+
+				expect(Object.prototype.hasOwnProperty.call(child, EApiFunctionType.GET)).toBe(false);
+				await expect(child.get()).resolves.toEqual({ id: "own" });
+				expect(repository.findOne).not.toHaveBeenCalled();
+				expect(() => ApiControllerGeneratedFunctionCapability.resolve(child, EApiFunctionType.GET, EApiFunctionType.GET, ServiceEntity)).toThrow("Generated get service function is not protected by its built-in decorator");
+				await expect(child.getMany({ where: { id: "id-1" } })).resolves.toEqual([]);
+				await expect(new ParentGeneratingService(repository).get({ where: { id: "id-1" } })).resolves.toMatchObject({ id: "id-1" });
+			});
+
+			it("runs a method the child declares instead of the function its parent disables", async () => {
+				const repository: Record<string, ReturnType<typeof vi.fn>> = createRepository();
+
+				@ApiService({ entity: ServiceEntity, functions: { [EApiFunctionType.GET]: { generation: { isEnabled: false } } } })
+				class ParentDisablingService extends ApiServiceBase<ServiceEntity> {
+					public constructor(public repository: unknown) {
+						super();
+					}
+				}
+
+				@ApiService({ entity: ServiceEntity })
+				class ChildOwnGetService extends ParentDisablingService {
+					public override async get(): Promise<ServiceEntity> {
+						return { id: "own" } as ServiceEntity;
+					}
+				}
+
+				const child: ChildOwnGetService = new ChildOwnGetService(repository);
+
+				expect(Object.prototype.hasOwnProperty.call(child, EApiFunctionType.GET)).toBe(false);
+				expect(ApiControllerGeneratedDisabledFunction.isDisabled(child, EApiFunctionType.GET)).toBe(false);
+				await expect(child.get()).resolves.toEqual({ id: "own" });
+				expect(repository.findOne).not.toHaveBeenCalled();
+				await expect(new ParentDisablingService(repository).get({ where: { id: "id-1" } })).rejects.toThrow('Function "ParentDisablingService.get" is disabled');
+			});
+
+			it("still refuses at class decoration a child that declares a method and disables it", () => {
+				@ApiService({ entity: ServiceEntity })
+				class ParentGeneratingService extends ApiServiceBase<ServiceEntity> {}
+
+				expect(() => {
+					@ApiService({ entity: ServiceEntity, functions: { [EApiFunctionType.GET]: { generation: { isEnabled: false } } } })
+					class ChildOwnDisabledGetService extends ParentGeneratingService {
+						public override async get(): Promise<ServiceEntity> {
+							return { id: "own" } as ServiceEntity;
+						}
+					}
+
+					return ChildOwnDisabledGetService;
+				}).toThrow('Service "ChildOwnDisabledGetService" declares its own get method and also disables the GET function');
+			});
 		});
 
 		it.each([[{ generation: { isEnabled: false }, transaction: { mode: EApiFunctionTransactionMode.SUPPORTS } }], [{ generation: { isEnabled: false }, persistenceMode: EApiFunctionUpdatePersistenceMode.PATCH }]])("refuses a disabled entry that also configures the function: %j", (entry: object) => {

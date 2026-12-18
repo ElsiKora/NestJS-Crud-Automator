@@ -227,4 +227,58 @@ describe("ApiControllerRequestRelationsValidator", () => {
 			expect(() => ApiControllerRequestRelationsValidator.register(Controller.prototype, ValidatorItemEntity as never, OWNER, config({ include: { missing: true } }))).toThrow('Route relations.request key "missing" is not a relation');
 		});
 	});
+
+	describe("registerResponse and assertResponseLoaded", () => {
+		const RESPONSE_MESSAGE: string = 'Route relations.response.load.include reloads each response row with its relations through the GET function of the controller service (service "ValidatorOwnerService"), but @ApiService disables that function with functions.get.generation.isEnabled: false. Enable the function, or leave relations.response.load.include out.';
+
+		it("rejects a controller service whose GET function @ApiService disables, and accepts one that disables only its writes or has no service", () => {
+			const readless: ValidatorOwnerService = new ValidatorOwnerService(undefined);
+			const readOnly: ValidatorOwnerService = new ValidatorOwnerService(undefined);
+
+			ApiControllerGeneratedDisabledFunction.define(readless, EApiFunctionType.GET);
+			ApiControllerGeneratedDisabledFunction.define(readOnly, EApiFunctionType.CREATE);
+
+			expect(() => ApiControllerRequestRelationsValidator.assertResponseLoaded({ service: readless }, OWNER)).toThrow(RESPONSE_MESSAGE);
+			expect(() => ApiControllerRequestRelationsValidator.assertResponseLoaded({ service: readOnly }, OWNER)).not.toThrow();
+			expect(() => ApiControllerRequestRelationsValidator.assertResponseLoaded({}, OWNER)).not.toThrow();
+			expect(() => ApiControllerRequestRelationsValidator.assertResponseLoaded(undefined, OWNER)).not.toThrow();
+		});
+
+		it("runs the response check from the one bootstrap hook it shares with the request checks", async () => {
+			const calls: Array<string> = [];
+
+			class Controller {
+				public service?: ValidatorOwnerService;
+
+				public onApplicationBootstrap(): void {
+					calls.push("controller");
+				}
+			}
+
+			ApiControllerRequestRelationsValidator.registerResponse(Controller.prototype, OWNER, { load: { include: { owner: true } } } as never);
+			const hook: unknown = Controller.prototype.onApplicationBootstrap;
+			ApiControllerRequestRelationsValidator.register(Controller.prototype, ValidatorItemEntity as never, OWNER, config({ include: { owner: false } }));
+
+			const readless: Controller = new Controller();
+			readless.service = new ValidatorOwnerService(undefined);
+			ApiControllerGeneratedDisabledFunction.define(readless.service, EApiFunctionType.GET);
+
+			expect(Controller.prototype.onApplicationBootstrap).toBe(hook);
+			await expect(readless.onApplicationBootstrap()).rejects.toThrow(RESPONSE_MESSAGE);
+			expect(calls).toEqual([]);
+
+			const readable: Controller = new Controller();
+			readable.service = new ValidatorOwnerService(undefined);
+			await readable.onApplicationBootstrap();
+			expect(calls).toEqual(["controller"]);
+		});
+
+		it.each([undefined, { load: { include: {} } }, { load: {} }])("adds no hook without a response include: %j", (relationConfig: unknown) => {
+			class Controller {}
+
+			ApiControllerRequestRelationsValidator.registerResponse(Controller.prototype, OWNER, relationConfig as never);
+
+			expect("onApplicationBootstrap" in Controller.prototype).toBe(false);
+		});
+	});
 });

@@ -52,7 +52,8 @@ export function ApiService<E extends IApiBaseEntity>(properties: TApiServiceProp
 
 				// A disabled function replaces the ApiServiceBase stub, which would resolve as if it wrote.
 				for (const functionType of disabledFunctionTypes) {
-					if (Object.prototype.hasOwnProperty.call(this, functionType)) {
+					// A function a parent @ApiService defined on this instance gives way: the config of this class governs its own instance.
+					if (Object.prototype.hasOwnProperty.call(this, functionType) && !ApiServiceIsDefinedFunction(this, functionType)) {
 						throw ErrorException(ApiServiceDescribeDisabledOwnFunction(originalConstructor.name, functionType));
 					}
 
@@ -99,6 +100,7 @@ export function ApiService<E extends IApiBaseEntity>(properties: TApiServiceProp
 						writable: true,
 					});
 					ApiControllerGeneratedFunctionCapability.markOwn(this, EApiFunctionType.GET_LIST, EApiFunctionType.GET_LIST, entity, functions?.[EApiFunctionType.GET_LIST]?.transaction?.mode ?? EApiFunctionTransactionMode.SUPPORTS);
+					ApiServiceMarkDefinedFunction(this, EApiFunctionType.GET_LIST);
 				}
 
 				if (!disabledFunctionTypes.has(EApiFunctionType.GET) && ApiServiceShouldDefineFunction(this, originalConstructor.prototype, EApiFunctionType.GET)) {
@@ -141,6 +143,7 @@ export function ApiService<E extends IApiBaseEntity>(properties: TApiServiceProp
 						writable: true,
 					});
 					ApiControllerGeneratedFunctionCapability.markOwn(this, EApiFunctionType.GET, EApiFunctionType.GET, entity, functions?.[EApiFunctionType.GET]?.transaction?.mode ?? EApiFunctionTransactionMode.SUPPORTS);
+					ApiServiceMarkDefinedFunction(this, EApiFunctionType.GET);
 				}
 
 				if (!disabledFunctionTypes.has(EApiFunctionType.GET_MANY) && ApiServiceShouldDefineFunction(this, originalConstructor.prototype, EApiFunctionType.GET_MANY)) {
@@ -183,6 +186,7 @@ export function ApiService<E extends IApiBaseEntity>(properties: TApiServiceProp
 						writable: true,
 					});
 					ApiControllerGeneratedFunctionCapability.markOwn(this, EApiFunctionType.GET_MANY, EApiFunctionType.GET_MANY, entity, functions?.[EApiFunctionType.GET_MANY]?.transaction?.mode ?? EApiFunctionTransactionMode.SUPPORTS);
+					ApiServiceMarkDefinedFunction(this, EApiFunctionType.GET_MANY);
 				}
 
 				if (!disabledFunctionTypes.has(EApiFunctionType.CREATE) && ApiServiceShouldDefineFunction(this, originalConstructor.prototype, EApiFunctionType.CREATE)) {
@@ -225,6 +229,7 @@ export function ApiService<E extends IApiBaseEntity>(properties: TApiServiceProp
 						writable: true,
 					});
 					ApiControllerGeneratedFunctionCapability.markOwn(this, EApiFunctionType.CREATE, EApiFunctionType.CREATE, entity, functions?.[EApiFunctionType.CREATE]?.transaction?.mode ?? EApiFunctionTransactionMode.SUPPORTS);
+					ApiServiceMarkDefinedFunction(this, EApiFunctionType.CREATE);
 				}
 
 				if (!disabledFunctionTypes.has(EApiFunctionType.UPDATE) && ApiServiceShouldDefineFunction(this, originalConstructor.prototype, EApiFunctionType.UPDATE)) {
@@ -268,6 +273,7 @@ export function ApiService<E extends IApiBaseEntity>(properties: TApiServiceProp
 						writable: true,
 					});
 					ApiControllerGeneratedFunctionCapability.markOwn(this, EApiFunctionType.UPDATE, EApiFunctionType.UPDATE, entity, functions?.[EApiFunctionType.UPDATE]?.transaction?.mode ?? EApiFunctionTransactionMode.SUPPORTS);
+					ApiServiceMarkDefinedFunction(this, EApiFunctionType.UPDATE);
 				}
 
 				if (!disabledFunctionTypes.has(EApiFunctionType.DELETE) && ApiServiceShouldDefineFunction(this, originalConstructor.prototype, EApiFunctionType.DELETE)) {
@@ -310,6 +316,7 @@ export function ApiService<E extends IApiBaseEntity>(properties: TApiServiceProp
 						writable: true,
 					});
 					ApiControllerGeneratedFunctionCapability.markOwn(this, EApiFunctionType.DELETE, EApiFunctionType.DELETE, entity, functions?.[EApiFunctionType.DELETE]?.transaction?.mode ?? EApiFunctionTransactionMode.SUPPORTS);
+					ApiServiceMarkDefinedFunction(this, EApiFunctionType.DELETE);
 				}
 			}
 		};
@@ -322,6 +329,11 @@ export function ApiService<E extends IApiBaseEntity>(properties: TApiServiceProp
 		return ExtendedClass as TFunction;
 	};
 }
+
+/**
+ * Functions `@ApiService` generated on service instances, so a subclass decorated with `@ApiService` tells them apart from functions the application set.
+ */
+const API_SERVICE_DEFINED_FUNCTIONS: WeakSet<object> = new WeakSet<object>();
 
 /**
  * Refuses, when the service class is declared, a disabled function entry that also configures the function or names a method the class declares.
@@ -376,15 +388,58 @@ function ApiServiceHasOwnMethod(prototype: unknown, functionName: EApiFunctionTy
 }
 
 /**
+ * Tells whether the own function of an instance under a name is one an `@ApiService` constructor defined, generated or disabled, rather than one the application set.
+ * @param {object} instance - Service instance.
+ * @param {EApiFunctionType} functionName - Function name.
+ * @returns {boolean} True when an `@ApiService` constructor defined the own function.
+ */
+function ApiServiceIsDefinedFunction(instance: object, functionName: EApiFunctionType): boolean {
+	const descriptor: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(instance, functionName);
+
+	if (!descriptor || !("value" in descriptor)) {
+		return false;
+	}
+
+	return (typeof descriptor.value === "function" && API_SERVICE_DEFINED_FUNCTIONS.has(descriptor.value as object)) || ApiControllerGeneratedDisabledFunction.isDisabledImplementation(descriptor.value);
+}
+
+/**
+ * Records the own function an `@ApiService` constructor just generated on an instance.
+ * @param {object} instance - Service instance.
+ * @param {EApiFunctionType} functionName - Function name.
+ * @returns {void}
+ */
+function ApiServiceMarkDefinedFunction(instance: object, functionName: EApiFunctionType): void {
+	const descriptor: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(instance, functionName);
+
+	if (descriptor && "value" in descriptor && typeof descriptor.value === "function") {
+		API_SERVICE_DEFINED_FUNCTIONS.add(descriptor.value as object);
+	}
+}
+
+/**
  * Checks whether ApiService should define a generated function on the instance.
+ * A function a parent `@ApiService` defined on the instance gives way, so the config of the class being constructed governs its own instance:
+ * it is replaced by the generated function, or removed when the class declares its own method of that name, so that method runs.
  * @param {unknown} instance - Service instance after constructor field initializers ran.
  * @param {unknown} prototype - Original service prototype.
  * @param {EApiFunctionType} functionName - Generated function name.
- * @returns {boolean} True when no direct implementation exists.
+ * @returns {boolean} True when neither the instance nor the class declares the function itself.
  */
 function ApiServiceShouldDefineFunction(instance: unknown, prototype: unknown, functionName: EApiFunctionType): boolean {
 	if (Object.prototype.hasOwnProperty.call(instance, functionName)) {
-		return false;
+		if (!ApiServiceIsDefinedFunction(instance as object, functionName)) {
+			return false;
+		}
+
+		if (ApiServiceHasOwnMethod(prototype, functionName)) {
+			// The class declares the method, so the function a parent @ApiService put on the instance must not hide it.
+			Reflect.deleteProperty(instance as object, functionName);
+
+			return false;
+		}
+
+		return true;
 	}
 
 	return !ApiServiceHasOwnMethod(prototype, functionName);
