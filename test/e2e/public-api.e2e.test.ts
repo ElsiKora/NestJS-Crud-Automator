@@ -30,6 +30,7 @@ import type {
 	TApiFunctionProperties,
 	TApiServiceProperties,
 	TApiServiceFunctionDisabledProperties,
+	IApiControllerParametersSource,
 	IApiHookPermissionSource,
 	IApiSubscriberFunctionExecutionContextData,
 	IApiSubscriberFunctionExecutionContextUpdateData,
@@ -61,8 +62,11 @@ import type {
 } from "../../src/index";
 
 import {
+	API_CONTROLLER_PARAMETERS_SOURCE_METADATA_KEY,
 	ApiAuthorizationPolicy,
 	ApiAuthorizationPolicyBase,
+	ApiPropertyCopy,
+	ApiPropertyDescribe,
 	ApiFunction,
 	ApiFunctionUpdate,
 	ApiService,
@@ -80,6 +84,7 @@ import {
 	EApiControllerGetListQueryUnlistedFields,
 	EApiControllerRequestTarget,
 	EApiControllerRelationReferenceShape,
+	EApiDtoType,
 	EApiFunctionContextStorageKind,
 	EApiFunctionSubscriberTransactionExpectation,
 	EApiFunctionTransactionEventStatus,
@@ -102,6 +107,7 @@ import {
 	GetDefaultStringFormatProperties,
 } from "../../src/index";
 import { BadRequestException } from "@nestjs/common";
+import { Entity, PrimaryGeneratedColumn } from "typeorm";
 import { describe, expect, it } from "vitest";
 
 class PublicApiUser {
@@ -661,5 +667,32 @@ describe("public API exports (E2E)", () => {
 		} satisfies TApiServiceProperties<PublicApiUser>;
 
 		expect(typeof ApiService(service)).toBe("function");
+	});
+
+	it("exports the copy source metadata key and its value type, and keeps the other PARAMETERS DTO keys private, from built dist", async (): Promise<void> => {
+		const builtPackageEntryPath: string = "../../dist/index.js";
+
+		for (const built of [await import(builtPackageEntryPath), createRequire(import.meta.url)(builtPackageEntryPath)] as Array<Record<string, unknown>>) {
+			expect(built.API_CONTROLLER_PARAMETERS_SOURCE_METADATA_KEY).toBe("API_CONTROLLER_PARAMETERS_SOURCE_METADATA_KEY");
+			expect(built).not.toHaveProperty("API_CONTROLLER_PARAMETERS_DTO_METADATA_KEY");
+			expect(built).not.toHaveProperty("API_CONTROLLER_PARAMETERS_AUTO_COPY_METADATA_KEY");
+		}
+
+		@Entity("public_api_source_rows")
+		class PublicApiSourceEntity {
+			@ApiPropertyDescribe({ description: "publicApiSourceId", type: EApiPropertyDescribeType.UUID })
+			@PrimaryGeneratedColumn("uuid")
+			public id!: string;
+		}
+
+		class PublicApiSourceCopyDto {
+			@ApiPropertyCopy({ dtoType: EApiDtoType.PARAMETERS, entity: PublicApiSourceEntity, method: EApiRouteType.GET, propertyName: "id" })
+			public sourceId!: string;
+		}
+
+		const source: IApiControllerParametersSource | undefined = Reflect.getMetadata(API_CONTROLLER_PARAMETERS_SOURCE_METADATA_KEY, PublicApiSourceCopyDto.prototype, "sourceId") as IApiControllerParametersSource | undefined;
+
+		expect(source?.column.name).toBe("id");
+		expect(source?.entityMetadata.name).toBe(PublicApiSourceEntity.name);
 	});
 });

@@ -12,8 +12,7 @@ import type { IApiControllerParametersRouteDtoAttempt } from "../../../../src/in
 import type { IApiControllerParametersRouteDtoExposure } from "../../../../src/index";
 // @ts-expect-error The startup check reports problems internally, so the package root does not export them.
 import type { IApiControllerParametersRouteDtoProblem } from "../../../../src/index";
-// @ts-expect-error The copied source column of a path value is read internally, so the package root does not export it.
-import type { IApiControllerParametersSource } from "../../../../src/index";
+import type { IApiControllerParametersSource, IApiEntity, IApiEntityColumn, TApiPropertyDescribeProperties } from "../../../../src/index";
 // @ts-expect-error The safe integer range check reads its options internally, so the package root does not export them.
 import type { INumberIntegerRange } from "../../../../src/index";
 
@@ -26,7 +25,11 @@ describe("path value rule interfaces", () => {
 		expectTypeOf<IApiControllerParametersRouteDtoExposure>().toBeAny();
 		expectTypeOf<IApiControllerParametersRouteDtoProblem>().toBeAny();
 		expectTypeOf<IApiControllerParametersRule>().toBeAny();
-		expectTypeOf<IApiControllerParametersSource>().toBeAny();
 		expectTypeOf<INumberIntegerRange>().toBeAny();
+	});
+
+	it("export the copied source column, the value of API_CONTROLLER_PARAMETERS_SOURCE_METADATA_KEY", () => {
+		expectTypeOf<IApiControllerParametersSource>().not.toBeAny();
+		expectTypeOf<IApiControllerParametersSource>().toEqualTypeOf<{ column: IApiEntityColumn<unknown>; entityMetadata: IApiEntity<unknown>; metadata: TApiPropertyDescribeProperties }>();
 	});
 });

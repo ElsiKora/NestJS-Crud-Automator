@@ -46,6 +46,32 @@ const subscriberOptions: IApiRouteSubscriberProperties<PostEntity> | undefined =
 
 Write these keys only through the decorators. Metadata set by hand is read the same way, but its shape is not checked.
 
+## Property Copy Source Key
+
+### `API_CONTROLLER_PARAMETERS_SOURCE_METADATA_KEY`
+
+| Written by         | Target                                     | Value                                                   |
+| ------------------ | ------------------------------------------ | ------------------------------------------------------- |
+| `@ApiPropertyCopy` | Host DTO prototype, per host property name | `IApiControllerParametersSource` of the copied property |
+
+`ApiPropertyCopy` records the described source column of every property it copies, whatever its route and DTO type. A securable `@ApiRouteCustom` route reads it to check a path value by the column's rule. The value has three members:
+
+| Member           | Type                             | Description                                                                                |
+| ---------------- | -------------------------------- | ------------------------------------------------------------------------------------------ |
+| `column`         | `IApiEntityColumn<unknown>`      | The copied entity column.                                                                  |
+| `entityMetadata` | `IApiEntity<unknown>`            | Metadata of the entity the column belongs to.                                              |
+| `metadata`       | `TApiPropertyDescribeProperties` | The `@ApiPropertyDescribe` properties of the column, with the copy's `metadata` merged in. |
+
+```typescript
+import type { IApiControllerParametersSource } from "@elsikora/nestjs-crud-automator";
+
+import { API_CONTROLLER_PARAMETERS_SOURCE_METADATA_KEY } from "@elsikora/nestjs-crud-automator";
+
+const source: IApiControllerParametersSource | undefined = Reflect.getMetadata(API_CONTROLLER_PARAMETERS_SOURCE_METADATA_KEY, PostParametersDto.prototype, "postId");
+```
+
+A copy with `shouldAutoResolveContext` records it only once a route context reaches the DTO. The other keys the PARAMETERS DTO checks use are internal and not exported.
+
 ## Related resources
 
 - [Decorators](/docs/nestjs-crud-automator/api-reference/decorators)
