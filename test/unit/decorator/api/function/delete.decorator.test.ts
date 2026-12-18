@@ -403,7 +403,7 @@ describe("ApiFunctionDelete", () => {
 		expect(JSON.stringify((refusal as ConflictException).getResponse())).not.toMatch(/items|owners|FK_owner_items|id-1/u);
 		expect((refusal as ConflictException).cause).toMatchObject({ driverError });
 		expect(errorSubscribers.mock.calls.at(-1)?.at(-1)).toBe(refusal);
-		expect(verbose.mock.calls.map((call: Array<unknown>) => call[0])).toContain('Foreign key violation (still referenced) for entity DeleteEntity: errorType=QueryFailedError sqlState=23503 details={"constraint":"FK_owner_items","field":"id","referencedTable":"items","table":"items"}');
+		expect(verbose.mock.calls.map((call: Array<unknown>) => call[0])).toContain('Foreign key violation (still referenced) for entity DeleteEntity: errorType=QueryFailedError sqlState=23503 details={"constraint":"FK_owner_items","referencedField":"id","referencedTable":"owners","table":"items"}');
 	});
 
 	it("answers 409 for a foreign key violation on delete whatever direction the driver names", async () => {

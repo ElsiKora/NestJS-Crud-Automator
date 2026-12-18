@@ -3,7 +3,8 @@ import { QueryFailedError } from "typeorm";
 /**
  * Extracts best-effort details from a TypeORM FOREIGN KEY violation (QueryFailedError).
  * Works best with PostgreSQL (driverError.detail / driverError.constraint).
- * The PostgreSQL detail is read from both ends: the key columns from its start and the referenced table from its end, so a key value cannot stand in for either.
+ * The PostgreSQL detail is read from both ends: the key columns from its start and the table it names from its end, so a key value cannot stand in for either.
+ * `table` and `field` name the referencing table and its key columns, and `referencedTable` and `referencedField` the table and columns they reference, in either direction: a PostgreSQL detail of a row still referenced names the referenced columns and the referencing table, and its message names the referenced table first.
  * `detail` and `value` quote the client key value; the other fields are schema names.
  * @param {unknown} error - Error thrown by TypeORM
  * @returns {{ constraint?: string; detail?: string; field?: string; referencedField?: string; referencedTable?: string; table?: string; value?: string } | undefined}
@@ -60,12 +61,22 @@ export function DatabaseTypeOrmGetForeignKeyViolationDetails(error: unknown): { 
 		referencedTable = postgresMissingMatch.groups?.referencedTable;
 	}
 
-	const postgresReferencedMatch: null | RegExpExecArray = /^Key \((?<field>[^)]+)\)=\((?<value>.*)\) is still referenced from table "(?<referencedTable>[^"]+)"\.?$/su.exec(detailOrMessage);
+	let referencingTable: string | undefined;
+
+	// A row still referenced: the detail names the referenced key columns and the referencing table, and the message the referenced table first
+	const postgresReferencedMatch: null | RegExpExecArray = /^Key \((?<referencedField>[^)]+)\)=\((?<value>.*)\) is still referenced from table "(?<table>[^"]+)"\.?$/su.exec(detailOrMessage);
 
 	if (postgresReferencedMatch) {
-		field ??= postgresReferencedMatch.groups?.field;
+		referencedField = postgresReferencedMatch.groups?.referencedField;
 		value ??= postgresReferencedMatch.groups?.value;
-		referencedTable ??= postgresReferencedMatch.groups?.referencedTable;
+		referencingTable = postgresReferencedMatch.groups?.table;
+	}
+
+	const postgresParentRowMatch: null | RegExpExecArray = /^update or delete on table "(?<referencedTable>[^"]+)" violates foreign key constraint "[^"]*" on table "(?<table>[^"]+)"$/u.exec(message);
+
+	if (postgresParentRowMatch) {
+		referencedTable ??= postgresParentRowMatch.groups?.referencedTable;
+		referencingTable ??= postgresParentRowMatch.groups?.table;
 	}
 
 	const mysqlForeignKeyMatch: null | RegExpExecArray = /FOREIGN KEY \(`(?<field>[^`]+)`\) REFERENCES `(?<referencedTable>[^`]+)` \(`(?<referencedField>[^`]+)`\)/.exec(detailOrMessage);
@@ -92,10 +103,10 @@ export function DatabaseTypeOrmGetForeignKeyViolationDetails(error: unknown): { 
 		}
 	}
 
-	let table: string | undefined = tableFromDriver;
+	let table: string | undefined = tableFromDriver ?? referencingTable;
 
 	if (!table) {
-		const postgresTableMatch: null | RegExpExecArray = /on table "(?<table>[^"]+)"/.exec(message);
+		const postgresTableMatch: null | RegExpExecArray = /^insert or update on table "(?<table>[^"]+)"/.exec(message);
 
 		if (postgresTableMatch) {
 			table = postgresTableMatch.groups?.table;

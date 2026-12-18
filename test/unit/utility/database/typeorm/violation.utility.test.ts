@@ -193,6 +193,18 @@ describe("TypeORM violation helpers", () => {
 		expect(details?.value).toBe('x) is still referenced from table "secret"');
 	});
 
+	it.each([
+		["with the table the driver states", { code: "23503", constraint: "FK_owner", detail: 'Key (id)=(owner-1) is still referenced from table "items".', message: 'update or delete on table "owners" violates foreign key constraint "FK_owner" on table "items"', table: "items" }],
+		["without the table the driver states", { code: "23503", constraint: "FK_owner", detail: 'Key (id)=(owner-1) is still referenced from table "items".', message: 'update or delete on table "owners" violates foreign key constraint "FK_owner" on table "items"' }],
+		["without a detail", { code: "23503", constraint: "FK_owner", message: 'update or delete on table "owners" violates foreign key constraint "FK_owner" on table "items"' }],
+	])("names the referencing and the referenced table of a PostgreSQL row still referenced %s", (name: string, driverError: Record<string, unknown>) => {
+		const details = DatabaseTypeOrmGetForeignKeyViolationDetails(buildQueryError(driverError, driverError.message as string));
+
+		expect(details).toMatchObject({ constraint: "FK_owner", referencedTable: "owners", table: "items" });
+		expect(details?.field).toBeUndefined();
+		expect(details?.referencedField).toBe(name === "without a detail" ? undefined : "id");
+	});
+
 	it("detects entity not found errors", () => {
 		expect(DatabaseTypeOrmIsEntityNotFound({ name: "EntityNotFoundError" })).toBe(true);
 		expect(DatabaseTypeOrmIsEntityNotFound({ message: "Could not find any entity of type" })).toBe(true);

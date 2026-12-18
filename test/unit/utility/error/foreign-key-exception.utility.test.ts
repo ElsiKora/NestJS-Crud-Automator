@@ -56,4 +56,12 @@ describe("ErrorForeignKeyException", () => {
 		expect(verbose.mock.calls[0]?.[0]).toBe('Foreign key violation (reference not valid) for entity OwnerEntity: errorType=QueryFailedError sqlState=23503 details={"constraint":"FK_owner","field":"ownerId","referencedTable":"owners","table":"items"}');
 		expect(verbose.mock.contexts[0]).toMatchObject({ context: "NestJS-Crud-Automator/ApiFunctionCreate" });
 	});
+
+	it("logs the referencing and the referenced table of a PostgreSQL row still referenced", () => {
+		const verbose = vi.spyOn(LoggerUtility.prototype, "verbose").mockImplementation(() => undefined);
+
+		ErrorForeignKeyException(OwnerEntity, EApiFunctionType.DELETE, POSTGRES_REFERENCED);
+
+		expect(verbose.mock.calls[0]?.[0]).toBe('Foreign key violation (still referenced) for entity OwnerEntity: errorType=QueryFailedError sqlState=23503 details={"constraint":"FK_owner","referencedField":"id","referencedTable":"owners","table":"items"}');
+	});
 });

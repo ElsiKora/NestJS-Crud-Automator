@@ -182,7 +182,11 @@ interface IRefusalCase {
 	// The OpenAPI path of the route, with the values of its path parameters
 	path: string;
 	pathValues?: Record<string, string>;
+	// The table the foreign key references, which the PostgreSQL log names as referencedTable
+	referencedTable: string;
 	status: HttpStatus.BAD_REQUEST | HttpStatus.CONFLICT;
+	// The table that holds the foreign key, which the PostgreSQL log names as table
+	table: string;
 }
 
 // A full body names each required relation, and its own columns name the same row
@@ -190,30 +194,42 @@ const itemBody = (ownerId: string, regionCode: string, siteCode: string): Record
 const noteBody = (ownerId: string): Record<string, unknown> => ({ name: "note", owner: ownerId, ownerId });
 
 const CASES: ReadonlyArray<IRefusalCase> = [
-	{ entityName: "FkOwnerEntity", method: "DELETE", name: "DELETE of a row an item still references", path: "/fk-owners/{id}", pathValues: { id: OWNER_ITEM }, status: HttpStatus.CONFLICT },
-	{ entityName: "FkOwnerEntity", method: "DELETE", name: "DELETE of a row only an eager relation still references", path: "/fk-owners/{id}", pathValues: { id: OWNER_NOTE }, status: HttpStatus.CONFLICT },
-	{ entityName: "FkSiteEntity", method: "DELETE", name: "DELETE of a row a composite foreign key still references", path: "/fk-sites/{regionCode}/{siteCode}", pathValues: { regionCode: "r1", siteCode: "s1" }, status: HttpStatus.CONFLICT },
-	{ body: { ...itemBody(OWNER_MISSING, "r1", "s1"), id: "item-new" }, entityName: "FkItemEntity", method: "POST", name: "POST naming a missing row", path: "/fk-items", status: HttpStatus.BAD_REQUEST },
-	{ body: itemBody(OWNER_MISSING, "r1", "s1"), entityName: "FkItemEntity", method: "PUT", name: "PUT naming a missing row", path: "/fk-items/{id}", pathValues: { id: ITEM }, status: HttpStatus.BAD_REQUEST },
-	{ body: { ownerId: OWNER_MISSING }, entityName: "FkItemEntity", method: "PATCH", name: "PATCH naming a missing row", path: "/fk-items/{id}", pathValues: { id: ITEM }, status: HttpStatus.BAD_REQUEST },
-	{ body: { ...itemBody(OWNER_ITEM, "r9", "s9"), id: "item-new" }, entityName: "FkItemEntity", method: "POST", name: "POST naming a missing row through a composite foreign key", path: "/fk-items", status: HttpStatus.BAD_REQUEST },
-	{ body: itemBody(OWNER_ITEM, "r9", "s9"), entityName: "FkItemEntity", method: "PUT", name: "PUT naming a missing row through a composite foreign key", path: "/fk-items/{id}", pathValues: { id: ITEM }, status: HttpStatus.BAD_REQUEST },
-	{ body: { regionCode: "r9", siteCode: "s9" }, entityName: "FkItemEntity", method: "PATCH", name: "PATCH naming a missing row through a composite foreign key", path: "/fk-items/{id}", pathValues: { id: ITEM }, status: HttpStatus.BAD_REQUEST },
-	{ body: { ...noteBody(OWNER_MISSING), id: "note-new" }, entityName: "FkNoteEntity", method: "POST", name: "POST of an entity with an eager relation naming a missing row", path: "/fk-notes", status: HttpStatus.BAD_REQUEST },
-	{ body: noteBody(OWNER_MISSING), entityName: "FkNoteEntity", method: "PUT", name: "PUT of an entity with an eager relation naming a missing row", path: "/fk-notes/{id}", pathValues: { id: NOTE }, status: HttpStatus.BAD_REQUEST },
-	{ body: { ownerId: OWNER_MISSING }, entityName: "FkNoteEntity", method: "PATCH", name: "PATCH of an entity with an eager relation naming a missing row", path: "/fk-notes/{id}", pathValues: { id: NOTE }, status: HttpStatus.BAD_REQUEST },
+	{ entityName: "FkOwnerEntity", method: "DELETE", name: "DELETE of a row an item still references", path: "/fk-owners/{id}", pathValues: { id: OWNER_ITEM }, referencedTable: "fk_owners", status: HttpStatus.CONFLICT, table: "fk_items" },
+	{ entityName: "FkOwnerEntity", method: "DELETE", name: "DELETE of a row only an eager relation still references", path: "/fk-owners/{id}", pathValues: { id: OWNER_NOTE }, referencedTable: "fk_owners", status: HttpStatus.CONFLICT, table: "fk_notes" },
+	{ entityName: "FkSiteEntity", method: "DELETE", name: "DELETE of a row a composite foreign key still references", path: "/fk-sites/{regionCode}/{siteCode}", pathValues: { regionCode: "r1", siteCode: "s1" }, referencedTable: "fk_sites", status: HttpStatus.CONFLICT, table: "fk_items" },
+	{ body: { ...itemBody(OWNER_MISSING, "r1", "s1"), id: "item-new" }, entityName: "FkItemEntity", method: "POST", name: "POST naming a missing row", path: "/fk-items", referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_items" },
+	{ body: itemBody(OWNER_MISSING, "r1", "s1"), entityName: "FkItemEntity", method: "PUT", name: "PUT naming a missing row", path: "/fk-items/{id}", pathValues: { id: ITEM }, referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_items" },
+	{ body: { ownerId: OWNER_MISSING }, entityName: "FkItemEntity", method: "PATCH", name: "PATCH naming a missing row", path: "/fk-items/{id}", pathValues: { id: ITEM }, referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_items" },
+	{ body: { ...itemBody(OWNER_ITEM, "r9", "s9"), id: "item-new" }, entityName: "FkItemEntity", method: "POST", name: "POST naming a missing row through a composite foreign key", path: "/fk-items", referencedTable: "fk_sites", status: HttpStatus.BAD_REQUEST, table: "fk_items" },
+	{ body: itemBody(OWNER_ITEM, "r9", "s9"), entityName: "FkItemEntity", method: "PUT", name: "PUT naming a missing row through a composite foreign key", path: "/fk-items/{id}", pathValues: { id: ITEM }, referencedTable: "fk_sites", status: HttpStatus.BAD_REQUEST, table: "fk_items" },
+	{ body: { regionCode: "r9", siteCode: "s9" }, entityName: "FkItemEntity", method: "PATCH", name: "PATCH naming a missing row through a composite foreign key", path: "/fk-items/{id}", pathValues: { id: ITEM }, referencedTable: "fk_sites", status: HttpStatus.BAD_REQUEST, table: "fk_items" },
+	{ body: { ...noteBody(OWNER_MISSING), id: "note-new" }, entityName: "FkNoteEntity", method: "POST", name: "POST of an entity with an eager relation naming a missing row", path: "/fk-notes", referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_notes" },
+	{ body: noteBody(OWNER_MISSING), entityName: "FkNoteEntity", method: "PUT", name: "PUT of an entity with an eager relation naming a missing row", path: "/fk-notes/{id}", pathValues: { id: NOTE }, referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_notes" },
+	{ body: { ownerId: OWNER_MISSING }, entityName: "FkNoteEntity", method: "PATCH", name: "PATCH of an entity with an eager relation naming a missing row", path: "/fk-notes/{id}", pathValues: { id: NOTE }, referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_notes" },
 ];
 
 // Driver text the body must not carry: table and constraint names, column names and every key value the cases use
 const LEAK_PATTERN: RegExp = /fk_|FK_|ownerId|regionCode|siteCode|owner-|item-|note-|r1|s1|r9|s9|referenced from|not present|foreign key constraint/u;
 
-// The schema names each driver gives to the log: SQLite names no constraint, table or column
-const LOG_EVIDENCE: Record<TDatabase, RegExp> = {
-	mariadb: /errorType=QueryFailedError details=\{"constraint":"FK_[^"]+"(?:,"(?:field|referencedField|referencedTable)":"[^"]+")*\}$/u,
-	mysql: /errorType=QueryFailedError details=\{"constraint":"FK_[^"]+"(?:,"(?:field|referencedField|referencedTable)":"[^"]+")*\}$/u,
-	postgres: /errorType=QueryFailedError sqlState=23503 details=\{"constraint":"FK_[^"]+","field":"[^"]+","referencedTable":"[^"]+","table":"[^"]+"\}$/u,
-	sqlite: /errorType=QueryFailedError details=\{\}$/u,
-};
+/**
+ * The schema names each driver gives to the log: PostgreSQL names the referencing table and its columns, or the referenced columns of a row still referenced, and the referenced table; SQLite names no constraint, table or column.
+ * @param {TDatabase} database - Database of the run.
+ * @param {IRefusalCase} refusalCase - Refused request.
+ * @returns {RegExp} The end of the log line.
+ */
+function logEvidence(database: TDatabase, refusalCase: IRefusalCase): RegExp {
+	if (database === "postgres") {
+		const columns: string = refusalCase.status === HttpStatus.CONFLICT ? '"referencedField":"[^"]+"' : '"field":"[^"]+"';
+
+		return new RegExp(`errorType=QueryFailedError sqlState=23503 details=\\{"constraint":"FK_[^"]+",${columns},"referencedTable":"${refusalCase.referencedTable}","table":"${refusalCase.table}"\\}$`, "u");
+	}
+
+	if (database === "sqlite") {
+		return /errorType=QueryFailedError details=\{\}$/u;
+	}
+
+	return /errorType=QueryFailedError details=\{"constraint":"FK_[^"]+"(?:,"(?:field|referencedField|referencedTable)":"[^"]+")*\}$/u;
+}
 
 // Key values the cases send or store, which the log must not quote
 const LOG_VALUE_PATTERN: RegExp = /owner-|item-|note-|"r1|"s1|r9|s9|"detail"|"value"/u;
@@ -424,7 +440,7 @@ describe.each<{ database: TDatabase; databaseName: string }>([
 
 				expect(logged).toHaveLength(1);
 				expect(logged[0]).toContain(`Foreign key violation (${isConflict ? "still referenced" : "reference not valid"}) for entity ${refusalCase.entityName}: `);
-				expect(logged[0]).toMatch(LOG_EVIDENCE[database]);
+				expect(logged[0]).toMatch(logEvidence(database, refusalCase));
 				expect(logged[0]).not.toMatch(LOG_VALUE_PATTERN);
 				expect(await readStored()).toEqual(STORED);
 			});
