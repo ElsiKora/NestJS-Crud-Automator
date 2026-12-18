@@ -691,6 +691,10 @@ export class PostEntity {
 }
 ```
 
+### Partitioned Targets
+
+A bound on a join column of a composite to-one relation, such as `transactionCreatedAt[operator]=between` on an entry that names its transaction by `(transactionId, transactionCreatedAt)`, is also applied to the transaction's `createdAt` when the same request filters through that relation, so a transaction table partitioned by `createdAt` is read only in the partitions the range covers. [Bounds Copied Through Composite Join Columns](/docs/guides/relations#bounds-copied-through-composite-join-columns) has the rules.
+
 ## Next Steps
 
 - [Pagination](/docs/nestjs-crud-automator/guides/pagination) - Paginate filtered results

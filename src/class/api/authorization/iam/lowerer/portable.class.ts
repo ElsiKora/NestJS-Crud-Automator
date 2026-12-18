@@ -161,7 +161,10 @@ export class ApiAuthorizationIamPortableLowerer {
 		const expression: (columnAlias: string) => string = sql.expression ?? ((columnAlias: string): string => columnAlias);
 		const parameter: string = sql.parameter ? sql.parameter(`:${parameterName}`) : `:${parameterName}`;
 
-		return { isExact: true, operand: this.createRaw((columnAlias: string): string => `${expression(columnAlias)} ${IAM_LOWERER_OPERATOR_SQL.get(operator) ?? "="} ${parameter}`, { [parameterName]: value }) };
+		const compare = (columnAlias: string): string => `${expression(columnAlias)} ${IAM_LOWERER_OPERATOR_SQL.get(operator) ?? "="} ${parameter}`;
+
+		// Every comparison but `<>` is a constant bound, which a join column may pass on to the column it references.
+		return { isExact: true, operand: operator === EApiAuthorizationIamPredicateOperator.NOT_EQUAL ? this.createRaw(compare, { [parameterName]: value }) : ApiSubqueryRaw.createBound(compare, { [parameterName]: value }) };
 	}
 
 	/**
@@ -178,12 +181,14 @@ export class ApiAuthorizationIamPortableLowerer {
 		}
 
 		const parameterName: string = this.createParameterName("in", atom.values);
+		// A positive IN is a constant bound, which a join column may pass on to the column it references.
+		const create = (sql: (columnAlias: string) => string, parameters: Record<string, unknown>): FindOperator<unknown> => (atom.isNegated ? this.createRaw(sql, parameters) : ApiSubqueryRaw.createBound(sql, parameters));
 
 		if (atom.values.length === 1) {
-			return { isExact: true, operand: this.createRaw((columnAlias: string): string => `${expression(columnAlias)} ${atom.isNegated ? "<>" : "="} :${parameterName}`, { [parameterName]: atom.values[0] }) };
+			return { isExact: true, operand: create((columnAlias: string): string => `${expression(columnAlias)} ${atom.isNegated ? "<>" : "="} :${parameterName}`, { [parameterName]: atom.values[0] }) };
 		}
 
-		return { isExact: true, operand: this.createRaw((columnAlias: string): string => `${expression(columnAlias)} ${atom.isNegated ? "NOT IN" : "IN"} (:...${parameterName})`, { [parameterName]: [...atom.values] }) };
+		return { isExact: true, operand: create((columnAlias: string): string => `${expression(columnAlias)} ${atom.isNegated ? "NOT IN" : "IN"} (:...${parameterName})`, { [parameterName]: [...atom.values] }) };
 	}
 
 	/**
@@ -617,9 +622,12 @@ export class ApiAuthorizationIamPortableLowerer {
 		const startName: string = this.createCompareParameterName(atom, start);
 		const endName: string = this.createCompareParameterName(atom, end);
 
+		const parameters: Record<string, unknown> = { [endName]: end, [startName]: start };
+
+		// Only the range itself is a bound a join may copy: what lies outside it also holds for other values.
 		return {
 			isExact: true,
-			operand: this.createRaw((columnAlias: string): string => (isOutside ? `(${columnAlias} < :${startName} OR ${columnAlias} >= :${endName})` : `(${columnAlias} >= :${startName} AND ${columnAlias} < :${endName})`), { [endName]: end, [startName]: start }),
+			operand: isOutside ? this.createRaw((columnAlias: string): string => `(${columnAlias} < :${startName} OR ${columnAlias} >= :${endName})`, parameters) : ApiSubqueryRaw.createBound((columnAlias: string): string => `(${columnAlias} >= :${startName} AND ${columnAlias} < :${endName})`, parameters),
 		};
 	}
 

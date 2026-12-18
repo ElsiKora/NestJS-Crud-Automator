@@ -5,6 +5,7 @@ import type { DataSource, Driver, EntityMetadata, FindManyOptions, FindOneOption
 import { Buffer } from "node:buffer";
 
 import { ApiFunctionBoundOperator } from "@class/api/function/bound-operator.class";
+import { ApiFunctionJoinColumnBound } from "@class/api/function/join-column-bound.class";
 import { API_CONTROLLER_CURSOR_EXACT_TIMESTAMP_FORMAT } from "@constant/api-controller-cursor.constant";
 import { DATABASE_COLUMN_TYPE_CONSTANT } from "@constant/database-column-type.constant";
 import { DATABASE_DRIVER_TYPE_CONSTANT } from "@constant/database-driver-type.constant";
@@ -413,11 +414,12 @@ export class ApiFunctionKeyPageLoader {
 	/**
 	 * Binds the `Date` conditions of PostgreSQL `timestamptz` columns as canonical UTC text, after the column transformer.
 	 * pg serializes a `Date` through a local offset truncated to whole minutes, so filters, scopes, and keys of any read would miss the instant otherwise.
+	 * Before that, on every driver, the constant bounds on join columns of a composite owning to-one relation pass on to the columns they reference (`ApiFunctionJoinColumnBound`).
 	 * @template O The find options type
 	 * @template E The entity type
 	 * @param {Repository<E>} repository - Repository of the read
 	 * @param {O} options - Find options of the read
-	 * @returns {O} The options themselves when nothing binds, otherwise a copy with the bound where clause and the same prototype
+	 * @returns {O} The options themselves when nothing binds or passes on, otherwise a copy with the bound where clause and the same prototype
 	 */
 	private static bindOptions<O extends FindOneOptions<E>, E extends ObjectLiteral>(repository: Repository<E>, options: O): O {
 		const where: unknown = options.where;
@@ -427,7 +429,8 @@ export class ApiFunctionKeyPageLoader {
 			return options;
 		}
 
-		const boundWhere: unknown = this.bindBranch(driver, repository.metadata, where);
+		// Bounds pass on to the joined columns first, so the copies bind like the conditions they copy.
+		const boundWhere: unknown = this.bindBranch(driver, repository.metadata, ApiFunctionJoinColumnBound.propagate(repository.metadata, where));
 
 		if (boundWhere === where) {
 			return options;

@@ -1,4 +1,5 @@
 import type { IApiControllerGetListQueryPlanFilterRelationCondition } from "@interface/class/api/controller/get-list/query/plan/filter/relation";
+import type { RelationMetadata } from "typeorm";
 
 /**
  * The correlated subquery of one relation filter field on one DataSource, with every name escaped by its driver.
@@ -16,4 +17,6 @@ export interface IApiControllerGetListQueryRelationFilterShape {
 	leaf: string;
 	/** Escaped conditions every joined row meets, such as not being soft-deleted. */
 	rowConditions: ReadonlyArray<string>;
+	/** The composite owning to-one relation of the row the first table is the target of, with the escaped column of that table for each referenced column's database name; absent for any other first hop. */
+	tie?: { expressions: ReadonlyMap<string, string>; relation: RelationMetadata };
 }

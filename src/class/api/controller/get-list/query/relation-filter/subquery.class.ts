@@ -1,9 +1,9 @@
 import type { IApiControllerGetListQueryOperator, IApiControllerGetListQueryPlan, IApiControllerGetListQueryPlanFilterField } from "@interface/class/api/controller/get-list/query";
 import type { IApiControllerGetListQueryPlanFilterRelation, IApiControllerGetListQueryPlanFilterRelationCondition, IApiControllerGetListQueryPlanFilterRelationHop } from "@interface/class/api/controller/get-list/query/plan/filter/relation";
 import type { IApiControllerGetListQueryRelationFilterShape } from "@interface/class/api/controller/get-list/query/relation-filter";
-import type { IApiSubqueryJoinPair, IApiSubqueryJoinTable } from "@interface/class/api/subquery";
+import type { IApiSubqueryJoinPair, IApiSubqueryJoinTable, IApiSubqueryRawBound } from "@interface/class/api/subquery";
 import type { TTypeOrmColumnMetadata } from "@type/utility/typeorm";
-import type { DataSource, EntityMetadata, FindOperator, ObjectLiteral, RelationMetadata, Repository } from "typeorm";
+import type { DataSource, EntityMetadata, ObjectLiteral, RelationMetadata, Repository } from "typeorm";
 
 import { createHash } from "node:crypto";
 
@@ -11,8 +11,10 @@ import { ApiSubqueryJoin, ApiSubqueryOperand, ApiSubqueryRaw } from "@class/api/
 import { FILTER_OPERATOR_REGISTRY_CONSTANT } from "@constant/filter";
 import { FILTER_RELATION_CONSTANT } from "@constant/filter/relation.constant";
 import { EFilterOperand } from "@enum/filter";
+import { DatabaseTypeOrmBindInstant } from "@utility/database/typeorm/bind/instant.utility";
 import { DatabaseTypeOrmIsRepository } from "@utility/database/typeorm/is/repository.utility";
 import { ErrorException } from "@utility/error/exception.utility";
+import { Between, Equal, FindOperator, In, InstanceChecker } from "typeorm";
 
 // The subquery of each relation filter field, per DataSource: the metadata that writes it never changes.
 const RELATION_FILTER_SHAPES: WeakMap<DataSource, WeakMap<IApiControllerGetListQueryPlanFilterField, IApiControllerGetListQueryRelationFilterShape>> = new WeakMap<DataSource, WeakMap<IApiControllerGetListQueryPlanFilterField, IApiControllerGetListQueryRelationFilterShape>>();
@@ -57,15 +59,35 @@ export class ApiControllerGetListQueryRelationFilterSubquery {
 			predicates.push(this.render(this.compileCondition(condition, dataSource), expression, parameters, dataSource, field.path, source));
 		}
 
-		const sql = (columnAlias: string): string => {
-			// TypeORM passes `<alias>.<property>` of the column the condition attaches to; the row's alias is all this reads of it.
-			const alias: string = dataSource.driver.escape(columnAlias.slice(0, columnAlias.lastIndexOf(".")));
-			const correlation: Array<string> = shape.correlation.map(({ inner, outer }: { inner: string; outer: string }): string => `${inner} = ${alias}.${outer}`);
+		const write =
+			(bounds: ReadonlyArray<string>): ((columnAlias: string) => string) =>
+			(columnAlias: string): string => {
+				// TypeORM passes `<alias>.<property>` of the column the condition attaches to; the row's alias is all this reads of it.
+				const alias: string = dataSource.driver.escape(columnAlias.slice(0, columnAlias.lastIndexOf(".")));
+				const correlation: Array<string> = shape.correlation.map(({ inner, outer }: { inner: string; outer: string }): string => `${inner} = ${alias}.${outer}`);
 
-			return `EXISTS (SELECT 1 FROM ${shape.from} WHERE ${[...correlation, ...shape.rowConditions, ...predicates].join(" AND ")})`;
+				return `EXISTS (SELECT 1 FROM ${shape.from} WHERE ${[...correlation, ...shape.rowConditions, ...bounds, ...predicates].join(" AND ")})`;
+			};
+		const tie: IApiControllerGetListQueryRelationFilterShape["tie"] = shape.tie;
+
+		if (!tie) {
+			return { key: shape.key, operator: ApiSubqueryRaw.create(write([]), parameters) };
+		}
+
+		// A constant bound of the row on a join column of this relation also holds for the column it references, which prunes a partitioned target.
+		const withBounds = (bounds: ReadonlyArray<IApiSubqueryRawBound>): FindOperator<unknown> => {
+			const boundParameters: Record<string, unknown> = { ...parameters };
+
+			const boundPredicates: Array<string> = bounds.flatMap(({ column, condition }: IApiSubqueryRawBound): Array<string> => {
+				const expression: string | undefined = tie.expressions.get(column.databaseName);
+
+				return expression === undefined ? [] : [this.renderBound(condition, column, expression, boundParameters, dataSource, field.path, source)];
+			});
+
+			return ApiSubqueryRaw.create(write(boundPredicates), boundParameters);
 		};
 
-		return { key: shape.key, operator: ApiSubqueryRaw.create(sql, parameters) };
+		return { key: shape.key, operator: ApiSubqueryRaw.createCorrelated(write([]), parameters, { relation: tie.relation, withBounds }) };
 	}
 
 	/**
@@ -261,6 +283,45 @@ export class ApiControllerGetListQueryRelationFilterSubquery {
 	}
 
 	/**
+	 * Writes a constant bound of the row on the column of the first table its join column references, binding each value as the row's condition binds it.
+	 * @param {unknown} condition - The bound: a plain value, an equality, an order comparison, a range, an IN, a library bound or an AND of them.
+	 * @param {TTypeOrmColumnMetadata} column - The referenced column.
+	 * @param {string} expression - The escaped referenced column.
+	 * @param {Record<string, unknown>} parameters - Parameters of the subquery, which this adds to.
+	 * @param {DataSource} dataSource - The DataSource.
+	 * @param {string} path - Key of the field, which names its parameters and an error.
+	 * @param {string} source - Controller and route, for an error.
+	 * @returns {string} The SQL.
+	 */
+	private static renderBound(condition: unknown, column: TTypeOrmColumnMetadata, expression: string, parameters: Record<string, unknown>, dataSource: DataSource, path: string, source: string): string {
+		const bind = (value: unknown): unknown => DatabaseTypeOrmBindInstant(value, dataSource.driver.normalizeType(column), dataSource.options.type, column.transformer);
+
+		if (!InstanceChecker.isFindOperator(condition)) {
+			return this.render(Equal(bind(condition)), expression, parameters, dataSource, path, source);
+		}
+
+		const operator: FindOperator<unknown> = condition as FindOperator<unknown>;
+		const value: unknown = operator.value;
+
+		if (operator.type === "and") {
+			return `(${(value as Array<unknown>).map((child: unknown): string => this.renderBound(child, column, expression, parameters, dataSource, path, source)).join(" AND ")})`;
+		}
+
+		if (operator.type === "between") {
+			const [start, end]: Array<unknown> = value as Array<unknown>;
+
+			return this.render(Between(bind(start), bind(end)), expression, parameters, dataSource, path, source);
+		}
+
+		if (operator.type === "in") {
+			return this.render(In((value as Array<unknown>).map((item: unknown): unknown => bind(item))), expression, parameters, dataSource, path, source);
+		}
+
+		// A library raw binds its own values; an equality or order comparison binds its one value.
+		return this.render(operator.type === "raw" ? operator : new FindOperator<unknown>(operator.type, bind(value)), expression, parameters, dataSource, path, source);
+	}
+
+	/**
 	 * Writes the subquery of a field from the entity metadata.
 	 * @param {IApiControllerGetListQueryPlanFilterField} field - The field.
 	 * @param {EntityMetadata} root - Metadata of the route entity.
@@ -343,6 +404,10 @@ export class ApiControllerGetListQueryRelationFilterSubquery {
 			return { condition, expression: column(tableIndex, conditionColumn) };
 		});
 
+		const firstHop: IApiControllerGetListQueryPlanFilterRelationHop | undefined = relationFilter.hops[0];
+		const firstRelation: RelationMetadata | undefined = firstHop?.source === undefined && firstHop ? root.findRelationWithPropertyPath(firstHop.relation) : undefined;
+		const isTie: boolean = firstRelation !== undefined && (firstRelation.isManyToOne || firstRelation.isOneToOneOwner) && firstRelation.joinColumns.length > 1;
+
 		return {
 			conditions,
 			correlation: first.on.map((pair: IApiSubqueryJoinPair): { inner: string; outer: string } => ({ inner: column(0, pair.column), outer: dataSource.driver.escape(pair.previous.databaseName) })),
@@ -350,6 +415,7 @@ export class ApiControllerGetListQueryRelationFilterSubquery {
 			key,
 			leaf: column(leafTable, leafColumn),
 			rowConditions: tables.flatMap((table: IApiSubqueryJoinTable, index: number): Array<string> => (table.metadata.deleteDateColumn ? [`${column(index, table.metadata.deleteDateColumn)} IS NULL`] : [])),
+			...(isTie && firstRelation ? { tie: { expressions: new Map<string, string>(first.on.map((pair: IApiSubqueryJoinPair): [string, string] => [pair.column.databaseName, column(0, pair.column)])), relation: firstRelation } } : {}),
 		};
 	}
 }

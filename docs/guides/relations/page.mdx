@@ -463,6 +463,31 @@ const posts = await postService.getList({
 });
 ```
 
+### Bounds Copied Through Composite Join Columns
+
+A partitioned table is pruned only by conditions on its own partition key. A ledger entry that names its transaction by both columns of the transaction's key, `(transactionId → id, transactionCreatedAt → createdAt)`, may bound `transactionCreatedAt` to one day, but the database does not carry a range across the join, so a condition on the transaction would read every partition of the transaction table.
+
+The built-in `get`, `getList` and `getMany` functions, which every generated read and every service call of them goes through, copy such a bound across:
+
+- the row column is a join column of a `@ManyToOne`, or a `@OneToOne` with `@JoinColumn` on this side, that has two or more join columns, and the entity maps that join column as its own property;
+- the join column stores a value as the column it references does: the same type, `length`, `precision`, `scale`, `charset`, `collation`, `array` and `unsigned`, and the same `transformer` objects or none. A `varchar` join column under another collation than its referenced column, or one with a transformer the referenced column lacks, gets no copy, because the same range could match other values there;
+- the condition compares the column with constants only: a value, `Equal`, `In`, `LessThan`, `LessThanOrEqual`, `MoreThan`, `MoreThanOrEqual`, `Between`, an `And` of them, or a comparison an IAM policy lowers to (`DateGreaterThanEquals`, `NumericLessThan`, `StringEquals`, …);
+- the same where branch already reaches the relation: a condition on the related entity, which joins it, or a declared relation filter whose first hop is that relation, which reads it in an `EXISTS`.
+
+The bound is copied onto the referenced column, `createdAt` of the transaction: as `bound OR IS NULL` on a joined relation, which also keeps a row whose transaction does not exist, and as is inside the `EXISTS`, where the joined transaction has the bound value. The rows a query matches stay the same. The tie comes from the relation's join columns only, never from a database `CHECK`; a relation with one join column needs no copy, because the database carries an equality itself. Conditions that hold for other values too, such as `Not`, `IsNull`, `Like`, `NotEqual` or an IAM `DateNotEquals`, are not copied.
+
+```typescript
+// Day two only, through a filter of the route or a scope of a policy:
+await entryService.getList({
+	where: { transaction: { state: "posted" }, transactionCreatedAt: Between(dayStart, dayEnd) },
+});
+// SQL: … LEFT JOIN transactions t ON t.id = e."transactionId" AND t."createdAt" = e."transactionCreatedAt"
+//      WHERE e."transactionCreatedAt" BETWEEN $1 AND $2 AND t.state = $3
+//        AND (t."createdAt" BETWEEN $1 AND $2 OR t."createdAt" IS NULL)
+```
+
+From 5.5.0 the SQL of such a read has these extra conditions. A function subscriber still sees the where it was given; the copy is added when the query is built.
+
 ## Circular Relations
 
 ### Entities That Import Each Other
