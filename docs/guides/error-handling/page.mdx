@@ -661,6 +661,8 @@ A missing reference:
 
 A DELETE is always "still referenced". A CREATE or UPDATE is a missing reference, unless the driver states the other direction: the PostgreSQL detail `is still referenced from table`, MySQL and MariaDB errno `1451` (`ER_ROW_IS_REFERENCED_2`), or the MSSQL `REFERENCE constraint` conflict. SQLite names no direction, so the operation decides. A composite foreign key and a relation with `eager: true` answer the same bodies.
 
+MSSQL reports a CHECK constraint with the same error number `547` as a foreign key, so the constraint kind its message names before the first quoted name decides. SQL Server writes that kind in English in every server language, so a German or French message decides the same way: a `FOREIGN KEY` or `REFERENCE` constraint, of the same table included, is a foreign key refusal, a `CHECK` constraint is not, and a message that names neither stays a foreign key refusal. The driver's message decides, or the error's own message when the driver error has none. A CHECK failure answers the `500` of the function on MSSQL as on PostgreSQL, MySQL and MariaDB.
+
 The schema names go to the server log instead: the function logs the constraint, table, column, referenced table and referenced column that `DatabaseTypeOrmGetForeignKeyViolationDetails` reads, never the key value or the driver detail, with `FormatErrorEvidenceForLog` at the `verbose` level, under `NestJS-Crud-Automator/ApiFunctionCreate`, `ApiFunctionUpdate` or `ApiFunctionDelete`; set `NCD_LOG_LEVEL=verbose` to print it. The driver error stays in `cause`, and `onAfterError` function subscribers receive the `HttpException`.
 
 ## Retry Logic

@@ -8,12 +8,16 @@ const MYSQL_ROW_IS_REFERENCED_ERRNO: number = 1217;
 
 // The message SQLite gives a foreign key failure, after the code sqlite3 puts in front of it
 const SQLITE_FOREIGN_KEY_MESSAGE_PATTERN: RegExp = /^(?:SQLITE_CONSTRAINT\w*: )?FOREIGN KEY constraint failed/iu;
-const MSSQL_FOREIGN_KEY_CONSTRAINT_ERROR_NUMBER: number = 547;
+const MSSQL_CONSTRAINT_CONFLICT_ERROR_NUMBER: number = 547;
+
+// MSSQL error 547 covers CHECK constraints too. SQL Server keeps the constraint kind in English in every language, so the kind its message names before the first quoted name decides: FOREIGN KEY or REFERENCE, of the same table included, is a foreign key, CHECK is not
+const MSSQL_FOREIGN_KEY_KIND_PATTERN: RegExp = /\b(?:FOREIGN KEY|REFERENCE)\b/u;
+const MSSQL_CHECK_KIND_PATTERN: RegExp = /\bCHECK\b/u;
 
 /**
  * Detects whether a TypeORM QueryFailedError is caused by a FOREIGN KEY constraint violation.
  * The driver code, errno or SQLSTATE decides whenever the error carries one, since the MySQL, MariaDB and MSSQL message of another failure can quote a client value.
- * The message decides only for an error without any of them, and for a SQLite constraint code, since SQLite writes that message itself and quotes no value.
+ * The message decides only for an error without any of them, for a SQLite constraint code, since SQLite writes that message itself and quotes no value, and for MSSQL error `547`, which also covers CHECK constraints: its message, in any server language, names the constraint kind in English before any quoted name, and a message that names neither kind stays a foreign key violation.
  * @param {unknown} error - Error thrown by TypeORM
  * @returns {boolean} True if it looks like a FOREIGN KEY constraint violation
  */
@@ -53,9 +57,9 @@ export function DatabaseTypeOrmIsForeignKeyViolation(error: unknown): boolean {
 		return true;
 	}
 
-	// MSSQL
-	if (number === MSSQL_FOREIGN_KEY_CONSTRAINT_ERROR_NUMBER) {
-		return true;
+	// MSSQL: 547 is the conflict of any constraint, so a CHECK constraint is no foreign key violation
+	if (number === MSSQL_CONSTRAINT_CONFLICT_ERROR_NUMBER) {
+		return isMssqlForeignKeyConflict(readMessage(driverError?.message, error));
 	}
 
 	// SQLite: sqlite3 reports every constraint as SQLITE_CONSTRAINT and better-sqlite3 a RESTRICT action as SQLITE_CONSTRAINT_TRIGGER, so its message, which quotes no value, names the kind
@@ -123,4 +127,31 @@ export function DatabaseTypeOrmIsForeignKeyViolation(error: unknown): boolean {
  */
 function isErrno(errno: unknown, expected: number): boolean {
 	return errno === expected || errno === String(expected);
+}
+
+/**
+ * Tells a foreign key conflict of MSSQL error `547` from a CHECK conflict by the constraint kind its message names before the first quoted name, so neither a constraint, a database or a table name decides.
+ * @param {string} message - Message of the error.
+ * @returns {boolean} False only when the message names a CHECK constraint and no foreign key kind.
+ */
+function isMssqlForeignKeyConflict(message: string): boolean {
+	const kindText: string = message.split('"', 1)[0] ?? "";
+
+	return MSSQL_FOREIGN_KEY_KIND_PATTERN.test(kindText) || !MSSQL_CHECK_KIND_PATTERN.test(kindText);
+}
+
+/**
+ * Reads the message of a failure: the driver's own, else the one of the error.
+ * @param {unknown} driverMessage - Message of the driver error.
+ * @param {unknown} error - Error thrown by TypeORM.
+ * @returns {string} The message, or an empty string when neither carries one.
+ */
+function readMessage(driverMessage: unknown, error: unknown): string {
+	if (typeof driverMessage === "string" && driverMessage.length > 0) {
+		return driverMessage;
+	}
+
+	const errorMessage: unknown = error != null && typeof error === "object" ? (error as { message?: unknown }).message : undefined;
+
+	return typeof errorMessage === "string" ? errorMessage : "";
 }

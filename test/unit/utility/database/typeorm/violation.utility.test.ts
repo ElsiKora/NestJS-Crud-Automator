@@ -62,6 +62,42 @@ describe("TypeORM violation helpers", () => {
 		expect(DatabaseTypeOrmIsUniqueViolation(error)).toBe(false);
 	});
 
+	it.each([
+		["an INSERT naming a missing row", 'The INSERT statement conflicted with the FOREIGN KEY constraint "FK_owner". The conflict occurred in database "app", table "dbo.owners", column \'id\'.'],
+		["an INSERT naming a missing row of the same table", 'The INSERT statement conflicted with the FOREIGN KEY SAME TABLE constraint "FK_parent". The conflict occurred in database "app", table "dbo.nodes", column \'id\'.'],
+		["a DELETE of a row still referenced", 'The DELETE statement conflicted with the REFERENCE constraint "FK_owner". The conflict occurred in database "app", table "dbo.items", column \'ownerId\'.'],
+		["a DELETE of a row the same table still references", 'The DELETE statement conflicted with the SAME TABLE REFERENCE constraint "FK_parent". The conflict occurred in database "app", table "dbo.nodes", column \'parentId\'.'],
+		["a German server naming a missing row", 'Die INSERT-Anweisung steht in Konflikt mit der FOREIGN KEY-Einschränkung "FK_owner". Der Konflikt trat in der app-Datenbank, Tabelle "dbo.owners", column \'id\' auf.'],
+		["a French server naming a missing row", 'L\'instruction INSERT est en conflit avec la contrainte FOREIGN KEY "FK_owner". Le conflit s\'est produit dans la base de données "app", table "dbo.owners", column \'id\'.'],
+		["a German server naming a row still referenced", 'Die DELETE-Anweisung steht in Konflikt mit der REFERENCE-Einschränkung "FK_owner". Der Konflikt trat in der app-Datenbank, Tabelle "dbo.items", column \'ownerId\' auf.'],
+		["a Russian server naming a missing row", 'Конфликт инструкции INSERT с ограничением FOREIGN KEY "FK_owner".'],
+		["a message that names neither constraint kind", 'Конфликт инструкции INSERT с ограничением "FK_owner".'],
+	])("reads MSSQL error 547 for %s as a foreign key violation", (_case: string, message: string) => {
+		const error = buildQueryError({ code: "EREQUEST", message, number: 547 }, message);
+
+		expect(DatabaseTypeOrmIsForeignKeyViolation(error)).toBe(true);
+		expect(DatabaseTypeOrmIsUniqueViolation(error)).toBe(false);
+	});
+
+	it.each([
+		["a CHECK constraint", 'The INSERT statement conflicted with the CHECK constraint "CK_items_quantity". The conflict occurred in database "app", table "dbo.items", column \'quantity\'.'],
+		["a CHECK constraint whose name quotes foreign key wording", 'The UPDATE statement conflicted with the CHECK constraint "conflicted with the FOREIGN KEY constraint". The conflict occurred in database "app", table "dbo.items".'],
+		["a CHECK constraint on a German server", 'Die INSERT-Anweisung steht in Konflikt mit der CHECK-Einschränkung "CK_items_quantity". Der Konflikt trat in der app-Datenbank, Tabelle "dbo.items", column \'quantity\' auf.'],
+		["a CHECK constraint on a French server", 'L\'instruction UPDATE est en conflit avec la contrainte CHECK "CK_items_quantity". Le conflit s\'est produit dans la base de données "app", table "dbo.items", column \'quantity\'.'],
+	])("reads MSSQL error 547 for %s as neither a foreign key nor a unique violation", (_case: string, message: string) => {
+		const error = buildQueryError({ code: "EREQUEST", message, number: 547 }, message);
+
+		expect(DatabaseTypeOrmIsForeignKeyViolation(error)).toBe(false);
+		expect(DatabaseTypeOrmIsUniqueViolation(error)).toBe(false);
+	});
+
+	it.each([
+		["a foreign key", 'The INSERT statement conflicted with the FOREIGN KEY constraint "FK_owner". The conflict occurred in database "app", table "dbo.owners", column \'id\'.', true],
+		["a CHECK constraint", 'The INSERT statement conflicted with the CHECK constraint "CK_items_quantity". The conflict occurred in database "app", table "dbo.items", column \'quantity\'.', false],
+	])("reads MSSQL error 547 for %s from the error message when the driver error carries none", (_case: string, message: string, isForeignKey: boolean) => {
+		expect(DatabaseTypeOrmIsForeignKeyViolation(buildQueryError({ code: "EREQUEST", number: 547 }, message))).toBe(isForeignKey);
+	});
+
 	it("reads the message only when the error carries no driver code", () => {
 		expect(DatabaseTypeOrmIsForeignKeyViolation(buildQueryError({ code: "ER_BAD_NULL_ERROR", errno: 1048 }, "a foreign key constraint fails"))).toBe(false);
 		expect(DatabaseTypeOrmIsUniqueViolation(buildQueryError({ code: "ER_NO_REFERENCED_ROW_2", errno: 1452 }, "Duplicate entry"))).toBe(false);

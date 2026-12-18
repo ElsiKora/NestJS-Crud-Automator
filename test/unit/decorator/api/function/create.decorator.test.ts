@@ -7,7 +7,7 @@ import { ApiFunctionTransactionScope } from "@class/api/function/transaction/sco
 import { ApiSubscriberExecutor } from "@class/api/subscriber/executor.class";
 import { ApiFunctionCreate } from "@decorator/api/function/create.decorator";
 import { EApiFunctionTransactionMode, EApiFunctionType, EApiSubscriberOnType } from "@enum/decorator/api";
-import { BadRequestException, ConflictException, HttpStatus } from "@nestjs/common";
+import { BadRequestException, ConflictException, HttpStatus, InternalServerErrorException } from "@nestjs/common";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createTransactionFixture } from "@test/unit/fixture";
@@ -196,5 +196,26 @@ describe("ApiFunctionCreate", () => {
 
 		expect(refusal).toBeInstanceOf(ConflictException);
 		expect((refusal as ConflictException).getResponse()).toMatchObject({ message: "CREATEENTITY_DUPLICATE_KEY", statusCode: HttpStatus.CONFLICT });
+	});
+
+	it.each([
+		["a PostgreSQL CHECK", { code: "23514", constraint: "CHK_quantity", message: 'new row for relation "items" violates check constraint "CHK_quantity"', table: "items" }],
+		["an MSSQL CHECK", { code: "EREQUEST", message: 'The INSERT statement conflicted with the CHECK constraint "CHK_quantity". The conflict occurred in database "app", table "dbo.items", column \'quantity\'.', number: 547 }],
+	])("answers %s with 500, as neither a foreign key nor a duplicate key", async (_driver: string, driverError: Record<string, unknown>) => {
+		const repository = {
+			save: vi.fn(async () => {
+				throw { driverError, message: driverError.message, name: "QueryFailedError" };
+			}),
+		} as unknown as Repository<CreateEntity>;
+		const service = new CreateService(repository);
+
+		vi.spyOn(LoggerUtility.prototype, "verbose").mockImplementation(() => undefined);
+		vi.spyOn(ApiSubscriberExecutor, "executeFunctionSubscribers").mockResolvedValue(undefined);
+		vi.spyOn(ApiSubscriberExecutor, "executeFunctionErrorSubscribers").mockResolvedValue(undefined);
+
+		const refusal: unknown = await service.create({ name: "check" } as CreateEntity).catch((error: unknown) => error);
+
+		expect(refusal).toBeInstanceOf(InternalServerErrorException);
+		expect((refusal as InternalServerErrorException).getResponse()).toMatchObject({ message: "CREATEENTITY_CREATING_ERROR", statusCode: HttpStatus.INTERNAL_SERVER_ERROR });
 	});
 });
