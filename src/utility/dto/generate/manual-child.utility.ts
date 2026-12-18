@@ -14,6 +14,9 @@ import { DtoSetGeneratedName } from "@utility/dto/set-generated-name.utility";
 
 const contextualManualDtoCache: WeakMap<Type<unknown>, Map<string, Type<unknown>>> = new WeakMap<Type<unknown>, Map<string, Type<unknown>>>();
 
+// Wrappers whose properties are being replayed, by source DTO and auto DTO context: a source DTO that lists itself, directly or through another DTO, reuses its wrapper instead of nesting a new one at every level.
+const contextualManualDtoInProgress: Map<Type<unknown>, Map<string, Type<unknown>>> = new Map<Type<unknown>, Map<string, Type<unknown>>>();
+
 /**
  * Generates a path-aware DTO wrapper for a nested manual DTO inside an auto-generated CRUD DTO.
  * The wrapper replays all original `ApiProperty*` decorators and copies every `@Expose`, `@Exclude`, `@Transform` and the `@Type` of a property it does not replay, so Swagger, validation, and
@@ -23,7 +26,7 @@ const contextualManualDtoCache: WeakMap<Type<unknown>, Map<string, Type<unknown>
  * @param {EApiDtoType} dtoType - Current auto DTO type.
  * @param {string} parentDtoName - Parent generated DTO class name.
  * @param {string} propertyPathSegment - Current nested path segment to append.
- * @returns {Type<unknown>} Context-specific wrapper or the original class when replay metadata is unavailable.
+ * @returns {Type<unknown>} Context-specific wrapper or the original class when replay metadata is unavailable. A source DTO met again while its wrapper replays its properties returns that wrapper, so a recursive DTO documents as a reference to its own wrapper.
  */
 export function DtoGenerateContextualManualDto(sourceDto: Type<unknown>, method: EApiRouteType, dtoType: EApiDtoType, parentDtoName: string, propertyPathSegment: string): Type<unknown> {
 	const sourceName: string = sourceDto.name;
@@ -37,6 +40,13 @@ export function DtoGenerateContextualManualDto(sourceDto: Type<unknown>, method:
 
 	if (propertyMetadata.size === 0) {
 		return sourceDto;
+	}
+
+	const contextKey: string = `${method}:${dtoType}`;
+	const inProgress: Type<unknown> | undefined = contextualManualDtoInProgress.get(sourceDto)?.get(contextKey);
+
+	if (inProgress) {
+		return inProgress;
 	}
 
 	const className: string = `${DtoSchemaNameStripSuffix(parentDtoName)}${DtoSchemaNameGetSegment(propertyPathSegment, parentDtoName)}DTO`;
@@ -92,12 +102,26 @@ export function DtoGenerateContextualManualDto(sourceDto: Type<unknown>, method:
 
 	ClassTransformerCopyExposure(sourceDto, GeneratedDTO);
 
+	let sourceInProgress: Map<string, Type<unknown>> | undefined = contextualManualDtoInProgress.get(sourceDto);
+
+	if (!sourceInProgress) {
+		sourceInProgress = new Map<string, Type<unknown>>();
+		contextualManualDtoInProgress.set(sourceDto, sourceInProgress);
+	}
+
+	sourceInProgress.set(contextKey, GeneratedDTO);
+
 	try {
 		for (const [propertyKey, metadata] of propertyMetadata.entries()) {
 			metadata.apply(GeneratedDTO.prototype, propertyKey);
 		}
 	} finally {
 		DtoAutoContextPop(GeneratedDTO.prototype);
+		sourceInProgress.delete(contextKey);
+
+		if (sourceInProgress.size === 0) {
+			contextualManualDtoInProgress.delete(sourceDto);
+		}
 	}
 
 	ClassTransformerCopyTransforms(sourceDto, GeneratedDTO, new Set<string | symbol>(propertyMetadata.keys()));

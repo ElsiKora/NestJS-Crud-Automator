@@ -90,11 +90,19 @@ function collectRegisteredAutoDtoChildren(parentPrototype: object, collected: Se
 }
 
 /**
- * Copies currently active auto DTO contexts from parent prototype to child prototype.
+ * Copies currently active auto DTO contexts from parent prototype to child prototype, and on to the registered descendants of the child.
+ * A DTO that lists itself, directly or through another DTO, is its own descendant, so each descendant is visited once.
  * @param {object} parentPrototype - Parent DTO prototype.
  * @param {object} childPrototype - Child DTO prototype.
+ * @param {Set<object>} [visited] - Prototypes the walk has reached already.
  */
-function inheritExistingContexts(parentPrototype: object, childPrototype: object): void {
+function inheritExistingContexts(parentPrototype: object, childPrototype: object, visited: Set<object> = new Set<object>()): void {
+	if (visited.has(childPrototype)) {
+		return;
+	}
+
+	visited.add(childPrototype);
+
 	const parentStack: Array<IDtoAutoContextMetadata> | undefined = Reflect.getMetadata?.(AUTO_CONTEXT_DTO_CONSTANT.METADATA_KEY, parentPrototype) as Array<IDtoAutoContextMetadata> | undefined;
 
 	if (!parentStack || parentStack.length === 0) {
@@ -114,6 +122,6 @@ function inheritExistingContexts(parentPrototype: object, childPrototype: object
 	if (!grandchildren) return;
 
 	for (const grandchild of grandchildren) {
-		inheritExistingContexts(childPrototype, grandchild.prototype as object);
+		inheritExistingContexts(childPrototype, grandchild.prototype as object, visited);
 	}
 }

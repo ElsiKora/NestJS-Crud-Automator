@@ -1,9 +1,10 @@
 import type { Type } from "@nestjs/common";
 
+import { ApiRouteGetSelfListingAncestors } from "@utility/api/route/get-self-listing-ancestors.utility";
 import { GetRegisteredAutoDtoChildrenRecursive } from "@utility/register-auto-dto-child.utility";
 
 /**
- * Adds a DTO and all registered nested manual DTO children to an accumulator.
+ * Adds a DTO, all registered nested manual DTO children, and the parent classes of the DTO that list their own class (see `ApiRouteGetSelfListingAncestors`) to an accumulator.
  * @param {Array<Type<unknown>>} target - DTO accumulator.
  * @param {Array<Type<unknown>> | Type<unknown>} dto - DTO or DTO list to add.
  * @returns {void}
@@ -21,7 +22,7 @@ export function ApiRouteCollectDtoWithRegisteredChildren(target: Array<Type<unkn
 		target.push(dto);
 	}
 
-	for (const child of GetRegisteredAutoDtoChildrenRecursive(dto.prototype as object)) {
+	for (const child of [...GetRegisteredAutoDtoChildrenRecursive(dto.prototype as object), ...ApiRouteGetSelfListingAncestors(dto)]) {
 		if (!target.includes(child)) {
 			target.push(child);
 		}

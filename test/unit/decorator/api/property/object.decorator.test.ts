@@ -876,4 +876,55 @@ describe("ApiPropertyObject", () => {
 			expect(() => decorate(options)).not.toThrow();
 		});
 	});
+
+	describe("a polymorphic property that lists classes reaching back to its own", () => {
+		/**
+		 * Lists classes in a response-only polymorphic property of a class.
+		 * @param {Function} holder - Class that holds the property.
+		 * @param {Array<Function>} variants - Classes the property lists.
+		 * @returns {void}
+		 */
+		// eslint-disable-next-line @elsikora/typescript/no-unsafe-function-type
+		const list = (holder: Function, variants: Array<Function>): void => {
+			ApiPropertyObject({ description: "children", entity: ObjectEntity, isArray: true, isResponse: true, type: variants } as never)(holder.prototype as object, "children");
+		};
+		// eslint-disable-next-line @elsikora/typescript/no-unsafe-function-type
+		const readExtraModels = (holder: Function): Array<unknown> | undefined => Reflect.getMetadata(SWAGGER_METADATA_CONSTANT.EXTRA_MODELS, holder) as Array<unknown> | undefined;
+
+		it("leaves a class that lists itself out of its own extra models, so Swagger documents it as a reference to itself", () => {
+			class RecursionLeafDto {}
+			class RecursionGroupDto {}
+			class RecursionNodeDto {}
+
+			list(RecursionGroupDto, [RecursionLeafDto, RecursionGroupDto]);
+			list(RecursionNodeDto, [RecursionNodeDto]);
+
+			expect(readExtraModels(RecursionGroupDto)).toEqual([RecursionLeafDto]);
+			expect(readExtraModels(RecursionNodeDto)).toBeUndefined();
+		});
+
+		it("fails when two classes list each other, which Swagger cannot document", () => {
+			class RecursionFirstDto {}
+			class RecursionSecondDto {}
+
+			list(RecursionFirstDto, [RecursionSecondDto]);
+
+			expect(() => {
+				list(RecursionSecondDto, [RecursionFirstDto]);
+			}).toThrow(
+				"ApiPropertyObject error: Property 'RecursionSecondDto.children' lists classes that list it back through their own polymorphic properties (RecursionSecondDto -> RecursionFirstDto -> RecursionSecondDto). Swagger documents the classes a polymorphic property lists before the class that holds it, so it cannot document classes that list each other. A class may list itself; between two classes, let one of them reach the other through a property with a single class as 'type'",
+			);
+		});
+
+		it("fails when a class lists a subclass that inherits the list", () => {
+			class RecursionBaseDto {}
+			class RecursionDerivedDto extends RecursionBaseDto {}
+
+			expect(() => {
+				list(RecursionBaseDto, [RecursionDerivedDto]);
+			}).toThrow(
+				"ApiPropertyObject error: Property 'RecursionBaseDto.children' lists a subclass that inherits the list of its parent and so lists itself (RecursionDerivedDto, which inherits the list of RecursionBaseDto -> RecursionDerivedDto). Swagger documents the classes a polymorphic property lists before the class that holds it, and a subclass without extra models of its own reads its parent's, so it cannot document a class that lists its own subclass. Reach the subclass through a property with a single class as 'type'",
+			);
+		});
+	});
 });

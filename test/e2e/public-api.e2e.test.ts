@@ -584,6 +584,7 @@ describe("public API exports (E2E)", () => {
 		expect(builtPackageEntry).not.toHaveProperty("MANUAL_PROPERTY_METADATA_DTO_UTILITY_CONSTANT");
 		expect(builtPackageEntry).not.toHaveProperty("ApiRouteOwnerGetName");
 		expect(builtPackageEntry).not.toHaveProperty("ApiRouteOwnerSet");
+		expect(builtPackageEntry).not.toHaveProperty("ApiRouteGetSelfListingAncestors");
 		expect(typeof builtCjsPackageEntry.ApiFunctionStep).toBe("function");
 		expect(typeof builtCjsPackageEntry.ApiFunctionTransactionScope).toBe("function");
 		expect(builtCjsPackageEntry).not.toHaveProperty("ApiControllerGetListQueryPlanCompiler");
@@ -595,6 +596,7 @@ describe("public API exports (E2E)", () => {
 		expect(builtCjsPackageEntry).not.toHaveProperty("FILTER_OPERATOR_REGISTRY_CONSTANT");
 		expect(builtCjsPackageEntry).not.toHaveProperty("ApiRouteOwnerGetName");
 		expect(builtCjsPackageEntry).not.toHaveProperty("ApiRouteOwnerSet");
+		expect(builtCjsPackageEntry).not.toHaveProperty("ApiRouteGetSelfListingAncestors");
 		expect(builtCjsPackageEntry.EApiControllerGetListQueryFilterMissingBehavior?.REJECT).toBe(EApiControllerGetListQueryFilterMissingBehavior.REJECT);
 		expect(builtCjsPackageEntry.EApiControllerGetListQueryPaginationMode?.CURSOR).toBe(EApiControllerGetListQueryPaginationMode.CURSOR);
 		expect(builtCjsPackageEntry.EApiControllerGetListQueryUnlistedFields?.REJECT).toBe(EApiControllerGetListQueryUnlistedFields.REJECT);

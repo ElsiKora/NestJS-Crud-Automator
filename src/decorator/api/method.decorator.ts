@@ -19,6 +19,7 @@ import { ApiConsumes, ApiExtraModels, ApiHeaders, ApiOperation, ApiResponse, Api
 import { Throttle } from "@nestjs/throttler";
 import { ApiRouteBuildDiscriminatedDtoOpenApiSchema } from "@utility/api/route/discriminator";
 import { ApiRouteCollectDtoWithRegisteredChildren } from "@utility/api/route/dto-collect-with-registered-children.utility";
+import { ApiRouteGetSelfListingAncestors } from "@utility/api/route/get-self-listing-ancestors.utility";
 import { ApiRouteOwnerGetName } from "@utility/api/route/owner";
 import { ApiRouteBuildDocumentedSuccessResponse, ApiRouteBuildTypeResponseOpenApiSchema } from "@utility/api/route/response";
 import { DtoGenerateRouteException } from "@utility/dto/generate/route-exception.utility";
@@ -97,6 +98,13 @@ export function ApiMethod<E extends IApiBaseEntity>(options: IApiMethodPropertie
 		);
 	} else if (!Array.isArray(metadata.response?.type)) {
 		successType = metadata.response?.type;
+
+		// A subclass of a DTO that lists itself references that DTO's component, which only its parent's own exploration would register.
+		const selfListingAncestors: Array<Type<unknown>> = ApiRouteGetSelfListingAncestors(successType);
+
+		if (selfListingAncestors.length > 0) {
+			successResponseDecorators.push(ApiExtraModels(...selfListingAncestors));
+		}
 	}
 
 	if (successMediaTypes.length > 0) {

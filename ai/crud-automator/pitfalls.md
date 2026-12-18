@@ -438,6 +438,10 @@ Use `EApiGetDefaultStringFormatPropertiesBigIntStringSign` instead of the remove
 
 Do not put a raw `class-validator` `@ValidateNested()` without `@Type` on a plain object: `whitelist: true` removes every key and `forbidNonWhitelisted: true` rejects them. For a free-form value use `@ApiPropertyObject({ type: Object })` without `shouldValidateNested`, which keeps its keys; a key `__proto__`, `constructor`, `hasOwnProperty` or `prototype` answers `400` on every `@ApiMethod` route before the pipe. Under a `ClassSerializerInterceptor` with `strategy: "excludeAll"` a free-form response value comes back as `{}`, at every level, so declare a class or leave the strategy off that route. Nothing inside it is validated beyond `isUniqueItems` comparing array items, so do not treat it as checked input.
 
+## Self-Listing Object DTOs
+
+Do not nest a decorator-less subclass of a self-listing `@ApiPropertyObject` DTO (a condition group whose conditions hold groups) as another DTO's property type without `@ApiExtraModels(Parent)` on the subclass: the parent leaves itself out of its own extra models, so the subclass's `$ref` to the parent dangles. As a route's body or response type the route registers the parent itself. Do not let two classes list each other in polymorphic properties, or a class list its own subclass: both fail at decoration, because Swagger would overflow the stack.
+
 ## Discriminator Keep Option
 
 Do not set `shouldKeepDiscriminatorProperty: false` on an `@ApiPropertyObject` request property: it fails at decoration, because a removed discriminator cannot be validated. Leave the option out to keep the property. For entity metadata that is only read, set `properties[route][BODY].isEnabled: false` on each write route; `isResponse: true` on a write body decorates and then rejects every write. At root level on `@ApiRouteCustom`, `false` removes the property before validation, so a variant that requires it fails at startup, unless `validatorOptions.skipMissingProperties` is set. A variant that requires it only through raw `class-validator` is not detected and rejects every body.

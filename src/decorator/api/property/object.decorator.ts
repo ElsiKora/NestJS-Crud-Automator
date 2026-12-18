@@ -6,6 +6,7 @@ import type { TApiPropertyObjectProperties, TApiPropertyObjectWithDiscriminatorP
 import type { ClassConstructor } from "class-transformer";
 
 import { ClassTransformerFreeFormValue } from "@class/class-transformer-free-form-value.class";
+import { SWAGGER_METADATA_CONSTANT } from "@constant/swagger";
 import { EManualDtoPropertyMetadataDecorator } from "@enum/utility/manual-dto-property-metadata-decorator.enum";
 import { applyDecorators } from "@nestjs/common";
 import { ApiExtraModels, ApiProperty, ApiResponseProperty, getSchemaPath } from "@nestjs/swagger";
@@ -77,7 +78,7 @@ export function ApiPropertyObject(options: TApiPropertyObjectProperties): Proper
 			const decorators: Array<PropertyDecorator> = buildDecorators(normalizedOptions, apiPropertyOptions);
 
 			applyDecorators(...decorators)(target, propertyKey);
-			registerReferencedModels(target, normalizedOptions);
+			registerReferencedModels(target, propertyKey, normalizedOptions);
 			ApplyAutoDtoResponseExposure(target, propertyKey, normalizedOptions);
 		});
 	};
@@ -352,6 +353,99 @@ function buildTransformDecorators(properties: TApiPropertyObjectProperties): Arr
 }
 
 /**
+ * Finds a cycle among the extra models Swagger explores from a class.
+ * Swagger documents the extra models of a class before the class itself and keeps no record of the classes it is exploring, so a cycle among them overflows the stack in `SwaggerModule.createDocument`.
+ * @param {NestType<unknown>} start - Class to explore from.
+ * @returns {Array<NestType<unknown>> | undefined} The classes along the cycle, the first one repeated at the end, or `undefined` without a cycle.
+ */
+function findExtraModelCycle(start: NestType<unknown>): Array<NestType<unknown>> | undefined {
+	const path: Array<NestType<unknown>> = [];
+	const finished: Set<NestType<unknown>> = new Set<NestType<unknown>>();
+
+	const visit = (model: NestType<unknown>): Array<NestType<unknown>> | undefined => {
+		const pathIndex: number = path.indexOf(model);
+
+		if (pathIndex !== -1) {
+			return [...path.slice(pathIndex), model];
+		}
+
+		if (finished.has(model)) {
+			return undefined;
+		}
+
+		path.push(model);
+		const extraModels: Array<unknown> = (Reflect.getMetadata(SWAGGER_METADATA_CONSTANT.EXTRA_MODELS, model) as Array<unknown> | undefined) ?? [];
+
+		for (const extraModel of extraModels) {
+			// A lazy extra model resolves only when the document is built, so it is not followed.
+			if (typeof extraModel === "function" && extraModel.name !== "type") {
+				const cycle: Array<NestType<unknown>> | undefined = visit(extraModel as NestType<unknown>);
+
+				if (cycle) {
+					return cycle;
+				}
+			}
+		}
+
+		path.pop();
+		finished.add(model);
+
+		return undefined;
+	};
+
+	return visit(start);
+}
+
+/**
+ * Describes the refusal of a cycle among extra models, naming each class that reads the list of a parent class instead of its own.
+ * @param {string} propertyName - Class and property that closed the cycle, as `'Dto.property'`.
+ * @param {Array<NestType<unknown>>} cycle - The classes along the cycle, the first one repeated at the end.
+ * @returns {string} The error message.
+ */
+function formatExtraModelCycleError(propertyName: string, cycle: Array<NestType<unknown>>): string {
+	let isInherited: boolean = false;
+
+	const steps: Array<string> = cycle.map((model: NestType<unknown>, index: number): string => {
+		const listOwner: NestType<unknown> = getExtraModelListOwner(model);
+
+		if (index === cycle.length - 1 || listOwner === model) {
+			return model.name;
+		}
+
+		isInherited = true;
+
+		return `${model.name}, which inherits the list of ${listOwner.name}`;
+	});
+
+	const path: string = steps.join(" -> ");
+
+	if (isInherited) {
+		return `ApiPropertyObject error: Property ${propertyName} lists a subclass that inherits the list of its parent and so lists itself (${path}). Swagger documents the classes a polymorphic property lists before the class that holds it, and a subclass without extra models of its own reads its parent's, so it cannot document a class that lists its own subclass. Reach the subclass through a property with a single class as 'type'`;
+	}
+
+	return `ApiPropertyObject error: Property ${propertyName} lists classes that list it back through their own polymorphic properties (${path}). Swagger documents the classes a polymorphic property lists before the class that holds it, so it cannot document classes that list each other. A class may list itself; between two classes, let one of them reach the other through a property with a single class as 'type'`;
+}
+
+/**
+ * Finds the class whose own extra models Swagger reads for a class: the class itself, or the nearest parent class with extra models when the class has none of its own.
+ * @param {NestType<unknown>} model - Class Swagger explores.
+ * @returns {NestType<unknown>} The class that owns the list.
+ */
+function getExtraModelListOwner(model: NestType<unknown>): NestType<unknown> {
+	let owner: unknown = model;
+
+	while (typeof owner === "function" && owner !== Function.prototype) {
+		if (Reflect.getOwnMetadata(SWAGGER_METADATA_CONSTANT.EXTRA_MODELS, owner) !== undefined) {
+			return owner as NestType<unknown>;
+		}
+
+		owner = Object.getPrototypeOf(owner);
+	}
+
+	return model;
+}
+
+/**
  * Checks whether object property options use explicit class-based discriminator variants.
  * @param {TApiPropertyObjectProperties} properties - Object property options.
  * @returns {boolean} Whether properties contain class-based discriminator variants.
@@ -372,15 +466,36 @@ function isFreeFormObjectProperties(properties: TApiPropertyObjectProperties): b
 /**
  * Registers the classes that `oneOf` points at as extra models of the DTO that holds the property,
  * because only a `$ref` leads to them and Swagger does not find a component through a `$ref`.
+ * The DTO itself is left out: Swagger documents it already, and a DTO that lists itself, such as a condition group whose conditions hold other groups, documents as a reference to its own component.
  * @param {object} target - Prototype of the DTO that holds the property.
+ * @param {string | symbol} propertyKey - Decorated property key, named in the error.
  * @param {TApiPropertyObjectProperties} properties - The property configuration.
  * @returns {void}
+ * @throws {Error} When the classes the property lists reach the DTO back through their own polymorphic properties, which Swagger cannot document.
  */
-function registerReferencedModels(target: object, properties: TApiPropertyObjectProperties): void {
+function registerReferencedModels(target: object, propertyKey: string | symbol, properties: TApiPropertyObjectProperties): void {
+	let models: Array<NestType<unknown>> = [];
+
 	if (Array.isArray(properties.type)) {
-		ApiExtraModels(...(properties.type as Array<NestType<unknown>>))(target.constructor);
+		models = properties.type as Array<NestType<unknown>>;
 	} else if ("isDynamicallyGenerated" in properties && properties.isDynamicallyGenerated) {
-		ApiExtraModels(...Object.values(properties.generatedDTOs))(target.constructor);
+		// eslint-disable-next-line @elsikora/typescript/no-unsafe-function-type
+		models = Object.values(properties.generatedDTOs).map((model: Function): NestType<unknown> => model as NestType<unknown>);
+	}
+
+	const holder: NestType<unknown> = target.constructor as NestType<unknown>;
+	const referencedModels: Array<NestType<unknown>> = models.filter((model: NestType<unknown>): boolean => model !== holder);
+
+	if (referencedModels.length === 0) {
+		return;
+	}
+
+	ApiExtraModels(...referencedModels)(holder);
+
+	const cycle: Array<NestType<unknown>> | undefined = findExtraModelCycle(holder);
+
+	if (cycle) {
+		throw ErrorException(formatExtraModelCycleError(`'${ApiPropertyGetTargetClassName(target)}.${String(propertyKey)}'`, cycle));
 	}
 }
 
