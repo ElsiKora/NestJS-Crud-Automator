@@ -599,6 +599,29 @@ function createPatchFixture() {
 	return { after, baseRepository, before, builder, columns, error, execute, hydrate, manager, metadata, repository, reread, service, transaction };
 }
 
+/**
+ * Expects the codes-only refusal of a patch, whose verbose log names the rule.
+ * @param {() => Promise<unknown>} run - The update.
+ * @param {string} reason - Part of the logged rule.
+ */
+async function expectParameterRefusal(run: () => Promise<unknown>, reason: string): Promise<void> {
+	const verbose = vi.spyOn(LoggerUtility.prototype, "verbose").mockImplementation(() => undefined);
+	await expect(run()).rejects.toMatchObject({ message: "PARAMETERS_NOT_VALID", status: 400 });
+	expect(verbose.mock.calls.map(([message]) => String(message)).join("\n")).toContain(reason);
+}
+
+/**
+ * Expects the English error for the developer that no client answer carries: a plain error, no HTTP exception.
+ * @param {() => Promise<unknown>} run - The update.
+ * @param {string} message - Part of the message.
+ */
+async function expectDeveloperRefusal(run: () => Promise<unknown>, message: string): Promise<void> {
+	const error: unknown = await run().catch((caught: unknown) => caught);
+	expect(error).toBeInstanceOf(Error);
+	expect(error).not.toBeInstanceOf(HttpException);
+	expect((error as Error).message).toContain(`[NestJS-Crud-Automator] ${message}`);
+}
+
 describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
@@ -668,7 +691,7 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 
 	it.each([{}, { id: In(["id-1"]) }, [{ id: "id-1" }, { id: "id-2" }]])("rejects missing, broad or divergent primary equality before GET for %j", async (criteria) => {
 		const fixture = createPatchFixture();
-		await expect(fixture.service.update(criteria as never, { name: "new" })).rejects.toMatchObject({ status: 400 });
+		await expectDeveloperRefusal(() => fixture.service.update(criteria as never, { name: "new" }), "PATCH ");
 		expect(fixture.repository.findOne).not.toHaveBeenCalled();
 		expect(fixture.builder.execute).not.toHaveBeenCalled();
 		expect(fixture.error.mock.calls[0]?.[3]).toBe(EApiSubscriberOnType.BEFORE_ERROR);
@@ -722,7 +745,7 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 
 	it.each([{ tenantId: In([]) }, [{ id: In([]) }, { tenantId: "a" }]])("still rejects criteria without a primary equality beside an emptied one: %j", async (criteria) => {
 		const fixture = createPatchFixture();
-		await expect(fixture.service.update(criteria as never, { name: "new" })).rejects.toMatchObject({ message: "PATCH requires a complete primary equality in every branch", status: 400 });
+		await expectDeveloperRefusal(() => fixture.service.update(criteria as never, { name: "new" }), "PATCH requires a complete primary equality in every branch of its criteria");
 		expect(fixture.repository.findOne).not.toHaveBeenCalled();
 	});
 
@@ -747,15 +770,15 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 	});
 
 	it.each([
-		["a relation and its column that disagree", { operator: null, operatorId: "operator-2" }, "PARAMETERS_NOT_VALID"],
-		["a null relation over several join columns", { region: null }, "PARAMETERS_NOT_VALID"],
-		["a relation reference", { operator: "operator-2" }, "PATCH can write only selected writable physical columns"],
-		["a null relation whose join column the entity does not declare", { owner: null }, "PATCH can write only selected writable physical columns"],
+		["a relation and its column that disagree", { operator: null, operatorId: "operator-2" }, "propertyName=operatorId reason=relation must name the same value as the entity's own column"],
+		["a null relation over several join columns", { region: null }, "propertyName=region reason=a relation over several join columns cannot be cleared by PATCH"],
+		["a relation reference", { operator: "operator-2" }, "propertyName=operator reason=PATCH can write only selected writable physical columns"],
+		["a null relation whose join column the entity does not declare", { owner: null }, "propertyName=owner reason=PATCH can write only selected writable physical columns"],
 	])("rejects %s after the BEFORE subscribers, through the AFTER_ERROR subscribers", async (_label, patch, message) => {
 		const fixture = createPatchFixture();
-		await expect(fixture.service.update({ id: "id-1" }, patch as never)).rejects.toMatchObject({ message, status: 400 });
+		await expectParameterRefusal(() => fixture.service.update({ id: "id-1" }, patch as never), message);
 		expect(fixture.before.mock.calls.some((call) => call[2] === EApiFunctionType.UPDATE)).toBe(true);
-		expect(fixture.error.mock.calls.map((call) => [call[2], call[3], (call[5] as Error).message])).toEqual([[EApiFunctionType.UPDATE, EApiSubscriberOnType.AFTER_ERROR, message]]);
+		expect(fixture.error.mock.calls.map((call) => [call[2], call[3], (call[5] as Error).message])).toEqual([[EApiFunctionType.UPDATE, EApiSubscriberOnType.AFTER_ERROR, "PARAMETERS_NOT_VALID"]]);
 		expect(fixture.execute).not.toHaveBeenCalled();
 	});
 
@@ -788,7 +811,7 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 
 	it("refuses a member no BEFORE subscriber takes out that is no column, after the subscribers, through the AFTER_ERROR subscribers", async () => {
 		const fixture = createPatchFixture();
-		await expect(fixture.service.update({ id: "id-1" }, { name: "new", sourceLanguage: "en" } as never)).rejects.toMatchObject({ message: "PATCH can write only selected writable physical columns", status: 400 });
+		await expectParameterRefusal(() => fixture.service.update({ id: "id-1" }, { name: "new", sourceLanguage: "en" } as never), "propertyName=sourceLanguage reason=PATCH can write only selected writable physical columns");
 		expect(fixture.before.mock.calls.some((call) => call[2] === EApiFunctionType.UPDATE)).toBe(true);
 		expect(fixture.error.mock.calls.map((call) => [call[2], call[3]])).toEqual([[EApiFunctionType.UPDATE, EApiSubscriberOnType.AFTER_ERROR]]);
 		expect((fixture.error.mock.calls[0]?.[4] as { DATA: { properties: unknown } }).DATA.properties).toEqual({ name: "new", sourceLanguage: "en" });
@@ -796,21 +819,21 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 	});
 
 	it.each([
-		["an accessor member", () => Object.defineProperty({}, "sourceLanguage", { enumerable: true, get: () => "en" }), "PATCH must contain enumerable data properties only"],
-		["a non-enumerable member", () => Object.defineProperty({}, "sourceLanguage", { enumerable: false, value: "en" }), "PATCH must contain enumerable data properties only"],
-		["a symbol member", () => ({ [Symbol("member")]: "en" }), "PATCH must contain enumerable data properties only"],
-		["a function member", () => ({ sourceLanguage: () => "en" }), "PATCH data cannot contain executable values"],
-		["a proxy member", () => ({ sourceLanguage: new Proxy({}, {}) }), "PATCH data cannot contain proxies"],
-		["an array body", () => [], "PATCH must be a data record"],
-		["a proxy body", () => new Proxy({ name: "new" }, {}), "PATCH must be a data record"],
-		["a nested function in a member that is no column", () => ({ sourceLanguage: { resolve: () => "en" } }), "PATCH data cannot contain executable values"],
-		["a nested function in a column", () => ({ metadata: { items: [() => "label"] } }), "PATCH data cannot contain executable values"],
-		["a nested proxy", () => ({ metadata: { label: new Proxy({}, {}) } }), "PATCH data cannot contain proxies"],
-		["a nested accessor", () => ({ metadata: Object.defineProperty({}, "label", { enumerable: true, get: () => "label" }) }), "PATCH data must contain enumerable data properties only"],
-		["a class instance", () => ({ metadata: new (class PatchBox {})() }), "PATCH data must contain plain data containers"],
+		["an accessor member", () => Object.defineProperty({}, "sourceLanguage", { enumerable: true, get: () => "en" }), "propertyName=sourceLanguage reason=a patch member must be an enumerable data property"],
+		["a non-enumerable member", () => Object.defineProperty({}, "sourceLanguage", { enumerable: false, value: "en" }), "propertyName=sourceLanguage reason=a patch member must be an enumerable data property"],
+		["a symbol member", () => ({ [Symbol("member")]: "en" }), "propertyName=Symbol(member) reason=a patch member must be an enumerable data property"],
+		["a function member", () => ({ sourceLanguage: () => "en" }), "propertyName=sourceLanguage reason=a patch member must hold plain data, not an executable value"],
+		["a proxy member", () => ({ sourceLanguage: new Proxy({}, {}) }), "propertyName=sourceLanguage reason=a patch member must hold plain data, not a proxy"],
+		["an array body", () => [], "propertyName=(patch) reason=a patch must be a data record"],
+		["a proxy body", () => new Proxy({ name: "new" }, {}), "propertyName=(patch) reason=a patch must be a data record"],
+		["a nested function in a member that is no column", () => ({ sourceLanguage: { resolve: () => "en" } }), "propertyName=sourceLanguage reason=a patch member must hold plain data, not an executable value"],
+		["a nested function in a column", () => ({ metadata: { items: [() => "label"] } }), "propertyName=metadata reason=a patch member must hold plain data, not an executable value"],
+		["a nested proxy", () => ({ metadata: { label: new Proxy({}, {}) } }), "propertyName=metadata reason=a patch member must hold plain data, not a proxy"],
+		["a nested accessor", () => ({ metadata: Object.defineProperty({}, "label", { enumerable: true, get: () => "label" }) }), "propertyName=metadata reason=a patch member must hold plain data, not a symbol key, an accessor or a non-enumerable property"],
+		["a class instance", () => ({ metadata: new (class PatchBox {})() }), "propertyName=metadata reason=a patch member must hold plain data, not a container other than a plain object"],
 	])("refuses %s before the BEFORE subscribers", async (_label: string, createPatch: () => unknown, message: string) => {
 		const fixture = createPatchFixture();
-		await expect(fixture.service.update({ id: "id-1" }, createPatch() as never)).rejects.toMatchObject({ message, status: 400 });
+		await expectParameterRefusal(() => fixture.service.update({ id: "id-1" }, createPatch() as never), message);
 		expect(fixture.before.mock.calls.some((call) => call[2] === EApiFunctionType.UPDATE)).toBe(false);
 		expect(fixture.error.mock.calls.map((call) => call[3])).toEqual([EApiSubscriberOnType.AFTER_ERROR]);
 		expect(fixture.execute).not.toHaveBeenCalled();
@@ -824,7 +847,7 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 	])("refuses %s a BEFORE subscriber returns after taking out a member that is no column, through the AFTER_ERROR subscribers, and writes nothing", async (_label: string, key: string) => {
 		const fixture = createPatchFixture();
 		fixture.before.mockImplementation(async (_constructor, _entity, functionType) => (functionType === EApiFunctionType.UPDATE ? ({ [key]: "authored" } as never) : undefined));
-		await expect(fixture.service.update({ id: "id-1" }, { sourceLanguage: "en" } as never)).rejects.toMatchObject({ message: "PATCH can write only selected writable physical columns", status: 400 });
+		await expectParameterRefusal(() => fixture.service.update({ id: "id-1" }, { sourceLanguage: "en" } as never), `propertyName=${key} reason=PATCH can write only selected writable physical columns`);
 		expect(fixture.error.mock.calls.map((call) => [call[2], call[3]])).toEqual([[EApiFunctionType.UPDATE, EApiSubscriberOnType.AFTER_ERROR]]);
 		expect(fixture.repository.createQueryBuilder).not.toHaveBeenCalled();
 		expect(fixture.execute).not.toHaveBeenCalled();
@@ -833,9 +856,9 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 	});
 
 	it.each([
-		["a top-level accessor", (trap: () => never) => Object.defineProperty({}, "name", { enumerable: true, get: trap }), "PATCH must contain enumerable data properties only"],
+		["a top-level accessor", (trap: () => never) => Object.defineProperty({}, "name", { enumerable: true, get: trap }), "propertyName=name reason=a patch member must be an enumerable data property"],
 		// Resolving an async subscriber's result reads `then` on it, a step of every promise, so that one read is let through.
-		["a proxy", (trap: () => never) => new Proxy({ name: "new" }, { get: (_target: object, key: PropertyKey): unknown => (key === "then" ? undefined : trap()), getOwnPropertyDescriptor: trap, getPrototypeOf: trap, has: trap, ownKeys: trap }), "PATCH must be a data record"],
+		["a proxy", (trap: () => never) => new Proxy({ name: "new" }, { get: (_target: object, key: PropertyKey): unknown => (key === "then" ? undefined : trap()), getOwnPropertyDescriptor: trap, getPrototypeOf: trap, has: trap, ownKeys: trap }), "propertyName=(patch) reason=a patch must be a data record"],
 	])("refuses %s a BEFORE subscriber returns without running its getter or trap", async (_label: string, createPatch: (trap: () => never) => object, message: string) => {
 		const fixture = createPatchFixture();
 		const trap = vi.fn((): never => {
@@ -843,7 +866,7 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 		});
 		const returned: object = createPatch(trap);
 		fixture.before.mockImplementation(async (_constructor, _entity, functionType) => (functionType === EApiFunctionType.UPDATE ? (returned as never) : undefined));
-		await expect(fixture.service.update({ id: "id-1" }, { name: "incoming" })).rejects.toMatchObject({ message, status: 400 });
+		await expectParameterRefusal(() => fixture.service.update({ id: "id-1" }, { name: "incoming" }), message);
 		expect(trap).not.toHaveBeenCalled();
 		expect(fixture.error.mock.calls.map((call) => [call[2], call[3]])).toEqual([[EApiFunctionType.UPDATE, EApiSubscriberOnType.AFTER_ERROR]]);
 		expect(fixture.execute).not.toHaveBeenCalled();
@@ -887,7 +910,7 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 		const fixture = createPatchFixture();
 		const { proxy, revoke } = Proxy.revocable({ id: "id-1" }, {});
 		revoke();
-		await expect(fixture.service.update(proxy as never, { name: "new" })).rejects.toMatchObject({ status: 400 });
+		await expectDeveloperRefusal(() => fixture.service.update(proxy as never, { name: "new" }), "PATCH criteria must be plain data, but hold a proxy");
 		expect(fixture.error.mock.calls.map((call) => call[3])).toEqual([EApiSubscriberOnType.BEFORE_ERROR]);
 		expect((fixture.error.mock.calls[0]?.[4] as { DATA: { criteria?: unknown } }).DATA.criteria).toBeUndefined();
 	});
@@ -897,7 +920,7 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 		const tenant = fixture.columns.find((column) => column.propertyName === "tenantId")!;
 		tenant.isPrimary = true;
 		fixture.metadata.primaryColumns.push(tenant);
-		await expect(fixture.service.update({ id: "id-1" }, { name: "new" })).rejects.toMatchObject({ status: 400 });
+		await expectDeveloperRefusal(() => fixture.service.update({ id: "id-1" }, { name: "new" }), "PATCH requires a complete primary equality in every branch of its criteria");
 		await fixture.service.update({ id: "id-1", tenantId: "a" }, { name: "new" });
 		expect(fixture.reread.mock.calls[0]?.[0].where).toEqual({ id: "id-1", tenantId: "a" });
 	});
@@ -905,7 +928,7 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 	it.each([[], {}, { id: false }, { name: true }, null, { id: true, metadata: { label: true } }])("rejects projection fallback or incomplete/nonflat projection %j before query", async (select) => {
 		const fixture = createPatchFixture();
 		fixture.before.mockImplementation(async (_constructor, _entity, functionType) => (functionType === EApiFunctionType.GET ? ({ select } as never) : undefined));
-		await expect(fixture.service.update({ id: "id-1" }, { name: "new" })).rejects.toMatchObject({ status: 400 });
+		await expectDeveloperRefusal(() => fixture.service.update({ id: "id-1" }, { name: "new" }), "PATCH ");
 		expect(fixture.repository.findOne).not.toHaveBeenCalled();
 		expect(fixture.execute).not.toHaveBeenCalled();
 	});
@@ -917,7 +940,7 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 		});
 		const properties = kind === "inherited" ? Object.create({ select: { id: true, name: true } }) : Object.defineProperty({}, "select", { enumerable: true, get: getter });
 		fixture.before.mockImplementation(async (_constructor, _entity, functionType) => (functionType === EApiFunctionType.GET ? properties : undefined));
-		await expect(fixture.service.update({ id: "id-1" }, { name: "new" })).rejects.toMatchObject({ status: 400 });
+		await expectDeveloperRefusal(() => fixture.service.update({ id: "id-1" }, { name: "new" }), "PATCH read options must be plain data");
 		expect(getter).not.toHaveBeenCalled();
 		expect(fixture.repository.findOne).not.toHaveBeenCalled();
 		expect(fixture.execute).not.toHaveBeenCalled();
@@ -969,7 +992,7 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 	it("still refuses an initial row lock a GET subscriber asks for, without a read", async () => {
 		const fixture = createPatchFixture();
 		fixture.before.mockImplementation(async (_constructor, _entity, functionType) => (functionType === EApiFunctionType.GET ? ({ lock: { mode: "pessimistic_write" } } as never) : undefined));
-		await expect(fixture.service.update({ id: "id-1" }, { name: "new" })).rejects.toBeDefined();
+		await expectDeveloperRefusal(() => fixture.service.update({ id: "id-1" }, { name: "new" }), "PATCH requires a read without an initial row lock");
 		expect(fixture.repository.findOne).not.toHaveBeenCalled();
 		expect(fixture.execute).not.toHaveBeenCalled();
 	});
@@ -983,7 +1006,7 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 	it("rejects default embedded hydration but accepts an explicit direct projection", async () => {
 		const fixture = createPatchFixture();
 		fixture.columns.push({ ...fixture.columns[1]!, embeddedMetadata: {}, propertyName: "label", propertyPath: "nested.label" });
-		await expect(fixture.service.update({ id: "id-1" }, { name: "new" })).rejects.toMatchObject({ status: 400 });
+		await expectDeveloperRefusal(() => fixture.service.update({ id: "id-1" }, { name: "new" }), "PATCH default selection must not hydrate embedded columns");
 		expect(fixture.repository.findOne).not.toHaveBeenCalled();
 		fixture.before.mockImplementation(async (_constructor, _entity, functionType) => (functionType === EApiFunctionType.GET ? { select: { id: true, name: true } } : undefined));
 		await fixture.service.update({ id: "id-1" }, { name: "new" });

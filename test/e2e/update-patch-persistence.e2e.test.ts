@@ -9,7 +9,7 @@ import type { IApiAuthorizationPolicySubscriberContext, IApiAuthorizationRuleCon
 import type { HttpException } from "@nestjs/common";
 import type { Relation, Repository } from "typeorm";
 
-import { BadRequestException, Inject, Injectable, Module } from "@nestjs/common";
+import { Inject, Injectable, Module } from "@nestjs/common";
 import { FastifyAdapter } from "@nestjs/platform-fastify";
 import { Test } from "@nestjs/testing";
 import { getRepositoryToken, InjectRepository, TypeOrmModule } from "@nestjs/typeorm";
@@ -483,7 +483,7 @@ describe.each(DATABASES)("Generated update in PATCH persistence on $databaseName
 	it("still refuses direct PATCH criteria without a complete primary equality", async () => {
 		const service: PatchPersistenceUserPatchService = app.get(PatchPersistenceUserPatchService);
 
-		await expect(service.update({ name: "Original" } as never, { name: "Changed" })).rejects.toThrow(new BadRequestException("PATCH requires a complete primary equality in every branch"));
+		await expect(service.update({ name: "Original" } as never, { name: "Changed" })).rejects.toThrow("[NestJS-Crud-Automator] PATCH requires a complete primary equality in every branch of its criteria");
 		expect(await readStored(OWN_ID)).toEqual({ name: "Original", operatorId: OPERATOR_FIRST });
 	});
 });

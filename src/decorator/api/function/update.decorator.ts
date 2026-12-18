@@ -50,6 +50,7 @@ const PATCH_INTEGER_KEY_PATTERN: RegExp = /^[+-]?\d+$/u;
 const PATCH_DECIMAL_KEY_PATTERN: RegExp = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/iu;
 // The find options that load relations or order rows through them. PATCH's own read finds one row by its key, so it leaves them out, and the reread after the write keeps them.
 const PATCH_KEY_READ_OMITTED_OPTIONS: ReadonlySet<string> = new Set<string>(["join", "loadRelationIds", "order", "relationLoadStrategy", "relations"]);
+const PATCH_COLUMN_REJECTION_REASON: string = "PATCH can write only selected writable physical columns";
 const PATCH_RELATION_CONFLICT_REJECTION_REASON: string = "relation must name the same value as the entity's own column";
 
 /**
@@ -113,12 +114,8 @@ export function ApiFunctionUpdate<E extends IApiBaseEntity>(properties: IApiFunc
 					let isMatchingNothing: boolean = false;
 
 					try {
-						if (persistenceMode !== EApiFunctionUpdatePersistenceMode.SAVE && persistenceMode !== EApiFunctionUpdatePersistenceMode.PATCH) {
-							throw new BadRequestException("Unknown UPDATE persistence mode");
-						}
-
 						if (persistenceMode === EApiFunctionUpdatePersistenceMode.PATCH) {
-							assertPatchDataGraph(criteria, true);
+							assertPatchCriteria(criteria, "criteria");
 							protectedCriteria = ApiControllerGeneratedSecuritySnapshot.detach(criteria);
 							isMatchingNothing = isPatchCriteriaMatchingNothing(repository, protectedCriteria);
 
@@ -149,7 +146,7 @@ export function ApiFunctionUpdate<E extends IApiBaseEntity>(properties: IApiFunc
 						existingEntity = await executeProtectedGet(this, getFunction, protectedCriteria, protectedWhere, identity ? createPatchReadCapture(repository, identity, captures) : undefined);
 						patch = captures[0];
 
-						if (identity && !patch) throw new BadRequestException("PATCH read properties were not captured");
+						if (identity && !patch) throw ErrorException("PATCH read properties were not captured");
 
 						// Only the shape is checked before the BEFORE subscribers: they may take out a member that is no column, so the columns are judged on the patch they return.
 						if (patch) assertPatchRecord(normalizedUpdateProperties);
@@ -219,53 +216,27 @@ export function ApiFunctionUpdate<E extends IApiBaseEntity>(properties: IApiFunc
 }
 
 /**
- * Rejects executable PATCH data before the existing snapshot owner detaches it.
- * @param {unknown} value - PATCH data or original criteria.
- * @param {boolean} isCriteria - Whether native WHERE operator identities are allowed.
- * @param {WeakSet<object>} visited - Already inspected containers.
+ * Rejects criteria or read options of a PATCH that are no plain data. They come from the service caller or a GET subscriber, never from a client, so the error is for the developer.
+ * @param {unknown} value - Criteria, a WHERE or the effective GET options.
+ * @param {string} label - What the value is, for the message.
+ * @throws {Error} When the value holds a proxy, an accessor, a symbol key, a non-enumerable property or a container other than a plain object, an array, a date, binary data or a native WHERE operator.
  */
-function assertPatchDataGraph(value: unknown, isCriteria: boolean = false, visited: WeakSet<object> = new WeakSet<object>()): void {
-	if (utilityTypes.isProxy(value)) throw new BadRequestException("PATCH data cannot contain proxies");
+function assertPatchCriteria(value: unknown, label: string): void {
+	const failure: string | undefined = readPatchDataFailure(value, true);
 
-	if (typeof value === "function") {
-		if (!isCriteria) throw new BadRequestException("PATCH data cannot contain executable values");
-
-		return;
-	}
-
-	if (value === null || typeof value !== "object" || visited.has(value)) return;
-	visited.add(value);
-
-	if (value instanceof Date || value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return;
-	const prototype: null | object = Object.getPrototypeOf(value) as null | object;
-
-	if (!Array.isArray(value) && prototype !== null && prototype !== Object.prototype && !(isCriteria && InstanceChecker.isFindOperator(value))) throw new BadRequestException("PATCH data must contain plain data containers");
-
-	for (const key of Reflect.ownKeys(value)) {
-		if (Array.isArray(value) && key === "length") continue;
-		const descriptor: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(value, key);
-
-		if (typeof key !== "string" || !descriptor?.enumerable || !("value" in descriptor)) throw new BadRequestException("PATCH data must contain enumerable data properties only");
-		assertPatchDataGraph(descriptor.value, isCriteria, visited);
-	}
+	if (failure) throw ErrorException(`PATCH ${label} must be plain data, but hold ${failure}`);
 }
 
 /**
  * Checks the shape of a PATCH: a data record whose members are enumerable own data properties with string keys, holding plain data at every depth, with no accessor, function, proxy or container other than a plain object, an array, a date or binary data.
  * It judges no member as a column, so a member a BEFORE subscriber takes out passes; the columns are judged once, on the patch the BEFORE subscribers return.
  * @param {unknown} properties - Caller or subscriber patch.
- * @throws {BadRequestException} When the patch is no data record, or a member breaks the shape at any depth: a symbol key, an accessor, a non-enumerable property, a function, a proxy or another container.
+ * @throws {BadRequestException} `PARAMETERS_NOT_VALID` when the patch is no data record, or a member breaks the shape at any depth: a symbol key, an accessor, a non-enumerable property, a function, a proxy or another container; the verbose log names the member and the rule.
  */
 function assertPatchRecord(properties: unknown): void {
-	// A proxy is told apart first: `Array.isArray` reads through it and throws on a revoked one.
-	if (!properties || typeof properties !== "object" || utilityTypes.isProxy(properties) || Array.isArray(properties)) throw new BadRequestException("PATCH must be a data record");
+	const failure: [string, string] | undefined = readPatchRecordFailure(properties);
 
-	for (const key of Reflect.ownKeys(properties)) {
-		const descriptor: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(properties, key);
-
-		if (typeof key !== "string" || !descriptor?.enumerable || !("value" in descriptor)) throw new BadRequestException("PATCH must contain enumerable data properties only");
-		assertPatchDataGraph(descriptor.value);
-	}
+	if (failure) throw createPatchParameterException(...failure);
 }
 
 /**
@@ -292,10 +263,10 @@ function createPatchParameterException(propertyName: string, reason: string): Ba
  */
 function createPatchReadCapture<E extends IApiBaseEntity>(repository: Repository<E>, identity: TApiFunctionUpdateCriteria<E>, captures: Array<NonNullable<IApiFunctionUpdateExecutorProperties<E>["patch"]>>): (properties: TApiFunctionGetProperties<E>) => TApiFunctionGetProperties<E> {
 	return (properties: TApiFunctionGetProperties<E>): TApiFunctionGetProperties<E> => {
-		if (captures.length > 0) throw new BadRequestException("PATCH read properties must be captured exactly once");
+		if (captures.length > 0) throw ErrorException("PATCH read properties must be captured exactly once");
 		const selectedColumns: ReadonlySet<string> = readPatchSelectedColumns(repository, properties);
 
-		if (!isPatchCriteriaMatchingNothing(repository, properties.where) && !isPatchIdentityEqual(repository, readPatchIdentity(repository, properties.where), identity)) throw new BadRequestException("PATCH read scope changed its primary identity");
+		if (!isPatchCriteriaMatchingNothing(repository, properties.where) && !isPatchIdentityEqual(repository, readPatchIdentity(repository, properties.where), identity)) throw ErrorException("PATCH read scope changed its primary identity: a GET subscriber must keep the key of the row the update addresses");
 		captures.push({ identity, readProperties: ApiControllerGeneratedSecuritySnapshot.detach(properties), selectedColumns });
 		const flatEntries: Array<[string, unknown]> = Object.entries(properties).filter(([key]: [string, unknown]): boolean => !PATCH_KEY_READ_OMITTED_OPTIONS.has(key));
 
@@ -360,7 +331,7 @@ async function executor<E extends IApiBaseEntity>(options: IApiFunctionUpdateExe
 
 				if (updateResult.affected === 0) throw new NotFoundException(ErrorString({ entity, type: EErrorStringAction.NOT_FOUND }));
 
-				if (updateResult.affected !== 1) throw new InternalServerErrorException("PATCH must affect exactly one row");
+				if (updateResult.affected !== 1) throw ErrorException("PATCH must affect exactly one row");
 			}
 
 			// The reread answers the row as the effective GET options load it, eager and requested relations included, as GET reads it.
@@ -528,23 +499,6 @@ function isPatchCriteriaMatchingNothing<E extends IApiBaseEntity>(repository: Re
 }
 
 /**
- * Tells whether criteria or a patch are plain data, without running a getter or a proxy trap.
- * @param {unknown} value - Criteria or patch.
- * @param {boolean} isCriteria - Whether the value is criteria, whose native WHERE operators count as data.
- * @returns {boolean} Whether the value is plain data.
- */
-function isPatchData(value: unknown, isCriteria: boolean): boolean {
-	try {
-		if (isCriteria) assertPatchDataGraph(value, true);
-		else assertPatchRecord(value);
-
-		return true;
-	} catch {
-		return false;
-	}
-}
-
-/**
  * Tells whether two primary tuples name the same row, each column compared through its type.
  * @template E Entity type.
  * @param {Repository<E>} repository - Native metadata owner.
@@ -660,7 +614,7 @@ async function lockPatchRelationScope<E extends IApiBaseEntity>(repository: Repo
 async function lockSaveWriteCondition<E extends IApiBaseEntity>(repository: Repository<E>, writeCondition: ApiFunctionWriteCondition<E>, writeScope: TApiAuthorizationScopeWhere<E>, existingEntity: E): Promise<void> {
 	const keyWhere: FindOptionsWhere<E> | undefined = repository.metadata.getEntityIdMap(existingEntity) as FindOptionsWhere<E> | undefined;
 
-	if (!keyWhere) throw new InternalServerErrorException("UPDATE read a row without a complete primary key");
+	if (!keyWhere) throw ErrorException("UPDATE read a row without a complete primary key");
 	const where: TApiAuthorizationScopeWhere<E> = writeCondition.apply(AuthorizationScopeMergeWhere(writeScope, keyWhere));
 	DatabaseTypeOrmAssertRequiredWhere(where);
 
@@ -740,7 +694,7 @@ function readOwnedToOneRelations<E extends IApiBaseEntity>(repository: Repositor
  * @param {Repository<E>} repository - Native metadata owner.
  * @param {string} key - Field of the patch whose value is null.
  * @returns {string | undefined} Property name of the join column, undefined when the field names no owned to-one relation.
- * @throws {BadRequestException} When the relation joins over several columns.
+ * @throws {BadRequestException} `PARAMETERS_NOT_VALID` when the relation joins over several columns.
  */
 function readPatchClearedRelationColumn<E extends IApiBaseEntity>(repository: Repository<E>, key: string): string | undefined {
 	const relation: RelationMetadata | undefined = readOwnedToOneRelations(repository).find((candidate: RelationMetadata): boolean => candidate.propertyPath === key && candidate.propertyName === key && !candidate.embeddedMetadata);
@@ -770,6 +724,39 @@ function readPatchConjunctionEqualities(value: unknown): Array<unknown> {
 }
 
 /**
+ * Reads why a value of a PATCH is no plain data, without running a getter or a proxy trap.
+ * @param {unknown} value - Patch member, criteria or read options.
+ * @param {boolean} isCriteria - Whether native WHERE operators and their functions count as data.
+ * @param {WeakSet<object>} visited - Already inspected containers.
+ * @returns {string | undefined} The rule the value breaks, undefined for plain data.
+ */
+function readPatchDataFailure(value: unknown, isCriteria: boolean = false, visited: WeakSet<object> = new WeakSet<object>()): string | undefined {
+	if (utilityTypes.isProxy(value)) return "a proxy";
+
+	if (typeof value === "function") return isCriteria ? undefined : "an executable value";
+
+	if (value === null || typeof value !== "object" || visited.has(value)) return undefined;
+	visited.add(value);
+
+	if (value instanceof Date || value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return undefined;
+	const prototype: null | object = Object.getPrototypeOf(value) as null | object;
+
+	if (!Array.isArray(value) && prototype !== null && prototype !== Object.prototype && !(isCriteria && InstanceChecker.isFindOperator(value))) return "a container other than a plain object, an array, a date or binary data";
+
+	for (const key of Reflect.ownKeys(value)) {
+		if (Array.isArray(value) && key === "length") continue;
+		const descriptor: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(value, key);
+
+		if (typeof key !== "string" || !descriptor?.enumerable || !("value" in descriptor)) return "a symbol key, an accessor or a non-enumerable property";
+		const failure: string | undefined = readPatchDataFailure(descriptor.value, isCriteria, visited);
+
+		if (failure) return failure;
+	}
+
+	return undefined;
+}
+
+/**
  * Extracts a literal equality implied by a primary-column predicate.
  * @param {TTypeOrmColumnMetadata} column - Primary column the predicate compares.
  * @param {unknown} value - Native literal or WHERE operator.
@@ -782,7 +769,7 @@ function readPatchEquality(column: TTypeOrmColumnMetadata, value: unknown): unkn
 		if (value.type !== "and" || !Array.isArray(value.value)) return undefined;
 		const equalities: Array<unknown> = (value.value as Array<unknown>).map((item: unknown): unknown => readPatchEquality(column, item)).filter((item: unknown): boolean => item !== undefined);
 
-		if (equalities.some((item: unknown): boolean => !isPatchKeyEqual(column, item, equalities[0]))) throw new BadRequestException("PATCH primary equality is ambiguous");
+		if (equalities.some((item: unknown): boolean => !isPatchKeyEqual(column, item, equalities[0]))) throw ErrorException(`PATCH primary equality of "${column.propertyName}" is ambiguous: the criteria name several keys`);
 
 		return equalities[0];
 	}
@@ -797,7 +784,7 @@ function readPatchEquality(column: TTypeOrmColumnMetadata, value: unknown): unkn
  * @returns {TApiFunctionUpdateCriteria<E> | undefined} The criteria, or undefined when they hold a proxy, a getter or another value PATCH refuses without reading.
  */
 function readPatchErrorCriteria<E extends IApiBaseEntity>(criteria: TApiFunctionUpdateCriteria<E>): TApiFunctionUpdateCriteria<E> | undefined {
-	return isPatchData(criteria, true) ? criteria : undefined;
+	return readPatchDataFailure(criteria, true) === undefined ? criteria : undefined;
 }
 
 /**
@@ -807,7 +794,7 @@ function readPatchErrorCriteria<E extends IApiBaseEntity>(criteria: TApiFunction
  * @returns {TApiFunctionUpdateProperties<E> | undefined} The copy, or undefined when the patch is no data record of plain data: a proxy, a getter or another value PATCH refuses without reading.
  */
 function readPatchErrorProperties<E extends IApiBaseEntity>(properties: TApiFunctionUpdateProperties<E>): TApiFunctionUpdateProperties<E> | undefined {
-	return isPatchData(properties, false) ? ApiControllerGeneratedSecuritySnapshot.detach(properties) : undefined;
+	return readPatchRecordFailure(properties) === undefined ? ApiControllerGeneratedSecuritySnapshot.detach(properties) : undefined;
 }
 
 /**
@@ -818,32 +805,32 @@ function readPatchErrorProperties<E extends IApiBaseEntity>(properties: TApiFunc
  * @returns {TApiFunctionUpdateCriteria<E>} Exact primary tuple.
  */
 function readPatchIdentity<E extends IApiBaseEntity>(repository: Repository<E>, where: TApiAuthorizationScopeWhere<E>): TApiFunctionUpdateCriteria<E> {
-	assertPatchDataGraph(where, true);
+	assertPatchCriteria(where, "criteria");
 	const normalized: TApiAuthorizationScopeWhere<E> = AuthorizationScopeMergeWhere(undefined, where);
 	const branches: Array<unknown> = Array.isArray(normalized) ? normalized : [normalized];
 	const columns: Array<TTypeOrmColumnMetadata> = repository.metadata.primaryColumns;
 
-	if (columns.length === 0 || columns.some((column: TTypeOrmColumnMetadata): boolean => Boolean(column.embeddedMetadata) || column.propertyPath !== column.propertyName || column.isVirtual || column.isVirtualProperty)) throw new BadRequestException("PATCH requires a complete direct primary identity");
+	if (columns.length === 0 || columns.some((column: TTypeOrmColumnMetadata): boolean => Boolean(column.embeddedMetadata) || column.propertyPath !== column.propertyName || column.isVirtual || column.isVirtualProperty)) throw ErrorException(`PATCH requires a primary key of direct columns, which entity "${repository.metadata.name}" does not have`);
 	let identity: Record<string, unknown> | undefined;
 
 	for (const branch of branches) {
 		// A branch that addresses no row adds no row to the write, so it names no identity.
 		if (isPatchBranchMatchingNothing(repository, branch)) continue;
 
-		if (!branch || typeof branch !== "object") throw new BadRequestException("PATCH requires a complete primary equality in every branch");
+		if (!branch || typeof branch !== "object") throw ErrorException("PATCH requires a complete primary equality in every branch of its criteria");
 		const tupleEntries: Array<[string, unknown]> = [];
 
 		for (const column of columns) {
 			const descriptor: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(branch, column.propertyName);
 			const value: unknown = descriptor && "value" in descriptor ? readPatchEquality(column, descriptor.value) : undefined;
 
-			if (value === undefined) throw new BadRequestException("PATCH requires a complete primary equality in every branch");
+			if (value === undefined) throw ErrorException("PATCH requires a complete primary equality in every branch of its criteria");
 			tupleEntries.push([column.propertyName, value]);
 		}
 
 		const tuple: Record<string, unknown> = Object.fromEntries(tupleEntries);
 
-		if (identity && !isPatchIdentityEqual(repository, identity, tuple)) throw new BadRequestException("PATCH primary identity differs between branches");
+		if (identity && !isPatchIdentityEqual(repository, identity, tuple)) throw ErrorException("PATCH primary identity differs between the branches of its criteria");
 		identity = tuple;
 	}
 
@@ -889,6 +876,27 @@ function readPatchLiteral(value: unknown): unknown {
 }
 
 /**
+ * Reads which member of a patch breaks its shape and the rule it breaks, without running a getter or a proxy trap.
+ * @param {unknown} properties - Caller or subscriber patch.
+ * @returns {[string, string] | undefined} The member, `(patch)` for the patch itself, and the rule; undefined for a data record of plain data.
+ */
+function readPatchRecordFailure(properties: unknown): [string, string] | undefined {
+	// A proxy is told apart first: `Array.isArray` reads through it and throws on a revoked one.
+	if (!properties || typeof properties !== "object" || utilityTypes.isProxy(properties) || Array.isArray(properties)) return ["(patch)", "a patch must be a data record"];
+
+	for (const key of Reflect.ownKeys(properties)) {
+		const descriptor: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(properties, key);
+
+		if (typeof key !== "string" || !descriptor?.enumerable || !("value" in descriptor)) return [String(key), "a patch member must be an enumerable data property with a string key"];
+		const failure: string | undefined = readPatchDataFailure(descriptor.value);
+
+		if (failure) return [key, `a patch member must hold plain data, not ${failure}`];
+	}
+
+	return undefined;
+}
+
+/**
  * Reads the actual GET projection and admits only direct columns. Relation loads are no concern here: PATCH's own read of the row leaves them out.
  * @template E Entity type.
  * @param {Repository<E>} repository - Native repository metadata owner.
@@ -896,32 +904,32 @@ function readPatchLiteral(value: unknown): unknown {
  * @returns {ReadonlySet<string>} Direct selected physical column names.
  */
 function readPatchSelectedColumns<E extends IApiBaseEntity>(repository: Repository<E>, properties: TApiFunctionGetProperties<E>): ReadonlySet<string> {
-	assertPatchDataGraph(properties, true);
+	assertPatchCriteria(properties, "read options");
 	const metadata: EntityMetadata = repository.metadata;
 
-	if (properties.lock) throw new BadRequestException("PATCH requires a read without an initial row lock");
+	if (properties.lock) throw ErrorException("PATCH requires a read without an initial row lock: a GET subscriber must not set lock");
 	const columns: Array<TTypeOrmColumnMetadata> = metadata.columns.filter((column: TTypeOrmColumnMetadata): boolean => !column.embeddedMetadata && !column.isVirtual && !column.isVirtualProperty && column.propertyPath === column.propertyName);
 	const selected: Set<string> = new Set<string>();
 	const selection: unknown = properties.select;
 
 	if (selection === undefined) {
-		if (metadata.columns.some((column: TTypeOrmColumnMetadata): boolean => Boolean(column.embeddedMetadata) && column.isSelect)) throw new BadRequestException("PATCH default selection must not hydrate embedded columns");
+		if (metadata.columns.some((column: TTypeOrmColumnMetadata): boolean => Boolean(column.embeddedMetadata) && column.isSelect)) throw ErrorException(`PATCH default selection must not hydrate embedded columns of entity "${metadata.name}": a GET subscriber must select direct columns`);
 
 		for (const column of columns) if (column.isSelect) selected.add(column.propertyName);
 	} else if (Array.isArray(selection)) {
 		for (const key of selection) {
-			if (typeof key !== "string" || !columns.some((column: TTypeOrmColumnMetadata): boolean => column.propertyName === key)) throw new BadRequestException("PATCH select must name direct physical columns");
+			if (typeof key !== "string" || !columns.some((column: TTypeOrmColumnMetadata): boolean => column.propertyName === key)) throw ErrorException("PATCH select must name direct physical columns");
 			selected.add(key);
 		}
 	} else if (selection && typeof selection === "object") {
 		for (const [key, value] of Object.entries(selection)) {
-			if (typeof value !== "boolean" || !columns.some((column: TTypeOrmColumnMetadata): boolean => column.propertyName === key)) throw new BadRequestException("PATCH select must be a flat column projection");
+			if (typeof value !== "boolean" || !columns.some((column: TTypeOrmColumnMetadata): boolean => column.propertyName === key)) throw ErrorException("PATCH select must be a flat column projection");
 
 			if (value) selected.add(key);
 		}
-	} else throw new BadRequestException("PATCH select must be a nonempty direct projection");
+	} else throw ErrorException("PATCH select must be a nonempty direct projection");
 
-	if (selected.size === 0 || metadata.primaryColumns.some((column: TTypeOrmColumnMetadata): boolean => !selected.has(column.propertyName))) throw new BadRequestException("PATCH select must include every primary column");
+	if (selected.size === 0 || metadata.primaryColumns.some((column: TTypeOrmColumnMetadata): boolean => !selected.has(column.propertyName))) throw ErrorException("PATCH select must include every primary column");
 
 	return selected;
 }
@@ -934,7 +942,7 @@ function readPatchSelectedColumns<E extends IApiBaseEntity>(repository: Reposito
  * @param {ReadonlySet<string>} selected - Actual selected physical columns.
  * @param {TApiFunctionUpdateProperties<E>} properties - The patch the BEFORE subscribers returned, the caller's patch when none returned one.
  * @returns {TApiFunctionUpdateProperties<E>} Detached writable values, with undefined omitted.
- * @throws {BadRequestException} When the patch breaks the shape `assertPatchRecord` checks (no data record; a symbol key, an accessor, a non-enumerable property, a function, a proxy or another container at any depth), when a field is no selected writable physical column, when a null relation joins over several columns, or when a field names its column twice with different values.
+ * @throws {BadRequestException} `PARAMETERS_NOT_VALID`, with the member and the rule in the verbose log, when the patch breaks the shape `assertPatchRecord` checks (no data record; a symbol key, an accessor, a non-enumerable property, a function, a proxy or another container at any depth), when a field is no selected writable physical column, when a null relation joins over several columns, or when a field names its column twice with different values.
  */
 function readPatchValues<E extends IApiBaseEntity>(repository: Repository<E>, selected: ReadonlySet<string>, properties: TApiFunctionUpdateProperties<E>): TApiFunctionUpdateProperties<E> {
 	assertPatchRecord(properties);
@@ -945,7 +953,7 @@ function readPatchValues<E extends IApiBaseEntity>(repository: Repository<E>, se
 		const columnName: string = value === null ? (readPatchClearedRelationColumn(repository, key) ?? key) : key;
 		const column: TTypeOrmColumnMetadata | undefined = repository.metadata.columns.find((candidate: TTypeOrmColumnMetadata): boolean => candidate.propertyName === columnName && candidate.propertyPath === columnName && !candidate.embeddedMetadata && !candidate.isVirtual && !candidate.isVirtualProperty);
 
-		if (!column || !selected.has(columnName) || !column.isUpdate || column.isGenerated || column.isPrimary || column.isCreateDate || column.isUpdateDate || column.isVersion || column.isDeleteDate) throw new BadRequestException("PATCH can write only selected writable physical columns");
+		if (!column || !selected.has(columnName) || !column.isUpdate || column.isGenerated || column.isPrimary || column.isCreateDate || column.isUpdateDate || column.isVersion || column.isDeleteDate) throw createPatchParameterException(key, PATCH_COLUMN_REJECTION_REASON);
 
 		// A relation and its own join column both in the patch must agree, since one SET receives a single value for the column.
 		if (values.has(columnName) && !isDeepStrictEqual(values.get(columnName), value)) throw createPatchParameterException(key, PATCH_RELATION_CONFLICT_REJECTION_REASON);

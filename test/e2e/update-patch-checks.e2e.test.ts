@@ -22,7 +22,7 @@ const OPERATOR_FIRST: string = "operator-first";
 const OPERATOR_SECOND: string = "operator-second";
 const ARTICLES_PATH: string = "patch-checks-articles";
 const EAGER_ARTICLES_PATH: string = "patch-checks-eager-articles";
-const COLUMN_REFUSAL: string = "PATCH can write only selected writable physical columns";
+const COLUMN_REFUSAL: string = "PARAMETERS_NOT_VALID";
 const DISABLED = { generation: { isEnabled: false } } as const;
 
 type TDatabase = "postgres" | "sqlite";

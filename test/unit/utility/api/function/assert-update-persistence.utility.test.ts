@@ -19,6 +19,10 @@ describe("ApiFunctionAssertUpdatePersistence", () => {
 		expect(() => ApiFunctionAssertUpdatePersistence(ItemService, "update", persistenceMode, EApiFunctionTransactionMode.NONE)).not.toThrow();
 	});
 
+	it.each(["MERGE", "patch", ""])("refuses the unknown persistence mode %j in any transaction mode", (persistenceMode: string) => {
+		expect(() => ApiFunctionAssertUpdatePersistence(ItemService, "update", persistenceMode as EApiFunctionUpdatePersistenceMode, EApiFunctionTransactionMode.REQUIRED)).toThrow(`[NestJS-Crud-Automator] Function "ItemService.update": unknown UPDATE persistence mode "${persistenceMode}", expected SAVE or PATCH`);
+	});
+
 	it.each([
 		["a class", ItemService, "ItemService"],
 		["a prototype", ItemService.prototype, "ItemService"],
