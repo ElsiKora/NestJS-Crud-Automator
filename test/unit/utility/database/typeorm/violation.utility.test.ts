@@ -98,6 +98,42 @@ describe("TypeORM violation helpers", () => {
 		expect(DatabaseTypeOrmIsForeignKeyViolation(buildQueryError({ code: "EREQUEST", number: 547 }, message))).toBe(isForeignKey);
 	});
 
+	it.each([
+		["a UNIQUE failure through better-sqlite3", { code: "SQLITE_CONSTRAINT_UNIQUE", message: "UNIQUE constraint failed: items.name" }],
+		["a PRIMARY KEY failure through better-sqlite3", { code: "SQLITE_CONSTRAINT_PRIMARYKEY", message: "UNIQUE constraint failed: items.id" }],
+		["a rowid failure through better-sqlite3", { code: "SQLITE_CONSTRAINT_ROWID", message: "UNIQUE constraint failed: items.rowid" }],
+		["a UNIQUE failure through sqlite3", { code: "SQLITE_CONSTRAINT", errno: 19, message: "SQLITE_CONSTRAINT: UNIQUE constraint failed: items.name" }],
+	])("reads SQLite %s as a unique violation only", (_case: string, driverError: Record<string, unknown>) => {
+		const error = buildQueryError(driverError, driverError.message as string);
+
+		expect(DatabaseTypeOrmIsUniqueViolation(error)).toBe(true);
+		expect(DatabaseTypeOrmIsForeignKeyViolation(error)).toBe(false);
+	});
+
+	it.each([
+		["a NOT NULL failure through better-sqlite3", { code: "SQLITE_CONSTRAINT_NOTNULL", message: "NOT NULL constraint failed: items.code" }],
+		["a CHECK failure through better-sqlite3", { code: "SQLITE_CONSTRAINT_CHECK", message: "CHECK constraint failed: CHK_quantity" }],
+		["a trigger that raises through better-sqlite3", { code: "SQLITE_CONSTRAINT_TRIGGER", message: "items are frozen" }],
+		["a NOT NULL failure through sqlite3", { code: "SQLITE_CONSTRAINT", errno: 19, message: "SQLITE_CONSTRAINT: NOT NULL constraint failed: items.code" }],
+		["a CHECK failure through sqlite3", { code: "SQLITE_CONSTRAINT", errno: 19, message: "SQLITE_CONSTRAINT: CHECK constraint failed: CHK_quantity" }],
+		["a CHECK whose name quotes UNIQUE wording through sqlite3", { code: "SQLITE_CONSTRAINT", errno: 19, message: "SQLITE_CONSTRAINT: CHECK constraint failed: UNIQUE constraint failed" }],
+	])("reads SQLite %s as neither a unique nor a foreign key violation, as PostgreSQL reads it", (_case: string, driverError: Record<string, unknown>) => {
+		const error = buildQueryError(driverError, driverError.message as string);
+
+		expect(DatabaseTypeOrmIsUniqueViolation(error)).toBe(false);
+		expect(DatabaseTypeOrmIsForeignKeyViolation(error)).toBe(false);
+	});
+
+	it.each([
+		["NOT NULL", { code: "23502", column: "code", message: 'null value in column "code" of relation "items" violates not-null constraint', table: "items" }],
+		["CHECK", { code: "23514", constraint: "CHK_quantity", message: 'new row for relation "items" violates check constraint "CHK_quantity"', table: "items" }],
+	])("reads a PostgreSQL %s failure as neither a unique nor a foreign key violation", (_case: string, driverError: Record<string, unknown>) => {
+		const error = buildQueryError(driverError, driverError.message as string);
+
+		expect(DatabaseTypeOrmIsUniqueViolation(error)).toBe(false);
+		expect(DatabaseTypeOrmIsForeignKeyViolation(error)).toBe(false);
+	});
+
 	it("reads the message only when the error carries no driver code", () => {
 		expect(DatabaseTypeOrmIsForeignKeyViolation(buildQueryError({ code: "ER_BAD_NULL_ERROR", errno: 1048 }, "a foreign key constraint fails"))).toBe(false);
 		expect(DatabaseTypeOrmIsUniqueViolation(buildQueryError({ code: "ER_NO_REFERENCED_ROW_2", errno: 1452 }, "Duplicate entry"))).toBe(false);

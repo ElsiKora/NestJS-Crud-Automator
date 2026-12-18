@@ -200,6 +200,9 @@ describe("ApiFunctionCreate", () => {
 
 	it.each([
 		["a PostgreSQL CHECK", { code: "23514", constraint: "CHK_quantity", message: 'new row for relation "items" violates check constraint "CHK_quantity"', table: "items" }],
+		["a SQLite NOT NULL", { code: "SQLITE_CONSTRAINT_NOTNULL", message: "NOT NULL constraint failed: items.code" }],
+		["a SQLite CHECK", { code: "SQLITE_CONSTRAINT_CHECK", message: "CHECK constraint failed: CHK_quantity" }],
+		["a SQLite NOT NULL through sqlite3", { code: "SQLITE_CONSTRAINT", errno: 19, message: "SQLITE_CONSTRAINT: NOT NULL constraint failed: items.code" }],
 		["an MSSQL CHECK", { code: "EREQUEST", message: 'The INSERT statement conflicted with the CHECK constraint "CHK_quantity". The conflict occurred in database "app", table "dbo.items", column \'quantity\'.', number: 547 }],
 	])("answers %s with 500, as neither a foreign key nor a duplicate key", async (_driver: string, driverError: Record<string, unknown>) => {
 		const repository = {

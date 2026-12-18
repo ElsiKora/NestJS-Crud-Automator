@@ -611,6 +611,8 @@ routes: {
 
 Unique constraint violations (for example, when `login` is `UNIQUE`) are automatically returned as `409 Conflict` by the built-in create and update functions. Every duplicate key answers one body, on every driver: `message` is `{ENTITY}_DUPLICATE_KEY` and `details` is `{ "type": "UNIQUE_VIOLATION" }`. The body holds no driver text, so it names no constraint, table, column or value.
 
+Only a UNIQUE or PRIMARY KEY failure is a duplicate key. A NOT NULL or CHECK failure is not, so the function answers its `500` (`{ENTITY}_CREATING_ERROR` or `{ENTITY}_UPDATING_ERROR`) on every driver. SQLite gives all of them one constraint code, so its own extended code or message names the kind, as `UNIQUE constraint failed` does.
+
 Example response:
 
 ```json

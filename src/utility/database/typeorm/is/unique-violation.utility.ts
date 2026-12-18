@@ -5,13 +5,17 @@ const MYSQL_MARIADB_DUPLICATE_ENTRY_WITH_KEY_NAME_ERRNO: number = 1586;
 const MSSQL_DUPLICATE_KEY_ERROR_NUMBER_1: number = 2601;
 const MSSQL_DUPLICATE_KEY_ERROR_NUMBER_2: number = 2627;
 
-// The message SQLite gives a foreign key failure, after the code sqlite3 puts in front of it
-const SQLITE_FOREIGN_KEY_MESSAGE_PATTERN: RegExp = /^(?:SQLITE_CONSTRAINT\w*: )?FOREIGN KEY constraint failed/iu;
+// The extended codes better-sqlite3 gives a UNIQUE or PRIMARY KEY failure
+const SQLITE_UNIQUE_CONSTRAINT_CODES: ReadonlySet<string> = new Set<string>(["SQLITE_CONSTRAINT_PRIMARYKEY", "SQLITE_CONSTRAINT_ROWID", "SQLITE_CONSTRAINT_UNIQUE"]);
+
+// The message SQLite gives a UNIQUE or PRIMARY KEY failure, after the code sqlite3 puts in front of it
+const SQLITE_UNIQUE_MESSAGE_PATTERN: RegExp = /^(?:SQLITE_CONSTRAINT\w*: )?UNIQUE constraint failed/iu;
 
 /**
  * Detects whether a TypeORM QueryFailedError is caused by a UNIQUE constraint violation.
  * The driver code, errno or SQLSTATE decides whenever the error carries one, since the MySQL, MariaDB and MSSQL message of another failure can quote a client value.
- * The message decides only for an error without any of them. A SQLite foreign key failure is never a unique violation, so this and `DatabaseTypeOrmIsForeignKeyViolation` never both hold.
+ * The message decides only for an error without any of them, and for the SQLite code `SQLITE_CONSTRAINT` of sqlite3, which every constraint shares, since SQLite writes that message itself and quotes no value.
+ * On SQLite only a UNIQUE or PRIMARY KEY failure is a unique violation: a NOT NULL, CHECK or FOREIGN KEY failure is not, as on PostgreSQL, so this and `DatabaseTypeOrmIsForeignKeyViolation` never both hold.
  * @param {unknown} error - Error thrown by TypeORM
  * @returns {boolean} True if it looks like a UNIQUE constraint violation
  */
@@ -43,9 +47,9 @@ export function DatabaseTypeOrmIsUniqueViolation(error: unknown): boolean {
 		return true;
 	}
 
-	// SQLite: a foreign key failure comes as SQLITE_CONSTRAINT_FOREIGNKEY, or as SQLITE_CONSTRAINT or SQLITE_CONSTRAINT_TRIGGER with a message that quotes no value
+	// SQLite: better-sqlite3 names the kind in an extended code, while sqlite3 gives every constraint SQLITE_CONSTRAINT and names the kind in a message that quotes no value
 	if (typeof code === "string" && code.startsWith("SQLITE_CONSTRAINT")) {
-		return code !== "SQLITE_CONSTRAINT_FOREIGNKEY" && !(typeof driverError?.message === "string" && SQLITE_FOREIGN_KEY_MESSAGE_PATTERN.test(driverError.message));
+		return SQLITE_UNIQUE_CONSTRAINT_CODES.has(code) || (code === "SQLITE_CONSTRAINT" && typeof driverError?.message === "string" && SQLITE_UNIQUE_MESSAGE_PATTERN.test(driverError.message));
 	}
 
 	// MSSQL
