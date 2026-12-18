@@ -74,6 +74,8 @@ const CURSOR_NON_PERSISTED_COLUMN_MODES: ReadonlySet<string> = new Set<string>([
 const CURSOR_UUID_COLUMN_TYPES: ReadonlySet<string> = new Set<string>(["uuid"]);
 // A link name is the first segment of the query names of its fields.
 const FILTER_LINK_NAME_PATTERN: RegExp = /^[A-Za-z_]\w*$/u;
+// A mandatory filter with one of these names one related row, which a client can only name when the list response shows it.
+const HIDDEN_RELATION_NAMING_OPERATIONS: ReadonlySet<EFilterOperation> = new Set<EFilterOperation>([EFilterOperation.EQ, EFilterOperation.IN]);
 
 export class ApiControllerGetListQueryPlanCompiler {
 	/**
@@ -105,6 +107,12 @@ export class ApiControllerGetListQueryPlanCompiler {
 
 			if (metadata && DtoIsPropertyShouldBeMarked(EApiRouteType.GET_LIST, EApiDtoType.QUERY, String(column.name), metadata, column.isPrimary, currentGuard)) {
 				markedProperties.push({ isPrimary: column.isPrimary, metadata, name: column.name });
+			}
+		}
+
+		for (const field of Object.values(queryPlan?.filter.fields ?? {})) {
+			if (field.relationFilter) {
+				this.assertMandatoryRelationFilterVisible(controller, field, (name: string): boolean => this.isRelationHiddenFromListResponse(entityMetadata, name, currentGuard, publishedFields));
 			}
 		}
 
@@ -182,7 +190,8 @@ export class ApiControllerGetListQueryPlanCompiler {
 		const orderBaseline: Readonly<Record<string, TApiControllerGetListQueryCompiledOrderField>> = this.buildOrderBaseline(entity, entityMetadata, serverOrderBaseline, isCursor, currentGuard, publishedFields);
 		const describeUnorderableField: (path: string) => string = (path: string): string => this.describeUnorderableOrderField(controller, entityMetadata, serverOrderBaseline, path, currentGuard, publishedFields);
 		const isHiddenOrderField: (path: string) => boolean = (path: string): boolean => serverOrderBaseline[path] !== undefined && ApiControllerGetListIsHiddenColumn(entityMetadata, path, currentGuard, publishedFields);
-		const filter: IApiControllerGetListQueryPlanFilter = queryTarget.filter ? this.compileFilter(queryTarget.filter, filterBaseline, isCursor, controller, hiddenFilterPaths, describeHiddenFilterField, entity, currentGuard) : Object.freeze({ fields: filterBaseline, isLegacy: !isCursor, ...(isCursor ? { unlistedFields: EApiControllerGetListQueryUnlistedFields.INHERIT } : {}) });
+		const isRelationHidden: (name: string) => boolean = (name: string): boolean => this.isRelationHiddenFromListResponse(entityMetadata, name, currentGuard, publishedFields);
+		const filter: IApiControllerGetListQueryPlanFilter = queryTarget.filter ? this.compileFilter(queryTarget.filter, filterBaseline, isCursor, controller, hiddenFilterPaths, describeHiddenFilterField, entity, currentGuard, isRelationHidden) : Object.freeze({ fields: filterBaseline, isLegacy: !isCursor, ...(isCursor ? { unlistedFields: EApiControllerGetListQueryUnlistedFields.INHERIT } : {}) });
 		const order: TApiControllerGetListQueryCompiledOrder = queryTarget.order ? this.compileOrder(queryTarget.order, orderBaseline, serverOrderBaseline, isCursor, describeUnorderableField, isHiddenOrderField) : Object.freeze({ fields: orderBaseline, isLegacy: true, serverFields: serverOrderBaseline });
 		const cursorFields: ReadonlyArray<string> = isCursor ? ApiControllerGetListQueryResolveCursorOrderFields(order) : Object.freeze([]);
 
@@ -307,6 +316,28 @@ export class ApiControllerGetListQueryPlanCompiler {
 				throw ErrorException(`Controller "${controller.name}" route "${EApiRouteType.GET_LIST}": GET_LIST filter field "${name}.${fieldPath}": both a key of fields and a field of link "${name}" use this query name`);
 			}
 		}
+	}
+
+	/**
+	 * Fails startup for a relation filter a client must send (missingBehavior REJECT) that allows EQ or IN, when the list
+	 * response publishes its first relation in no form, not even as a reference. Such a filter makes every client name a
+	 * related row that no list item shows, whatever the depth of the key. An optional filter, and one without EQ and IN, stay.
+	 * @param {Type<unknown>} controller - Controller class, which the error names.
+	 * @param {IApiControllerGetListQueryPlanFilterField} field - Compiled relation filter field.
+	 * @param {(name: string) => boolean} isRelationHidden - Whether the list response publishes a relation of the route entity in no form.
+	 * @returns {void}
+	 * @throws {Error} Naming the controller, the route, the field and the relation, and how to fix it.
+	 */
+	private static assertMandatoryRelationFilterVisible(controller: Type<unknown>, field: IApiControllerGetListQueryPlanFilterField, isRelationHidden: (name: string) => boolean): void {
+		const relation: string = field.path.split(".")[0] ?? field.path;
+
+		if (field.missingBehavior !== EApiControllerGetListQueryFilterMissingBehavior.REJECT || !field.allowedOperations.some((operation: EFilterOperation): boolean => HIDDEN_RELATION_NAMING_OPERATIONS.has(operation)) || !isRelationHidden(relation)) {
+			return;
+		}
+
+		throw ErrorException(
+			`Controller "${controller.name}" route "${EApiRouteType.GET_LIST}": GET_LIST filter field "${field.path}" is required (missingBehavior REJECT) and allows "${EFilterOperation.EQ}" or "${EFilterOperation.IN}" over relation "${relation}", which the list response does not publish in any form, so a client would have to name a related row it cannot see. Publish relation "${relation}" in the list response, at least as a reference such as { id }, or make the filter optional with missingBehavior OMIT`,
+		);
 	}
 
 	private static buildFilterBaseline<E>(entity: ObjectLiteral, entityMetadata: IApiEntity<E>, currentGuard: Type<CanActivate> | undefined, isCursor: boolean): Readonly<Record<string, IApiControllerGetListQueryPlanFilterField>> {
@@ -473,7 +504,7 @@ export class ApiControllerGetListQueryPlanCompiler {
 		return Object.freeze({ operation, values: Object.freeze([...conditionValues]) });
 	}
 
-	private static compileFilter<E>(config: IApiControllerPropertiesRouteGetListQueryFilter<E>, baseline: Readonly<Record<string, IApiControllerGetListQueryPlanFilterField>>, isCursor: boolean, controller: Type<unknown>, hiddenPaths: ReadonlySet<string>, describeHiddenField: (path: string) => string, entity: ObjectLiteral, currentGuard: Type<CanActivate> | undefined): IApiControllerGetListQueryPlanFilter {
+	private static compileFilter<E>(config: IApiControllerPropertiesRouteGetListQueryFilter<E>, baseline: Readonly<Record<string, IApiControllerGetListQueryPlanFilterField>>, isCursor: boolean, controller: Type<unknown>, hiddenPaths: ReadonlySet<string>, describeHiddenField: (path: string) => string, entity: ObjectLiteral, currentGuard: Type<CanActivate> | undefined, isRelationHidden: (name: string) => boolean): IApiControllerGetListQueryPlanFilter {
 		const rawConfig: Record<string, unknown> = this.requireRecord(config, "GET_LIST filter");
 
 		this.requireExactKeys(rawConfig, "links" in rawConfig ? ["fields", "links", "unlistedFields"] : ["fields", "unlistedFields"], "GET_LIST filter");
@@ -502,13 +533,14 @@ export class ApiControllerGetListQueryPlanCompiler {
 				continue;
 			}
 
-			const isDeclaredReach: boolean = !baselineField && ApiControllerGetListQueryRelationFilterPath.isDeclaredReach(entity, path);
+			const isDeclaredReach: boolean = !baselineField && ApiControllerGetListQueryRelationFilterPath.isDeclaredReach(entity, path, (rawField as Record<string, unknown> | undefined)?.relationConditions !== undefined);
 
 			if (isDeclaredReach || (baselineField && path.includes(".") && (rawField as Record<string, unknown> | undefined)?.relationConditions !== undefined)) {
 				const context: string = `Controller "${controller.name}" route "${EApiRouteType.GET_LIST}": GET_LIST filter field "${path}"`;
 				const relationField: IApiControllerGetListQueryPlanFilterField | undefined = this.compileRelationFilterField(path, rawField, ApiControllerGetListQueryRelationFilterPath.read(entity, path, context), isDeclaredReach, isCursor, controller, currentGuard);
 
 				if (relationField) {
+					this.assertMandatoryRelationFilterVisible(controller, relationField, isRelationHidden);
 					fields[path] = relationField;
 				}
 
@@ -1195,6 +1227,23 @@ export class ApiControllerGetListQueryPlanCompiler {
 		const hasExpectedNullability: boolean = isNullable ? properties.isNullable === true : properties.isNullable !== true;
 
 		return hasExpectedArrayShape && hasExpectedNullability && properties.isRequired === true && properties.isResponse === true && properties.isExpose !== false;
+	}
+
+	/**
+	 * Returns whether the list response publishes a property of the route entity in no form: it is no described property,
+	 * or the response hides it as it hides a column (see ApiControllerGetListIsHiddenColumn). A relation published only as
+	 * a reference, such as `{ id }`, is published.
+	 * @param {IApiEntity<E>} entityMetadata - Metadata of the route entity.
+	 * @param {string} name - Property name.
+	 * @param {Type<CanActivate> | undefined} currentGuard - Guard of the route.
+	 * @param {ReadonlySet<string>} [publishedFields] - Item properties a manual list response DTO publishes.
+	 * @returns {boolean} Whether the list response leaves the property out.
+	 * @template E - The entity type
+	 */
+	private static isRelationHiddenFromListResponse<E>(entityMetadata: IApiEntity<E>, name: string, currentGuard: Type<CanActivate> | undefined, publishedFields?: ReadonlySet<string>): boolean {
+		const column: IApiEntityColumn<E> | undefined = entityMetadata.columns.find((candidate: IApiEntityColumn<E>): boolean => String(candidate.name) === name);
+
+		return !column || !this.getPropertyMetadata(column) || ApiControllerGetListIsHiddenColumn(entityMetadata, name, currentGuard, publishedFields);
 	}
 
 	private static isUnsafeCursorFieldName(fieldName: string): boolean {

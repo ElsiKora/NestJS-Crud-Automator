@@ -337,6 +337,45 @@ describe("relation filter refusals at startup", () => {
 			expect(() => compile(RfRoot, field("middle.id", { allowedOperations: [EFilterOperation.EQ], isEnabled: true, relationConditions: [] }))).toThrowError('GET_LIST filter field "middle.id" is not an enabled direct scalar or one-hop to-one scalar path');
 		});
 
+		it("compiles a one-hop key over a relation the list response hides as a declared relation filter", () => {
+			const plan: IApiControllerGetListQueryPlan | undefined = compile(RfRoot, field("middle.id", ENABLED));
+			const entry: IApiControllerGetListQueryPlanFilterField | undefined = plan?.filter.fields["middle.id"];
+
+			expect(entry?.relationFilter?.isDeclaredReach).toBe(true);
+			expect(entry?.relationFilter?.hops.map(({ relation }: { relation: string }): string => relation)).toEqual(["middle"]);
+			expect(entry?.relationFilter?.leafEntity).toBe(RfMiddle);
+		});
+
+		it("needs a cap on a membership operator of a one-hop key over a hidden relation, as on any declared path", () => {
+			expect(() => compile(RfRoot, field("middle.id", { allowedOperations: [EFilterOperation.IN], isEnabled: true }))).toThrowError("must declare maxValues");
+		});
+
+		describe("a required EQ or IN filter over a relation the list response does not publish", () => {
+			const REQUIRED: { allowedOperations: Array<EFilterOperation>; isEnabled: true; maxValues: number; missingBehavior: EApiControllerGetListQueryFilterMissingBehavior } = { ...ENABLED, missingBehavior: EApiControllerGetListQueryFilterMissingBehavior.REJECT };
+
+			it.each([
+				["one hop", "middle.id", "middle", REQUIRED],
+				["two hops", "middle.target.id", "middle", { ...REQUIRED, allowedOperations: [EFilterOperation.IN] }],
+				["the hop limit", "two.three.four.target.id", "two", { allowedOperations: [EFilterOperation.EQ], isEnabled: true, missingBehavior: EApiControllerGetListQueryFilterMissingBehavior.REJECT }],
+			])("refuses it over %s, naming the controller, the route, the field, the relation and the fix", (_case: string, path: string, relation: string, entry: unknown) => {
+				expect(() => compile(RfRoot, field(path, entry))).toThrowError(`Controller "RfController" route "getList": GET_LIST filter field "${path}" is required (missingBehavior REJECT) and allows "eq" or "in" over relation "${relation}", which the list response does not publish in any form`);
+				expect(() => compile(RfRoot, field(path, entry))).toThrowError(`Publish relation "${relation}" in the list response, at least as a reference such as { id }, or make the filter optional with missingBehavior OMIT`);
+			});
+
+			it.each([
+				["an optional filter", "middle.target.id", ENABLED],
+				["a required filter without EQ and IN", "middle.target.state", { allowedOperations: [EFilterOperation.STARTS], isEnabled: true, missingBehavior: EApiControllerGetListQueryFilterMissingBehavior.REJECT }],
+				["a required filter over a relation published as a reference", "visibleTarget.parent.id", REQUIRED],
+				["a required one-hop filter with fixed conditions over a relation published as a reference", "visibleTarget.id", { ...REQUIRED, relationConditions: [{ field: "state", operator: EFilterOperation.EQ, value: "ACTIVE" }] }],
+			])("admits %s", (_case: string, path: string, entry: unknown) => {
+				expect(compile(RfRoot, field(path, entry))?.filter.fields[path]?.relationFilter).toBeDefined();
+			});
+		});
+
+		it("keeps the join of a one-hop key the plan offers already", () => {
+			expect(compile(RfRoot, field("visibleTarget.id", { allowedOperations: [EFilterOperation.EQ], isEnabled: true }))?.filter.fields["visibleTarget.id"]?.relationFilter).toBeUndefined();
+		});
+
 		it("adds no reach without a declaration", () => {
 			const plan: IApiControllerGetListQueryPlan | undefined = compile(RfRoot, { fields: {}, unlistedFields: EApiControllerGetListQueryUnlistedFields.INHERIT });
 

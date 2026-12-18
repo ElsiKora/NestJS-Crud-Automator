@@ -22,21 +22,29 @@ const RELATION_FILTER_TO_MANY_TYPES: ReadonlySet<string> = new Set<string>(["man
  */
 export class ApiControllerGetListQueryRelationFilterPath {
 	/**
-	 * Tells whether a `fields` key reaches past what a typed plan offers without a declaration: deeper than one relation, or through a to-many relation.
+	 * Tells whether a `fields` key that is no field of the plan's baseline compiles as a declared relation filter: any key
+	 * that crosses a relation of the route entity, at any depth, so a one-hop key over a relation the list response hides
+	 * reads as a deeper key does. A one-hop to-one key with fixed conditions is the exception: such a key is an `EXISTS`
+	 * path only where the plan offers it already, so on a hidden relation it stays refused.
 	 * @param {object} entity - Route entity class.
 	 * @param {string} path - The key.
+	 * @param {boolean} hasRelationConditions - Whether the entry declares `relationConditions`.
 	 * @returns {boolean} Whether the key needs the relation filter.
 	 */
-	public static isDeclaredReach(entity: object, path: string): boolean {
+	public static isDeclaredReach(entity: object, path: string, hasRelationConditions: boolean): boolean {
 		const segments: Array<string> = path.split(".");
 
 		if (segments.length < GET_LIST_QUERY_DTO_FACTORY_CONSTANT.NESTED_FILTER_PATH_SEGMENT_COUNT) {
 			return false;
 		}
 
+		if (segments.length > GET_LIST_QUERY_DTO_FACTORY_CONSTANT.NESTED_FILTER_PATH_SEGMENT_COUNT) {
+			return true;
+		}
+
 		const relation: TTypeOrmRelationMetadataArguments | undefined = this.findRelation(ResolveMetadataTarget(entity), segments[0] ?? "");
 
-		return segments.length > GET_LIST_QUERY_DTO_FACTORY_CONSTANT.NESTED_FILTER_PATH_SEGMENT_COUNT || (relation !== undefined && RELATION_FILTER_TO_MANY_TYPES.has(relation.relationType));
+		return relation !== undefined && (RELATION_FILTER_TO_MANY_TYPES.has(relation.relationType) || !hasRelationConditions);
 	}
 
 	/**

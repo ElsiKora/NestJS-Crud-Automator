@@ -422,7 +422,7 @@ Generated relation filters support one level through a to-one relation (`@ManyTo
 
 Top-level relation filters such as `author[operator]=eq&author[value]=...` are not part of the generated query contract. Use `author.id[...]` instead.
 
-A typed GET_LIST `request[QUERY].filter` plan may narrow or allowlist these one-hop to-one scalar paths, and may declare paths through several relations or to-many relations, and links through a link entity the route entity holds no property for. Object and bare relation paths stay refused; invalid configured paths fail controller initialization, and invalid client paths return `400`.
+A typed GET_LIST `request[QUERY].filter` plan may narrow or allowlist these one-hop to-one scalar paths, and may declare paths through several relations or to-many relations, one-hop paths over a relation the list response hides, and links through a link entity the route entity holds no property for. Object and bare relation paths stay refused; invalid configured paths fail controller initialization, and invalid client paths return `400`.
 
 ```typescript
 filter: {
