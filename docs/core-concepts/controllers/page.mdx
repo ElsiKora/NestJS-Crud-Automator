@@ -127,7 +127,83 @@ export class OrderController {
 
 This generates `GET /orders/:id/:tenantId`. An empty list, an unknown column, a column outside the key, a repeated column, or a column `pathScope` already binds fails at startup.
 
-A date and time key column in the path of a composite key must be a `timestamptz` with precision 0 to 3, or a `datetime` with no precision or precision 0 to 3 (SQLite, MySQL, MariaDB), because a JavaScript `Date` cannot reproduce a finer value. A MySQL or MariaDB `datetime(6)` therefore fails at startup. Any other column fails at startup, and the value in the path must be the canonical UTC form such as `2026-01-15T05:06:07.123Z`; any other form answers `400`.
+A date and time key column in the path of a composite key takes only the canonical UTC millisecond form the API publishes, such as `2026-01-15T05:06:07.123Z`. Any other form, six fraction digits included, answers `400` `PARAMETERS_NOT_VALID`. How the value matches depends on the column:
+
+| Column                                                                                                                        | Path value matches                                                           | Routes                                                     |
+| ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `timestamptz` with precision 0 to 3, `datetime` with no precision or precision 0 to 3, `datetimeoffset` with precision 0 to 3 | the exact instant                                                            | every row route                                            |
+| `timestamptz` with precision 4 to 6 or with none (PostgreSQL stores 6), `datetime` with precision 4 to 6                      | the millisecond `[t, t + 1 ms)`, as `>= $1 AND < $2` on two bound parameters | GET only: an enabled PATCH, PUT or DELETE fails at startup |
+| `timestamp`, `timestamp without time zone`, `datetime2`, `smalldatetime`, at any precision                                    | fails at startup                                                             | none                                                       |
+| `datetimeoffset` above precision 3, a `datetime` above precision 6, any other date and time type                              | fails at startup                                                             | none                                                       |
+
+The refused types name no single instant:
+
+- PostgreSQL and CockroachDB store a `timestamp` as a wall-clock time without a time zone, and SQL Server stores a `datetime2` or `smalldatetime` the same way. Its instant depends on the process time zone, and a daylight saving fall-back hour gives one wall-clock time to two instants.
+- MySQL and MariaDB store a `timestamp` in UTC, but convert it through the session time zone on every read and write, so its instant depends on a time zone outside the request too. Use `datetime` there.
+
+Use `timestamptz` on PostgreSQL or CockroachDB, `datetime` on MySQL, MariaDB or SQLite, `datetimeoffset` with precision 0 to 3 on SQL Server, or leave the column out with `rowPath`. A MySQL or MariaDB `datetime` is a wall-clock type as well: the path matches the text the connection writes, so give the connection `timezone: "Z"` when the column holds UTC instants.
+
+### A Ledger Read By The Millisecond
+
+A millisecond path is the format a ledger needs, where `createdAt` is a `timestamptz` the database fills to the microsecond and the table is partitioned by UTC day with the key `id, createdAt`. Such a path names a millisecond, which may hold several rows, so it can serve GET but not a write. Disable the write routes:
+
+```typescript filename="ledger-entry.controller.ts" copy
+@Entity("ledger_entries")
+export class LedgerEntryEntity {
+	@PrimaryColumn({ type: "uuid" })
+	@ApiPropertyDescribe({ description: "entry", type: EApiPropertyDescribeType.UUID })
+	public id!: string;
+
+	@PrimaryColumn({ default: () => "now()", type: "timestamptz" })
+	@ApiPropertyDescribe({ format: EApiPropertyDateType.DATE_TIME, identifier: EApiPropertyDateIdentifier.CREATED_AT, type: EApiPropertyDescribeType.DATE })
+	public createdAt!: Date;
+}
+
+@ApiController<LedgerEntryEntity>({
+	entity: LedgerEntryEntity,
+	path: "ledger-entries",
+	routes: {
+		[EApiRouteType.DELETE]: { generation: { isEnabled: false } },
+		[EApiRouteType.PARTIAL_UPDATE]: { generation: { isEnabled: false } },
+		[EApiRouteType.UPDATE]: { generation: { isEnabled: false } },
+	},
+})
+export class LedgerEntryController {
+	constructor(public service: LedgerEntryService) {}
+}
+```
+
+`GET /ledger-entries/:id/:createdAt` with `createdAt` `2026-01-15T05:06:07.123Z` reads the row stored at `05:06:07.123456`:
+
+- The route reads at most two rows of the millisecond in one statement, under the current HOOKS or IAM scope, through the transaction of the route. That statement decides the answer, so a row stored meanwhile cannot turn two rows into one. The range keeps PostgreSQL partition pruning: the plan scans only the partition of that UTC day.
+- One row: GET returns it.
+- No row: `404` `{ENTITY}_NOT_FOUND`.
+- Two or more rows: `409` `{ "error": "Conflict", "message": "{ENTITY}_CONFLICT", "statusCode": 409 }`. GET declares this `409` in OpenAPI on such a route.
+- CREATE and GET_LIST stay available.
+- On MySQL, MariaDB, SQL Server and every driver other than PostgreSQL, CockroachDB and the SQLite family, such a GET loads no relation. The driver reads a row with its relations back by the key a JavaScript `Date` holds, which drops the microseconds, so a stored row could answer `404` and two rows of the millisecond could answer as none. A GET that loads an eager relation of the entity or a `relations.response.load` relation there fails at startup with an error that names the controller, the route, the column and the relation: declare the column with precision 0 to 3, or load no relation in the GET. A scope condition that joins a relation, which no configuration shows before the request, answers `500` there before the read. PostgreSQL and CockroachDB page a joined read by the key text, and the SQLite family binds the key text it read, so a joined GET works there.
+
+An enabled PATCH, PUT or DELETE on such a path fails at startup with an error that names the controller, the route and the column, whether the route uses the generated PARAMETERS DTO or a manual one. A JavaScript `Date` holds milliseconds, and TypeORM saves, reloads and removes a row by the key its entity holds, so a write could not address a row stored at `05:06:07.123456`, which is almost every row `now()` fills.
+
+### A Writable Ledger
+
+A ledger that its API writes declares its instant with precision 0 to 3. The database then rounds what it stores to the millisecond, `now()` included, and the path matches the row exactly on every row route:
+
+```typescript filename="writable-ledger-entry.entity.ts" copy
+@Entity("ledger_entries")
+export class LedgerEntryEntity {
+	@PrimaryColumn({ type: "uuid" })
+	@ApiPropertyDescribe({ description: "entry", type: EApiPropertyDescribeType.UUID })
+	public id!: string;
+
+	@PrimaryColumn({ default: () => "now()", precision: 3, type: "timestamptz" })
+	@ApiPropertyDescribe({ format: EApiPropertyDateType.DATE_TIME, identifier: EApiPropertyDateIdentifier.CREATED_AT, type: EApiPropertyDescribeType.DATE })
+	public createdAt!: Date;
+}
+```
+
+`POST /ledger-entries` returns the `createdAt` the database stored, and GET, PATCH, PUT and DELETE take it in the path. Two rows of one `id` cannot share a millisecond, because the key refuses the second one. Partition pruning holds, because the path binds an equality on the partition key.
+
+### Reduced Row Paths
 
 `rowPath` may leave key columns out, for example `rowPath: { fields: ["id"] }` on a partitioned ledger keyed by `id, createdAt`, where `createdAt` holds microseconds. The path is then a promise that it names one row:
 
@@ -577,6 +653,7 @@ These types also give `getList` the arguments `(query, headers, ip)`. On a contr
 
 ## Migration Notes
 
+- **5.5:** A `timestamptz` key column of precision 4 to 6 or with no precision, and a `datetime` of precision 4 to 6, may now stay in the path of a composite key for GET, instead of failing at startup. Its path value matches the millisecond it names: one row answers as before, no row `404`, several rows `409` `{ENTITY}_CONFLICT` (also declared on GET in OpenAPI). An enabled PATCH, PUT or DELETE over such a path still fails at startup, with a manual PARAMETERS DTO too, now with an error that names the route and the column: declare the column with precision 0 to 3 to write by the path, or disable the write routes. On a driver other than PostgreSQL, CockroachDB and the SQLite family, such a GET that loads an eager or response relation fails at startup too. A `timestamp`, `timestamp without time zone`, `datetime2` or `smalldatetime` key column still fails at startup, now with an error that says why for each driver. The startup error of other columns now reads `... must be a timestamptz column with no precision or precision 0 to 6, a datetime column with no precision or precision 0 to 6, or a datetimeoffset column with precision 0 to 3: leave it out of rowPath or change the column`. See [Row Paths And Composite Keys](#row-paths-and-composite-keys).
 - **5.0:** The route `read` key is removed. Replace `read: { scope: { parameters } }` on GET and GET_LIST with `pathScope: { parameters }` on the controller, which binds the parameters on every generated route. Every controller path parameter must now be bound, or the routes under it disabled. Generated row routes address every primary key column. See [Migrating To 5.0](/docs/nestjs-crud-automator/guides/migrating-to-5-0#generated-row-routes-and-path-parameters).
 - **5.0:** `TApiControllerMethodName`, `TApiControllerMethodNameMap` and `TApiControllerTargetMethod` give the runtime names. Before 5.0.0 they gave `${string}Create` and the like, so `controller.create` did not compile while `controller.xCreate` did, although no such method exists. Call the methods by their runtime names. A cast on a value already typed with these types can go, but a decorated class still needs a type assertion or declaration merging.
 - **5.0:** An instance of `TApiControllerTargetMethod` now has all six methods as required properties, including the methods of disabled routes, so a test stub of that type has to implement them. `ApiControllerFactory` takes the undecorated class as a `TApiControllerConstructor`, and its protected `target` has that type too.

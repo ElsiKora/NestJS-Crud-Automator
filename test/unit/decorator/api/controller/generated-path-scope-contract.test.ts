@@ -1680,6 +1680,7 @@ describe("generated path scope contract", () => {
 			isKeyCovered: true,
 			isRowPathDeclared: false,
 			primaryFields: Object.freeze(["id"]),
+			rangeFields: Object.freeze([]),
 			rowParameters: Object.freeze([]),
 			scopeParameters,
 			signature: "guard-sensitive-path-plan",

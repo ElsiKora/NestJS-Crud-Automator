@@ -27,22 +27,23 @@ export function ApiControllerGetCustomErrorStatuses<E extends IApiBaseEntity>(pr
 /**
  * Resolves every error status a generated route can return with its configuration.
  * Every route can answer `400` (request DTO validation and package checks) and `500`. Row routes answer `404`, and CREATE does when it loads request relations; GET_LIST never does.
- * CREATE, both updates and DELETE can answer `409`: a duplicate key on a write, and a row still referenced by another row. `ApiMethod` adds the statuses of guards, throttling, and the body parser from the route metadata, and a securable controller adds `403` and the `404` of a CREATE outside its policy scope.
+ * CREATE, both updates and DELETE can answer `409`: a duplicate key on a write, and a row still referenced by another row. GET answers it too when its path names a millisecond of a key column and that millisecond holds several rows. `ApiMethod` adds the statuses of guards, throttling, and the body parser from the route metadata, and a securable controller adds `403` and the `404` of a CREATE outside its policy scope.
  * Each request validator the route runs adds the status of its exception.
  * @param {EApiRouteType} routeType - Generated route type.
  * @param {TApiControllerPropertiesRoute<E, EApiRouteType>} routeConfig - Route configuration.
  * @param {boolean} hasPathScope - Whether the controller binds path parameters, so CREATE and GET_LIST run their PARAMETERS target too.
+ * @param {boolean} [hasMillisecondRange] - Whether the path names a millisecond of a key column that keeps finer values.
  * @returns {Array<number>} Error statuses in ascending order, without duplicates.
  * @template E - The entity type
  */
-export function ApiControllerGetErrorStatuses<E>(routeType: EApiRouteType, routeConfig: TApiControllerPropertiesRoute<E, EApiRouteType>, hasPathScope: boolean): Array<number> {
+export function ApiControllerGetErrorStatuses<E>(routeType: EApiRouteType, routeConfig: TApiControllerPropertiesRoute<E, EApiRouteType>, hasPathScope: boolean, hasMillisecondRange: boolean = false): Array<number> {
 	const statuses: Set<number> = new Set<number>([HttpStatus.BAD_REQUEST, HttpStatus.INTERNAL_SERVER_ERROR]);
 
 	if (routeType === EApiRouteType.CREATE ? hasEnabledRequestInclude(routeConfig.relations?.request?.load?.include) : routeType !== EApiRouteType.GET_LIST) {
 		statuses.add(HttpStatus.NOT_FOUND);
 	}
 
-	if (routeType === EApiRouteType.CREATE || routeType === EApiRouteType.DELETE || routeType === EApiRouteType.PARTIAL_UPDATE || routeType === EApiRouteType.UPDATE) {
+	if (routeType === EApiRouteType.CREATE || routeType === EApiRouteType.DELETE || routeType === EApiRouteType.PARTIAL_UPDATE || routeType === EApiRouteType.UPDATE || (routeType === EApiRouteType.GET && hasMillisecondRange)) {
 		statuses.add(HttpStatus.CONFLICT);
 	}
 

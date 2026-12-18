@@ -9,6 +9,8 @@ export interface IApiControllerPathPlan {
 	/** Whether rowPath was declared on the controller. */
 	isRowPathDeclared: boolean;
 	primaryFields: ReadonlyArray<string>;
+	/** Path fields of a composite key whose column keeps finer values than a millisecond, so their path value matches the millisecond `[t, t + 1 ms)` it names. */
+	rangeFields: ReadonlyArray<string>;
 	rowParameters: ReadonlyArray<IApiControllerPathPlanParameter>;
 	/** The controller path parameters and the entity fields they bind, in path order. */
 	scopeParameters: ReadonlyArray<IApiControllerPathPlanParameter>;

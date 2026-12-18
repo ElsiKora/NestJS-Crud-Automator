@@ -1,4 +1,4 @@
-import type { IApiFunctionKeyPageLoaderExactPage, IApiFunctionKeyPageLoaderRead, IApiFunctionKeyPageLoaderWalk } from "@interface/class/api/function/key-page-loader";
+import type { IApiFunctionKeyPageLoaderExactPage, IApiFunctionKeyPageLoaderKeyPage, IApiFunctionKeyPageLoaderRead, IApiFunctionKeyPageLoaderSole, IApiFunctionKeyPageLoaderWalk } from "@interface/class/api/function/key-page-loader";
 import type { TTypeOrmColumnMetadata } from "@type/utility/typeorm";
 import type { DataSource, Driver, EntityMetadata, FindManyOptions, FindOneOptions, FindOperator, ObjectLiteral, QueryRunner, RelationMetadata, Repository, SelectQueryBuilder } from "typeorm";
 
@@ -20,6 +20,8 @@ const EXACT_VALUE_ERA_FORMAT: string = "BC";
 const EXACT_VALUE_COMMON_ERA: string = "AD";
 const KEY_PAGE_ALIAS: string = "crud_automator_key_page";
 const KEY_PAGE_PARAMETER_PREFIX: string = "crud_automator_page_key";
+// A sole read needs to see a second row only to know that there is one.
+const SOLE_READ_LIMIT: number = 2;
 
 /**
  * Loads PostgreSQL and CockroachDB pages of entities that have a temporal primary key and joined relations.
@@ -55,6 +57,31 @@ export class ApiFunctionKeyPageLoader {
 		this.assertRelationIds(repository, repository.metadata, context);
 		this.assertLoadedRelationIds(repository, read.loadRelationIds, context.sourcePrefix);
 		this.assertRelationTree(repository, repository.metadata, this.createRelationTree(read.relations), "", context);
+	}
+
+	/**
+	 * Fails when a GET by a millisecond row path would load a relation on a driver that reads the row back by a key a JavaScript `Date` holds.
+	 * Such a driver binds the parsed key of the rows it read when it pages a joined read or loads a relation by query, and that key drops what the column keeps below the millisecond, so a stored row could answer 404 and several rows of the millisecond could answer as none.
+	 * @template E The entity type
+	 * @param {Repository<E>} repository - Repository of the read
+	 * @param {FindOneOptions<E>} read - Find options of the read
+	 * @param {string} source - Configuration that requests the read, named in the error
+	 * @throws {Error} When the read loads a relation on a driver outside `DATABASE_DRIVER_TYPE_CONSTANT.SOLE_READ_RELATION`
+	 */
+	public static assertSoleRead<E extends ObjectLiteral>(repository: Repository<E>, read: FindOneOptions<E>, source: string): void {
+		const driverType: string = repository.manager.dataSource.options.type;
+
+		if (DATABASE_DRIVER_TYPE_CONSTANT.SOLE_READ_RELATION.has(driverType)) {
+			return;
+		}
+
+		const relationPath: string | undefined = this.findSoleReadRelation(repository, read);
+
+		if (relationPath !== undefined) {
+			throw ErrorException(
+				`${source} reads a row by the millisecond its path names and loads relation "${relationPath}" of entity "${repository.metadata.name}": the ${driverType} driver reads a row with its relations back by the key a JavaScript Date holds, which drops what the column keeps below the millisecond, so a stored row could answer 404 and several rows of the millisecond could answer as none. Declare the key column with precision 0 to 3, so the path matches it exactly, or load no relation in the GET`,
+			);
+		}
 	}
 
 	/**
@@ -144,6 +171,43 @@ export class ApiFunctionKeyPageLoader {
 		const items: Array<E> = await this.withQueryRunner(repository, (queryRunner: QueryRunner): Promise<Array<E>> => this.loadPage(repository, pageOptions, queryRunner));
 
 		return items[0] ?? null;
+	}
+
+	/**
+	 * Finds the one entity a read names like `findOne`, and tells whether the read names several, from the one statement that decides it.
+	 * That statement reads at most two rows. A paged read decides on its key page, read as database text and loaded back by that text. A read without joins counts the rows the database returns, because hydration merges rows whose keys a `Date` cannot tell apart; a joined read counts the distinct keys of its rows.
+	 * @template E The entity type
+	 * @param {Repository<E>} repository - Repository to read from
+	 * @param {FindOneOptions<E>} readOptions - Find options of the read
+	 * @returns {Promise<IApiFunctionKeyPageLoaderSole<E>>} The one entity, or null, and whether several rows matched
+	 */
+	public static async findSole<E extends ObjectLiteral>(repository: Repository<E>, readOptions: FindOneOptions<E>): Promise<IApiFunctionKeyPageLoaderSole<E>> {
+		this.assertRelationLoad(repository, readOptions);
+		// A scope condition on a relation joins it too, which no route configuration shows before the request.
+		this.assertSoleRead(repository, readOptions, `GET of entity "${repository.metadata.name}"`);
+
+		const options: FindOneOptions<E> = this.bindOptions(repository, readOptions);
+		const pageOptions: FindManyOptions<E> = this.override(options, { take: SOLE_READ_LIMIT });
+
+		if (this.isRequired(repository, pageOptions)) {
+			return this.withQueryRunner(repository, async (queryRunner: QueryRunner): Promise<IApiFunctionKeyPageLoaderSole<E>> => {
+				const keyPage: IApiFunctionKeyPageLoaderKeyPage<E> = await this.readKeyPage(repository, pageOptions, queryRunner);
+
+				if (keyPage.keyCount !== 1 || !keyPage.builder) {
+					return { isAmbiguous: keyPage.keyCount > 1, item: null };
+				}
+
+				const [item]: Array<E> = await keyPage.builder.getMany();
+
+				return { isAmbiguous: false, item: item ?? null };
+			});
+		}
+
+		const builder: SelectQueryBuilder<E> = this.createBuilder(repository, pageOptions);
+		const { entities, raw }: { entities: Array<E>; raw: Array<Record<string, unknown>> } = await builder.getRawAndEntities<Record<string, unknown>>();
+		const rowCount: number = builder.expressionMap.joinAttributes.length > 0 ? this.countRawKeys(repository, builder.alias, raw, entities.length) : raw.length;
+
+		return { isAmbiguous: rowCount > 1, item: rowCount > 1 ? null : (entities[0] ?? null) };
 	}
 
 	/**
@@ -386,6 +450,27 @@ export class ApiFunctionKeyPageLoader {
 	}
 
 	/**
+	 * Counts the distinct primary keys of the raw rows of a joined read, by the values the driver returns for them.
+	 * @template E The entity type
+	 * @param {Repository<E>} repository - Repository of the read
+	 * @param {string} alias - Main alias of the read
+	 * @param {ReadonlyArray<Record<string, unknown>>} raw - Raw rows of the statement that loaded the entities
+	 * @param {number} entityCount - Count of hydrated entities, used when a key column is not among the raw selections
+	 * @returns {number} Count of distinct keys
+	 */
+	private static countRawKeys<E extends ObjectLiteral>(repository: Repository<E>, alias: string, raw: ReadonlyArray<Record<string, unknown>>, entityCount: number): number {
+		const keyAliases: Array<string> = repository.metadata.primaryColumns.map((column: TTypeOrmColumnMetadata): string => `${alias}_${column.databaseName}`);
+
+		if (raw.some((row: Record<string, unknown>): boolean => keyAliases.some((keyAlias: string): boolean => !Object.hasOwn(row, keyAlias)))) {
+			return entityCount;
+		}
+
+		const keys: Set<string> = new Set<string>(raw.map((row: Record<string, unknown>): string => JSON.stringify(keyAliases.map((keyAlias: string): unknown => (row[keyAlias] instanceof Date ? row[keyAlias].toISOString() : row[keyAlias])))));
+
+		return keys.size;
+	}
+
+	/**
 	 * Creates the error of a relation load that binds a temporal column and writes its exact text to the error log.
 	 * Readers answer such an error with a generic server error, so the log is where the recipe stays visible.
 	 * @param {string} subject - Relation load that fails, with its configuration
@@ -452,74 +537,9 @@ export class ApiFunctionKeyPageLoader {
 	 * @returns {Promise<SelectQueryBuilder<E> | undefined>} Builder of the entities of the page in page order, or undefined when the page is empty
 	 */
 	private static async createPageBuilder<E extends ObjectLiteral>(repository: Repository<E>, options: FindManyOptions<E>, queryRunner: QueryRunner): Promise<SelectQueryBuilder<E> | undefined> {
-		const metadata: EntityMetadata = repository.metadata;
-		const alias: string = metadata.name;
-		const primaryColumns: Array<TTypeOrmColumnMetadata> = metadata.primaryColumns;
-		const orders: Array<{ column: TTypeOrmColumnMetadata; direction: "ASC" | "DESC"; nulls?: "NULLS FIRST" | "NULLS LAST" }> = this.resolveOrders(metadata, options.order);
-		// Primary columns break ties in both steps; a column the find order already sorts keeps that direction.
-		const tieBreakerColumns: Array<TTypeOrmColumnMetadata> = primaryColumns.filter((column: TTypeOrmColumnMetadata): boolean => !orders.some((order: { column: TTypeOrmColumnMetadata }): boolean => order.column === column));
-		const pageBuilder: SelectQueryBuilder<ObjectLiteral> = repository.manager.createQueryBuilder(queryRunner) as SelectQueryBuilder<ObjectLiteral>;
-		const pageColumn: (name: string) => string = (name: string): string => `${pageBuilder.escape(KEY_PAGE_ALIAS)}.${pageBuilder.escape(name)}`;
+		const keyPage: IApiFunctionKeyPageLoaderKeyPage<E> = await this.readKeyPage(repository, options, queryRunner);
 
-		pageBuilder
-			.from((subQuery: SelectQueryBuilder<ObjectLiteral>): SelectQueryBuilder<ObjectLiteral> => {
-				const keyBuilder: SelectQueryBuilder<ObjectLiteral> = subQuery.from(metadata.target, alias).setFindOptions(this.override(options, { order: undefined, skip: undefined, take: undefined }));
-				const entityColumn: (column: TTypeOrmColumnMetadata) => string = (column: TTypeOrmColumnMetadata): string => `${keyBuilder.escape(alias)}.${keyBuilder.escape(column.databaseName)}`;
-
-				keyBuilder.select([]);
-
-				for (const [index, column] of primaryColumns.entries()) {
-					keyBuilder.addSelect(`${entityColumn(column)}::text`, `key_${index}`).addSelect(entityColumn(column), `primary_${index}`);
-				}
-
-				for (const [index, order] of orders.entries()) {
-					keyBuilder.addSelect(entityColumn(order.column), `order_${index}`);
-				}
-
-				return keyBuilder;
-			}, KEY_PAGE_ALIAS)
-			.select([])
-			.distinct(true);
-
-		for (const [index] of primaryColumns.entries()) {
-			pageBuilder.addSelect(pageColumn(`key_${index}`), `key_${index}`).addSelect(pageColumn(`primary_${index}`), `primary_${index}`);
-		}
-
-		for (const [index, order] of orders.entries()) {
-			pageBuilder.addSelect(pageColumn(`order_${index}`), `order_${index}`).addOrderBy(pageColumn(`order_${index}`), order.direction, order.nulls);
-		}
-
-		for (const column of tieBreakerColumns) {
-			pageBuilder.addOrderBy(pageColumn(`primary_${primaryColumns.indexOf(column)}`), "ASC");
-		}
-
-		const keyRows: Array<Record<string, unknown>> = await pageBuilder.offset(options.skip).limit(options.take).getRawMany<Record<string, unknown>>();
-
-		if (keyRows.length === 0) {
-			return undefined;
-		}
-
-		const entityBuilder: SelectQueryBuilder<E> = this.createBuilder(repository, this.override(options, { skip: undefined, take: undefined }), queryRunner);
-		const parameters: Record<string, string> = {};
-
-		const keyConditions: Array<string> = keyRows.map((keyRow: Record<string, unknown>, rowIndex: number): string => {
-			const columnConditions: Array<string> = primaryColumns.map((column: TTypeOrmColumnMetadata, columnIndex: number): string => {
-				const parameterName: string = `${KEY_PAGE_PARAMETER_PREFIX}_${rowIndex}_${columnIndex}`;
-				parameters[parameterName] = String(keyRow[`key_${columnIndex}`]);
-
-				return `${entityBuilder.escape(alias)}.${entityBuilder.escape(column.databaseName)} = :${parameterName}`;
-			});
-
-			return `(${columnConditions.join(" AND ")})`;
-		});
-
-		entityBuilder.andWhere(`(${keyConditions.join(" OR ")})`, parameters);
-
-		for (const column of tieBreakerColumns) {
-			entityBuilder.addOrderBy(`${alias}.${column.propertyPath}`, "ASC");
-		}
-
-		return entityBuilder;
+		return keyPage.builder;
 	}
 
 	/**
@@ -582,6 +602,32 @@ export class ApiFunctionKeyPageLoader {
 	 */
 	private static findRelationIdBinding<E extends ObjectLiteral>(repository: Repository<E>, metadata: EntityMetadata, relation: RelationMetadata): TTypeOrmColumnMetadata | undefined {
 		return relation.isManyToOne || relation.isOneToOneOwner ? undefined : this.findRelationBinding(repository, metadata, relation);
+	}
+
+	/**
+	 * Finds a relation a read loads: an eager relation the read keeps, a requested relation, or a relation its conditions join.
+	 * @template E The entity type
+	 * @param {Repository<E>} repository - Repository of the read
+	 * @param {FindOneOptions<E>} read - Find options of the read
+	 * @returns {string | undefined} Property path of the first relation the read loads, if any
+	 */
+	private static findSoleReadRelation<E extends ObjectLiteral>(repository: Repository<E>, read: FindOneOptions<E>): string | undefined {
+		const eagerRelation: RelationMetadata | undefined = read.loadEagerRelations === false ? undefined : repository.metadata.eagerRelations[0];
+
+		if (eagerRelation) {
+			return eagerRelation.propertyPath;
+		}
+
+		const requestedRelation: [string, unknown] | undefined = Object.entries(this.createRelationTree(read.relations)).find(([, include]: [string, unknown]): boolean => include !== false && include !== undefined);
+
+		if (requestedRelation) {
+			return requestedRelation[0];
+		}
+
+		// TypeORM 1 internal: `expressionMap.joinAttributes` lists every join the find options apply; no public API exposes them.
+		const [joinAttribute]: ReadonlyArray<SelectQueryBuilder<E>["expressionMap"]["joinAttributes"][number]> = this.createBuilder(repository, read).expressionMap.joinAttributes;
+
+		return joinAttribute ? (joinAttribute.relation?.propertyPath ?? joinAttribute.alias.name) : undefined;
 	}
 
 	/**
@@ -762,6 +808,85 @@ export class ApiFunctionKeyPageLoader {
 		}
 
 		return { items: entities, keyOf, values };
+	}
+
+	/**
+	 * Reads the keys of one page as database text, and builds the statement that loads their entities by that text.
+	 * @template E The entity type
+	 * @param {Repository<E>} repository - Repository to read from
+	 * @param {FindManyOptions<E>} options - Find options of the read
+	 * @param {QueryRunner} queryRunner - Query runner of both steps
+	 * @returns {Promise<IApiFunctionKeyPageLoaderKeyPage<E>>} Count of the page keys and the builder of their entities in page order
+	 */
+	private static async readKeyPage<E extends ObjectLiteral>(repository: Repository<E>, options: FindManyOptions<E>, queryRunner: QueryRunner): Promise<IApiFunctionKeyPageLoaderKeyPage<E>> {
+		const metadata: EntityMetadata = repository.metadata;
+		const alias: string = metadata.name;
+		const primaryColumns: Array<TTypeOrmColumnMetadata> = metadata.primaryColumns;
+		const orders: Array<{ column: TTypeOrmColumnMetadata; direction: "ASC" | "DESC"; nulls?: "NULLS FIRST" | "NULLS LAST" }> = this.resolveOrders(metadata, options.order);
+		// Primary columns break ties in both steps; a column the find order already sorts keeps that direction.
+		const tieBreakerColumns: Array<TTypeOrmColumnMetadata> = primaryColumns.filter((column: TTypeOrmColumnMetadata): boolean => !orders.some((order: { column: TTypeOrmColumnMetadata }): boolean => order.column === column));
+		const pageBuilder: SelectQueryBuilder<ObjectLiteral> = repository.manager.createQueryBuilder(queryRunner) as SelectQueryBuilder<ObjectLiteral>;
+		const pageColumn: (name: string) => string = (name: string): string => `${pageBuilder.escape(KEY_PAGE_ALIAS)}.${pageBuilder.escape(name)}`;
+
+		pageBuilder
+			.from((subQuery: SelectQueryBuilder<ObjectLiteral>): SelectQueryBuilder<ObjectLiteral> => {
+				const keyBuilder: SelectQueryBuilder<ObjectLiteral> = subQuery.from(metadata.target, alias).setFindOptions(this.override(options, { order: undefined, skip: undefined, take: undefined }));
+				const entityColumn: (column: TTypeOrmColumnMetadata) => string = (column: TTypeOrmColumnMetadata): string => `${keyBuilder.escape(alias)}.${keyBuilder.escape(column.databaseName)}`;
+
+				keyBuilder.select([]);
+
+				for (const [index, column] of primaryColumns.entries()) {
+					keyBuilder.addSelect(`${entityColumn(column)}::text`, `key_${index}`).addSelect(entityColumn(column), `primary_${index}`);
+				}
+
+				for (const [index, order] of orders.entries()) {
+					keyBuilder.addSelect(entityColumn(order.column), `order_${index}`);
+				}
+
+				return keyBuilder;
+			}, KEY_PAGE_ALIAS)
+			.select([])
+			.distinct(true);
+
+		for (const [index] of primaryColumns.entries()) {
+			pageBuilder.addSelect(pageColumn(`key_${index}`), `key_${index}`).addSelect(pageColumn(`primary_${index}`), `primary_${index}`);
+		}
+
+		for (const [index, order] of orders.entries()) {
+			pageBuilder.addSelect(pageColumn(`order_${index}`), `order_${index}`).addOrderBy(pageColumn(`order_${index}`), order.direction, order.nulls);
+		}
+
+		for (const column of tieBreakerColumns) {
+			pageBuilder.addOrderBy(pageColumn(`primary_${primaryColumns.indexOf(column)}`), "ASC");
+		}
+
+		const keyRows: Array<Record<string, unknown>> = await pageBuilder.offset(options.skip).limit(options.take).getRawMany<Record<string, unknown>>();
+
+		if (keyRows.length === 0) {
+			return { builder: undefined, keyCount: 0 };
+		}
+
+		const entityBuilder: SelectQueryBuilder<E> = this.createBuilder(repository, this.override(options, { skip: undefined, take: undefined }), queryRunner);
+		const parameters: Record<string, string> = {};
+
+		const keyConditions: Array<string> = keyRows.map((keyRow: Record<string, unknown>, rowIndex: number): string => {
+			const columnConditions: Array<string> = primaryColumns.map((column: TTypeOrmColumnMetadata, columnIndex: number): string => {
+				const parameterName: string = `${KEY_PAGE_PARAMETER_PREFIX}_${rowIndex}_${columnIndex}`;
+				parameters[parameterName] = String(keyRow[`key_${columnIndex}`]);
+
+				return `${entityBuilder.escape(alias)}.${entityBuilder.escape(column.databaseName)} = :${parameterName}`;
+			});
+
+			return `(${columnConditions.join(" AND ")})`;
+		});
+
+		entityBuilder.andWhere(`(${keyConditions.join(" OR ")})`, parameters);
+
+		for (const column of tieBreakerColumns) {
+			entityBuilder.addOrderBy(`${alias}.${column.propertyPath}`, "ASC");
+		}
+
+		return { builder: entityBuilder, keyCount: keyRows.length };
 	}
 
 	/**

@@ -93,7 +93,7 @@ describe("ApiControllerApplyMetadata", () => {
 			"get",
 			{} as never,
 			undefined,
-			{ controllerName: "MetadataAlias", isDefaultRowPath: true, isKeyCovered: true, isRowPathDeclared: false, primaryFields: ["id"], rowParameters: [{ field: "id", parameter: "id" }], scopeParameters: [{ field: "tenantCode", parameter: "tenant" }], signature: "path" },
+			{ controllerName: "MetadataAlias", isDefaultRowPath: true, isKeyCovered: true, isRowPathDeclared: false, primaryFields: ["id"], rangeFields: [], rowParameters: [{ field: "id", parameter: "id" }], scopeParameters: [{ field: "tenantCode", parameter: "tenant" }], signature: "path" },
 			{ controllerName: "MetadataAlias", field: "code", parameter: "id", schemaName: "MetadataAliasIdentityParametersDTO", signature: "identity" },
 		);
 

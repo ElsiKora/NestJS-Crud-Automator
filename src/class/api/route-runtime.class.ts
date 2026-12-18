@@ -573,14 +573,16 @@ export class ApiRouteRuntime {
 						where: AuthorizationScopeMergeWhere(routeWhere, ApiControllerGeneratedSecuritySnapshot.createMutableScopeWhere(authorizationDecision)),
 					};
 
-					// A row a finer stored value keeps out of the full key stays readable, so the read keeps the where its path names.
-					if (!pathPlan.isKeyCovered && requestProperties.where) {
+					const isSoleRead: boolean = pathPlan.rangeFields.length > 0;
+
+					// A row a finer stored value keeps out of the full key stays readable, so the read keeps the where its path names. A path millisecond is decided by the read itself, which answers 409 for several rows.
+					if (!pathPlan.isKeyCovered && !isSoleRead && requestProperties.where) {
 						await this.findKeyMatches(options.controller.service, requestProperties.where, pathPlan.primaryFields, eventManager);
 					}
 
 					markAfterBoundary();
 
-					return await ApiControllerGeneratedReadScopeStorage.run(EApiFunctionType.GET, requestProperties, requestProperties.where, async (): Promise<E> => await Reflect.apply(getFunction, service, [requestProperties]));
+					return await ApiControllerGeneratedReadScopeStorage.run(EApiFunctionType.GET, requestProperties, requestProperties.where, async (): Promise<E> => await Reflect.apply(getFunction, service, [requestProperties]), isSoleRead);
 				});
 			}
 
@@ -1375,7 +1377,7 @@ export class ApiRouteRuntime {
 
 		const field: string = String(primaryColumn.name);
 
-		return { controllerName: options.controller.constructor.name, isDefaultRowPath: true, isKeyCovered: true, isRowPathDeclared: false, primaryFields: [field], rowParameters: [{ field, parameter: field }], scopeParameters: [], signature: "" };
+		return { controllerName: options.controller.constructor.name, isDefaultRowPath: true, isKeyCovered: true, isRowPathDeclared: false, primaryFields: [field], rangeFields: [], rowParameters: [{ field, parameter: field }], scopeParameters: [], signature: "" };
 	}
 
 	/**
@@ -1415,6 +1417,7 @@ export class ApiRouteRuntime {
 
 	/**
 	 * Builds the where clause a route path addresses. Date and time values of a composite or bound route must name one exact instant, which a plain single-column key route leaves to the database as before.
+	 * On a read, a column that keeps finer values than a millisecond matches the millisecond its path value names. Startup refuses such a column in the path of a row write, so a write, CREATE included, binds the instant the path names.
 	 * @template E - Entity type owned by the route.
 	 * @template R - Generated route type.
 	 * @param {IApiRouteRuntimeGeneratedExecutionOptions<E, R>} options - Generated route execution options.
@@ -1439,7 +1442,9 @@ export class ApiRouteRuntime {
 			}
 		}
 
-		return ApiControllerPathWhere<E>(targets.parameters, mappings, instantFields, (targets.authenticationRequest as { params?: Record<string, unknown> } | undefined)?.params);
+		const rangeFields: ReadonlySet<string> = new Set<string>(options.method === EApiRouteType.GET || options.method === EApiRouteType.GET_LIST ? pathPlan.rangeFields : []);
+
+		return ApiControllerPathWhere<E>(targets.parameters, mappings, instantFields, (targets.authenticationRequest as { params?: Record<string, unknown> } | undefined)?.params, rangeFields);
 	}
 
 	/**

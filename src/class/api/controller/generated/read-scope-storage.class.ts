@@ -60,6 +60,17 @@ export class ApiControllerGeneratedReadScopeStorage {
 		return Boolean(entry?.isReadMissed && entry.input === input);
 	}
 
+	/**
+	 * Tells whether the generated GET of this input must find at most one row, because its path names a millisecond of a key column.
+	 * @param {object} input - Original GET input.
+	 * @returns {boolean} Whether several matching rows answer `409`.
+	 */
+	public static isSoleRead(input: object): boolean {
+		const entry: IApiControllerGeneratedReadScopeEntry | undefined = this.STORAGE.getStore();
+
+		return Boolean(entry?.isSoleRead && entry.functionType === EApiFunctionType.GET && entry.input === input);
+	}
+
 	public static isWriteHydration(functionType: EApiFunctionType, input: object): boolean {
 		const entry: IApiControllerGeneratedReadScopeEntry | undefined = this.STORAGE.getStore();
 
@@ -123,15 +134,26 @@ export class ApiControllerGeneratedReadScopeStorage {
 		return protectedProperties;
 	}
 
-	public static run<E extends IApiBaseEntity, R>(functionType: TApiControllerGeneratedScopeFunctionType, input: object, where: TApiAuthorizationScopeWhere<E>, callback: () => Promise<R>): Promise<R> {
-		return this.runWithEntry(functionType, input, where, callback, false);
+	/**
+	 * Runs one decorated service call with the final generated-route read predicate.
+	 * @template E - Entity type of the read.
+	 * @template R - Result of the call.
+	 * @param {TApiControllerGeneratedScopeFunctionType} functionType - Function type that claims the predicate.
+	 * @param {object} input - Original input of the call.
+	 * @param {TApiAuthorizationScopeWhere<E>} where - Mandatory read predicate.
+	 * @param {() => Promise<R>} callback - The service call.
+	 * @param {boolean} [isSoleRead] - Whether a GET must find at most one row, answering `409` for several.
+	 * @returns {Promise<R>} Result of the call.
+	 */
+	public static run<E extends IApiBaseEntity, R>(functionType: TApiControllerGeneratedScopeFunctionType, input: object, where: TApiAuthorizationScopeWhere<E>, callback: () => Promise<R>, isSoleRead: boolean = false): Promise<R> {
+		return this.runWithEntry(functionType, input, where, callback, false, undefined, isSoleRead);
 	}
 
 	public static runWriteHydration<E extends IApiBaseEntity, R>(input: object, where: TApiAuthorizationScopeWhere<E>, callback: () => Promise<R>, captureReadProperties?: (properties: TApiFunctionGetProperties<E>) => TApiFunctionGetProperties<E>): Promise<R> {
 		return this.runWithEntry(EApiFunctionType.GET, input, where, callback, true, captureReadProperties ? (properties: object): object => captureReadProperties(properties) : undefined);
 	}
 
-	private static runWithEntry<E extends IApiBaseEntity, R>(functionType: TApiControllerGeneratedScopeFunctionType, input: object, where: TApiAuthorizationScopeWhere<E>, callback: () => Promise<R>, isWriteHydration: boolean, captureWriteHydrationReadProperties?: (properties: object) => object): Promise<R> {
+	private static runWithEntry<E extends IApiBaseEntity, R>(functionType: TApiControllerGeneratedScopeFunctionType, input: object, where: TApiAuthorizationScopeWhere<E>, callback: () => Promise<R>, isWriteHydration: boolean, captureWriteHydrationReadProperties?: (properties: object) => object, isSoleRead: boolean = false): Promise<R> {
 		const normalizedWhere: TApiAuthorizationScopeWhere<E> = AuthorizationScopeMergeWhere(undefined, ApiControllerGeneratedSecuritySnapshot.detach(where));
 
 		const entry: IApiControllerGeneratedReadScopeEntry = {
@@ -140,6 +162,7 @@ export class ApiControllerGeneratedReadScopeStorage {
 			input,
 			isClaimed: false,
 			isReadMissed: false,
+			isSoleRead,
 			isWriteHydration,
 			isWriteHydrationReadCaptured: false,
 			where: normalizedWhere,

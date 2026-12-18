@@ -7,6 +7,7 @@ export const DATABASE_DRIVER_TYPE_CONSTANT: {
 	readonly NODE_POSTGRES: ReadonlySet<string>;
 	readonly ROW_LOCK_NAMES_TABLE: ReadonlySet<string>;
 	readonly ROW_LOCK_UNSUPPORTED: ReadonlySet<string>;
+	readonly SOLE_READ_RELATION: ReadonlySet<string>;
 	readonly SQLITE_FAMILY: ReadonlySet<string>;
 } = Object.freeze({
 	// Drivers whose database escapes a LIKE pattern with a backslash when the query names no ESCAPE clause. MySQL and MariaDB do so only without NO_BACKSLASH_ESCAPES, which a generated controller refuses at startup.
@@ -17,6 +18,8 @@ export const DATABASE_DRIVER_TYPE_CONSTANT: {
 	ROW_LOCK_NAMES_TABLE: new Set<string>(["aurora-postgres", "cockroachdb", "postgres"]),
 	// Drivers TypeORM writes no pessimistic row lock for. They run every transaction on one connection, so no other transaction writes between a read and a later write of the same transaction.
 	ROW_LOCK_UNSUPPORTED: new Set<string>(["better-sqlite3", "capacitor", "cordova", "expo", "nativescript", "react-native", "sqlite", "sqljs"]),
+	// Drivers whose GET by a millisecond row path decides and loads relations by the exact stored key: node-postgres pages the keys as their text, and the SQLite family binds the key text it read. Others bind the key as a `Date`, which drops what the column keeps below the millisecond.
+	SOLE_READ_RELATION: new Set<string>(["better-sqlite3", "capacitor", "cockroachdb", "cordova", "expo", "nativescript", "postgres", "react-native", "sqljs"]),
 	// Drivers that run every query runner on one connection, so two open transactions would be one, and that store a `Date` as UTC text.
 	SQLITE_FAMILY: new Set<string>(["better-sqlite3", "capacitor", "cordova", "expo", "nativescript", "react-native", "sqljs"]),
 });

@@ -1,8 +1,10 @@
 import type { IApiBaseEntity } from "@interface/api-base-entity.interface";
+import type { IApiFunctionKeyPageLoaderSole } from "@interface/class/api/function/key-page-loader";
 import type { IApiSubscriberFunctionErrorExecutionContext } from "@interface/class/api/subscriber/function/error-execution-context.interface";
 import type { IApiSubscriberFunctionExecutionContext } from "@interface/class/api/subscriber/function/execution/context";
 import type { IApiSubscriberFunctionExecutionContextData } from "@interface/class/api/subscriber/function/execution/context/data.interface";
 import type { IApiFunctionGetExecutorProperties, IApiFunctionProperties } from "@interface/decorator/api";
+import type { TApiEntityReference } from "@type/api-entity-reference.type";
 import type { TApiAuthorizationScopeWhere } from "@type/class/api/authorization/scope-where.type";
 import type { TApiFunctionGetProperties } from "@type/decorator/api/function";
 import type { EntityManager, FindOneOptions, Repository } from "typeorm";
@@ -17,7 +19,7 @@ import { ApiFunctionPrincipalStorage } from "@class/api/function/principal-stora
 import { ApiSubscriberExecutor } from "@class/api/subscriber/executor.class";
 import { EApiFunctionTransactionMode, EApiFunctionType, EApiSubscriberOnType } from "@enum/decorator/api";
 import { EErrorStringAction } from "@enum/utility";
-import { HttpException, InternalServerErrorException, NotFoundException } from "@nestjs/common";
+import { ConflictException, HttpException, InternalServerErrorException, NotFoundException } from "@nestjs/common";
 import { ApiFunctionGetTransactionRepository } from "@utility/api/function-transaction-repository.utility";
 import { ApiFunctionExecuteWithTransaction } from "@utility/api/function-transaction.utility";
 import { DatabaseTypeOrmAssertRequiredWhere } from "@utility/database/typeorm/assert/required-where.utility";
@@ -127,6 +129,7 @@ export function ApiFunctionGet<E extends IApiBaseEntity>(properties: IApiFunctio
  * @param {object} input - Original GET input, which identifies a generated read whose miss is reported to the route runtime
  * @returns {Promise<E>} The retrieved entity instance
  * @throws {NotFoundException} If the entity is not found
+ * @throws {ConflictException} `{ENTITY}_CONFLICT` when a generated GET whose path names a millisecond of a key column matches several rows
  * @throws {InternalServerErrorException} If the retrieval operation fails
  */
 async function executor<E extends IApiBaseEntity>(options: IApiFunctionGetExecutorProperties<E>, isWriteHydration: boolean, input: object): Promise<E> {
@@ -135,7 +138,7 @@ async function executor<E extends IApiBaseEntity>(options: IApiFunctionGetExecut
 
 	try {
 		DatabaseTypeOrmAssertRequiredWhere(properties.where);
-		const item: E | null = await ApiFunctionKeyPageLoader.findOne(repository, properties);
+		const item: E | null = await readItem(repository, properties, entity, input);
 
 		if (!item) {
 			ApiControllerGeneratedReadScopeStorage.markReadMissed(input);
@@ -206,4 +209,28 @@ async function executor<E extends IApiBaseEntity>(options: IApiFunctionGetExecut
 			{ cause: caughtError },
 		);
 	}
+}
+
+/**
+ * Reads the entity of a GET. A generated GET whose path names a millisecond of a key column reads at most two rows in the statement that decides it, so a row stored meanwhile cannot turn several rows into one.
+ * @template E The entity type
+ * @param {Repository<E>} repository - Repository of the read
+ * @param {TApiFunctionGetProperties<E>} properties - Find options of the read
+ * @param {TApiEntityReference} entity - Entity of the read, which names the conflict
+ * @param {object} input - Original GET input, which identifies a generated read
+ * @returns {Promise<E | null>} The entity, or null
+ * @throws {ConflictException} `{ENTITY}_CONFLICT` when a sole read matches several rows
+ */
+async function readItem<E extends IApiBaseEntity>(repository: Repository<E>, properties: TApiFunctionGetProperties<E>, entity: TApiEntityReference, input: object): Promise<E | null> {
+	if (!ApiControllerGeneratedReadScopeStorage.isSoleRead(input)) {
+		return await ApiFunctionKeyPageLoader.findOne(repository, properties);
+	}
+
+	const sole: IApiFunctionKeyPageLoaderSole<E> = await ApiFunctionKeyPageLoader.findSole(repository, properties);
+
+	if (sole.isAmbiguous) {
+		throw new ConflictException(ErrorString({ entity, type: EErrorStringAction.CONFLICT }));
+	}
+
+	return sole.item;
 }

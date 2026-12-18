@@ -4,6 +4,7 @@ import { Column, Entity, PrimaryColumn } from "typeorm";
 import { describe, expect, it } from "vitest";
 
 import { ApiController, ApiPropertyDescribe, EApiPropertyDateIdentifier, EApiPropertyDateType, EApiPropertyDescribeType, EApiPropertyStringType, EApiRouteType } from "../../../../../src/index";
+import { ApiControllerPathPlanGet } from "../../../../../src/utility/api/controller/path";
 
 const TEXT_PROPERTY: Parameters<typeof ApiPropertyDescribe>[0] = { description: "text", exampleValue: "value", format: EApiPropertyStringType.STRING, maxLength: 64, minLength: 1, pattern: "/^.+$/", type: EApiPropertyDescribeType.STRING };
 const INSTANT_PROPERTY: Parameters<typeof ApiPropertyDescribe>[0] = { format: EApiPropertyDateType.DATE_TIME, identifier: EApiPropertyDateIdentifier.CREATED_AT, type: EApiPropertyDescribeType.DATE };
@@ -109,7 +110,86 @@ class RowPathContractMilliDatetimeLedgerEntity {
 	public createdAt!: Date;
 }
 
+@Entity("row_path_contract_quarter_ledgers")
+class RowPathContractQuarterLedgerEntity {
+	@PrimaryColumn({ type: "varchar" })
+	@ApiPropertyDescribe(TEXT_PROPERTY)
+	public id!: string;
+
+	@PrimaryColumn({ precision: 4, type: "timestamp with time zone" })
+	@ApiPropertyDescribe(INSTANT_PROPERTY)
+	public createdAt!: Date;
+}
+
+@Entity("row_path_contract_micro_local_ledgers")
+class RowPathContractMicroLocalLedgerEntity {
+	@PrimaryColumn({ type: "varchar" })
+	@ApiPropertyDescribe(TEXT_PROPERTY)
+	public id!: string;
+
+	@PrimaryColumn({ precision: 6, type: "timestamp" })
+	@ApiPropertyDescribe(INSTANT_PROPERTY)
+	public createdAt!: Date;
+}
+
+@Entity("row_path_contract_offset_ledgers")
+class RowPathContractOffsetLedgerEntity {
+	@PrimaryColumn({ type: "varchar" })
+	@ApiPropertyDescribe(TEXT_PROPERTY)
+	public id!: string;
+
+	@PrimaryColumn({ precision: 6, type: "datetimeoffset" })
+	@ApiPropertyDescribe(INSTANT_PROPERTY)
+	public createdAt!: Date;
+}
+
+@Entity("row_path_contract_tick_datetime_ledgers")
+class RowPathContractTickDatetimeLedgerEntity {
+	@PrimaryColumn({ type: "varchar" })
+	@ApiPropertyDescribe(TEXT_PROPERTY)
+	public id!: string;
+
+	@PrimaryColumn({ precision: 7, type: "datetime" })
+	@ApiPropertyDescribe(INSTANT_PROPERTY)
+	public createdAt!: Date;
+}
+
+@Entity("row_path_contract_zoneless_ledgers")
+class RowPathContractZonelessLedgerEntity {
+	@PrimaryColumn({ type: "varchar" })
+	@ApiPropertyDescribe(TEXT_PROPERTY)
+	public id!: string;
+
+	@PrimaryColumn({ precision: 3, type: "timestamp without time zone" })
+	@ApiPropertyDescribe(INSTANT_PROPERTY)
+	public createdAt!: Date;
+}
+
+@Entity("row_path_contract_datetime2_ledgers")
+class RowPathContractDatetime2LedgerEntity {
+	@PrimaryColumn({ type: "varchar" })
+	@ApiPropertyDescribe(TEXT_PROPERTY)
+	public id!: string;
+
+	@PrimaryColumn({ precision: 3, type: "datetime2" })
+	@ApiPropertyDescribe(INSTANT_PROPERTY)
+	public createdAt!: Date;
+}
+
+@Entity("row_path_contract_milli_offset_ledgers")
+class RowPathContractMilliOffsetLedgerEntity {
+	@PrimaryColumn({ type: "varchar" })
+	@ApiPropertyDescribe(TEXT_PROPERTY)
+	public id!: string;
+
+	@PrimaryColumn({ precision: 3, type: "datetimeoffset" })
+	@ApiPropertyDescribe(INSTANT_PROPERTY)
+	public createdAt!: Date;
+}
+
 class ManualParametersDto {}
+
+const READ_ONLY_ROUTES: object = { [EApiRouteType.DELETE]: DISABLED_ROUTE, [EApiRouteType.PARTIAL_UPDATE]: DISABLED_ROUTE, [EApiRouteType.UPDATE]: DISABLED_ROUTE };
 
 let controllerCount: number = 0;
 
@@ -117,14 +197,17 @@ let controllerCount: number = 0;
  * Decorates a fresh controller, which is the moment a controller configuration fails startup.
  * @param {object} properties - Controller properties besides the entity defaults.
  * @param {object} [entity] - Entity of the controller.
+ * @returns {new () => object} The decorated controller.
  */
-function compile(properties: object, entity: object = RowPathContractCompositeEntity): void {
+function compile(properties: object, entity: object = RowPathContractCompositeEntity): new () => object {
 	controllerCount += 1;
 
 	const name: string = `RowPathContract${String(controllerCount)}Controller`;
 	const controller = { [name]: class {} }[name] as new () => object;
 
 	ApiController({ entity, path: "contract", routes: {}, ...properties } as never)(controller as never);
+
+	return controller;
 }
 
 describe("rowPath contract", () => {
@@ -196,23 +279,87 @@ describe("rowPath contract", () => {
 
 	describe("a date and time key column in the path of a composite key", () => {
 		it.each([
-			["precision 6", RowPathContractMicroLedgerEntity],
-			["the default precision", RowPathContractDefaultPrecisionLedgerEntity],
-			["no time zone", RowPathContractLocalLedgerEntity],
-			["a datetime with precision 6", RowPathContractMicroDatetimeLedgerEntity],
+			["precision 3", RowPathContractLocalLedgerEntity],
+			["precision 6", RowPathContractMicroLocalLedgerEntity],
+		])("fails startup on a timestamp with %s, which names its instant through a time zone outside the request on every driver", (_label: string, entity: object) => {
+			expect(() => {
+				compile({}, entity);
+			}).toThrow(
+				'path field "createdAt" of a composite key is a timestamp column. PostgreSQL and CockroachDB store it as a wall-clock time without a time zone, and MySQL and MariaDB convert it through the session time zone, so the instant a path value names depends on a time zone outside the request, and a daylight saving fall-back hour names two instants: a path instant cannot name its rows. Use timestamptz on PostgreSQL or CockroachDB, datetime on MySQL or MariaDB, or leave it out of rowPath',
+			);
+		});
+
+		it.each([
+			["timestamp without time zone", RowPathContractZonelessLedgerEntity],
+			["datetime2", RowPathContractDatetime2LedgerEntity],
+		])("fails startup on a %s, whose wall-clock value names no instant", (columnType: string, entity: object) => {
+			expect(() => {
+				compile({}, entity);
+			}).toThrow(`path field "createdAt" of a composite key is a ${columnType} column, which stores a wall-clock time without a time zone: its instant depends on the process time zone and a daylight saving fall-back hour names two instants, so a path instant cannot name its rows. Use timestamptz on PostgreSQL or CockroachDB, datetimeoffset with precision 0 to 3 on SQL Server, or leave it out of rowPath`);
+		});
+
+		it.each([
+			["a datetimeoffset with precision 6", RowPathContractOffsetLedgerEntity],
+			["a datetime with precision 7", RowPathContractTickDatetimeLedgerEntity],
 		])("fails startup on %s", (_label: string, entity: object) => {
 			expect(() => {
 				compile({}, entity);
-			}).toThrow('path field "createdAt" of a composite key must be a timestamptz column with precision 0 to 3, or a datetime column with no precision or precision 0 to 3');
+			}).toThrow('path field "createdAt" of a composite key must be a timestamptz column with no precision or precision 0 to 6, a datetime column with no precision or precision 0 to 6, or a datetimeoffset column with precision 0 to 3: leave it out of rowPath or change the column');
 		});
 
 		it.each([
 			["a timestamptz with precision 3", RowPathContractMilliLedgerEntity],
 			["a datetime with no precision", RowPathContractDatetimeLedgerEntity],
 			["a datetime with precision 3", RowPathContractMilliDatetimeLedgerEntity],
-		])("starts with %s", (_label: string, entity: object) => {
+			["a datetimeoffset with precision 3", RowPathContractMilliOffsetLedgerEntity],
+		])("starts every row route with %s and matches the exact instant", (_label: string, entity: object) => {
+			const controller: new () => object = compile({}, entity);
+
+			for (const methodName of ["get", "update", "partialUpdate", "delete"]) {
+				expect(ApiControllerPathPlanGet(controller.prototype as object, methodName)?.rangeFields).toEqual([]);
+			}
+		});
+
+		it.each([
+			["a timestamptz with precision 6", RowPathContractMicroLedgerEntity],
+			["a timestamptz with the default precision", RowPathContractDefaultPrecisionLedgerEntity],
+			["a timestamp with time zone with precision 4", RowPathContractQuarterLedgerEntity],
+			["a datetime with precision 6", RowPathContractMicroDatetimeLedgerEntity],
+		])("starts GET with %s and matches the millisecond the path names", (_label: string, entity: object) => {
+			const controller: new () => object = compile({ routes: READ_ONLY_ROUTES }, entity);
+
+			expect(ApiControllerPathPlanGet(controller.prototype as object, "get")?.rangeFields).toEqual(["createdAt"]);
+		});
+
+		it.each([EApiRouteType.UPDATE, EApiRouteType.PARTIAL_UPDATE, EApiRouteType.DELETE])("fails startup on an enabled %s route over a millisecond path", (method: EApiRouteType) => {
+			const routes: Record<string, unknown> = { [EApiRouteType.DELETE]: DISABLED_ROUTE, [EApiRouteType.PARTIAL_UPDATE]: DISABLED_ROUTE, [EApiRouteType.UPDATE]: DISABLED_ROUTE };
+
+			delete routes[method];
+
 			expect(() => {
-				compile({}, entity);
+				compile({ routes }, RowPathContractDefaultPrecisionLedgerEntity);
+			}).toThrow(`generated ${method} route binds "createdAt" in its path, a key column that keeps values finer than a millisecond: its path value names a millisecond, which may hold several rows, and a write cannot address a row a JavaScript Date does not reproduce. Declare the column with precision 0 to 3, so the database rounds what it stores, now() included, to the millisecond and the path matches it exactly, or disable the ${method} route`);
+		});
+
+		it.each([EApiRouteType.UPDATE, EApiRouteType.PARTIAL_UPDATE, EApiRouteType.DELETE])("fails startup on an enabled %s route over a millisecond path with a manual PARAMETERS DTO", (method: EApiRouteType) => {
+			const routes: Record<string, unknown> = { [EApiRouteType.DELETE]: DISABLED_ROUTE, [EApiRouteType.PARTIAL_UPDATE]: DISABLED_ROUTE, [EApiRouteType.UPDATE]: DISABLED_ROUTE };
+
+			routes[method] = { dto: { parameters: ManualParametersDto } };
+
+			expect(() => {
+				compile({ routes }, RowPathContractDefaultPrecisionLedgerEntity);
+			}).toThrow(`generated ${method} route binds "createdAt" in its path, a key column that keeps values finer than a millisecond`);
+		});
+
+		it("keeps GET with a manual PARAMETERS DTO on a millisecond path and matches the millisecond", () => {
+			const controller: new () => object = compile({ routes: { ...READ_ONLY_ROUTES, [EApiRouteType.GET]: { dto: { parameters: ManualParametersDto } } } }, RowPathContractDefaultPrecisionLedgerEntity);
+
+			expect(ApiControllerPathPlanGet(controller.prototype as object, "get")?.rangeFields).toEqual(["createdAt"]);
+		});
+
+		it("keeps CREATE and GET_LIST on a millisecond path", () => {
+			expect(() => {
+				compile({ routes: READ_ONLY_ROUTES }, RowPathContractMicroDatetimeLedgerEntity);
 			}).not.toThrow();
 		});
 

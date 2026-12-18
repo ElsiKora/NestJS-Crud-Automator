@@ -2,11 +2,12 @@ import type { EntityManager, FindOneOptions, Repository } from "typeorm";
 
 import { ApiControllerGeneratedReadScopeStorage } from "@class/api/controller/generated";
 import { ApiControllerGeneratedRelationCacheContract } from "@class/api/controller/generated/relation-cache-contract.class";
+import { ApiFunctionKeyPageLoader } from "@class/api/function/key-page-loader.class";
 import { ApiFunctionTransactionScope } from "@class/api/function/transaction/scope.class";
 import { ApiSubscriberExecutor } from "@class/api/subscriber/executor.class";
 import { ApiFunctionGet } from "@decorator/api/function/get/decorator";
 import { EApiFunctionType, EApiSubscriberOnType } from "@enum/decorator/api";
-import { HttpStatus, NotFoundException } from "@nestjs/common";
+import { ConflictException, HttpStatus, NotFoundException } from "@nestjs/common";
 import { Equal } from "typeorm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -96,6 +97,45 @@ describe("ApiFunctionGet", () => {
 		const result = await service.get({ where: { id: "id-1" } });
 
 		expect(result).toMatchObject({ id: "id-1", name: "found" });
+	});
+
+	describe("a generated GET whose path names a millisecond", () => {
+		it("answers 409 when the deciding read finds several rows", async () => {
+			const findSole = vi.spyOn(ApiFunctionKeyPageLoader, "findSole").mockResolvedValue({ isAmbiguous: true, item: null });
+			const findOne = vi.spyOn(ApiFunctionKeyPageLoader, "findOne");
+			const subscribers = vi.spyOn(ApiSubscriberExecutor, "executeFunctionSubscribers").mockResolvedValue(undefined);
+			const service = new GetService({} as Repository<GetEntity>);
+			const request = { where: { id: "id-1" } };
+
+			await expect(ApiControllerGeneratedReadScopeStorage.run(EApiFunctionType.GET, request, request.where, async () => await service.get(request), true)).rejects.toMatchObject(new ConflictException("GETENTITY_CONFLICT"));
+			expect(findSole).toHaveBeenCalledOnce();
+			expect(findOne).not.toHaveBeenCalled();
+			expect(subscribers.mock.calls.some((call: Array<unknown>): boolean => call[3] === EApiSubscriberOnType.AFTER)).toBe(false);
+		});
+
+		it.each([
+			["returns the one row", { id: "id-1", name: "found" }],
+			["answers 404 for no row", null],
+		] as const)("%s the deciding read finds", async (_label, item) => {
+			vi.spyOn(ApiFunctionKeyPageLoader, "findSole").mockResolvedValue({ isAmbiguous: false, item });
+			vi.spyOn(ApiSubscriberExecutor, "executeFunctionSubscribers").mockResolvedValue(undefined);
+			const service = new GetService({} as Repository<GetEntity>);
+			const request = { where: { id: "id-1" } };
+			const read: Promise<GetEntity> = ApiControllerGeneratedReadScopeStorage.run(EApiFunctionType.GET, request, request.where, async () => await service.get(request), true);
+
+			await (item ? expect(read).resolves.toMatchObject(item) : expect(read).rejects.toBeInstanceOf(NotFoundException));
+		});
+
+		it("keeps findOne for a generated GET that names one exact row", async () => {
+			const findSole = vi.spyOn(ApiFunctionKeyPageLoader, "findSole");
+			vi.spyOn(ApiFunctionKeyPageLoader, "findOne").mockResolvedValue({ id: "id-1", name: "found" });
+			vi.spyOn(ApiSubscriberExecutor, "executeFunctionSubscribers").mockResolvedValue(undefined);
+			const service = new GetService({} as Repository<GetEntity>);
+			const request = { where: { id: "id-1" } };
+
+			await expect(ApiControllerGeneratedReadScopeStorage.run(EApiFunctionType.GET, request, request.where, async () => await service.get(request))).resolves.toMatchObject({ id: "id-1" });
+			expect(findSole).not.toHaveBeenCalled();
+		});
 	});
 
 	it("reapplies generated-route criteria after a before-subscriber replaces GET options", async () => {

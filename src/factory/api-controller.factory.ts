@@ -31,7 +31,7 @@ import { ApiControllerGetMethodName, ApiControllerWriteMethod } from "@utility/a
 import { ApiControllerApplyDecoratorsWithIdentityPlan } from "@utility/api/controller/apply/decorators.utility";
 import { ApiControllerApplyMetadataWithPathPlan } from "@utility/api/controller/apply/metadata.utility";
 import { ApiControllerGetInheritedRouteMethod } from "@utility/api/controller/apply/route-methods.utility";
-import { ApiControllerAssertRouteCursorDataSource, ApiControllerAssertRouteFunctions, ApiControllerAssertRouteRelationFilters, ApiControllerAssertRouteRelationLoads, ApiControllerAssertRouteTimestampPrecision } from "@utility/api/controller/assert";
+import { ApiControllerAssertRouteCursorDataSource, ApiControllerAssertRouteFunctions, ApiControllerAssertRouteRangeRead, ApiControllerAssertRouteRelationFilters, ApiControllerAssertRouteRelationLoads, ApiControllerAssertRouteTimestampPrecision } from "@utility/api/controller/assert";
 import { ApiControllerAssertRepositoryEntity } from "@utility/api/controller/assert-repository-entity.utility";
 import { ApiControllerGetListQueryPlanGet, ApiControllerGetListQueryPlanSet } from "@utility/api/controller/get-list/query";
 import { ApiControllerGetListResponsePublishedFields } from "@utility/api/controller/get-list/response-published-fields.utility";
@@ -332,7 +332,7 @@ export class ApiControllerFactory<E extends IApiBaseEntity, M extends EApiContro
 	}
 
 	/**
-	 * Validates the table inheritance children and, when a generated route is enabled, the service repository, the route relation loads, the generated CREATE, a CURSOR route's database contract against the initialized data source, and the service functions each route calls.
+	 * Validates the table inheritance children and, when a generated route is enabled, the service repository, the route relation loads, the relations a GET by a millisecond row path loads, the generated CREATE, a CURSOR route's database contract against the initialized data source, and the service functions each route calls.
 	 * @param {object} controller - The controller instance Nest bootstraps
 	 * @throws {Error} When the controller cannot serve its routes on the active data source
 	 */
@@ -364,6 +364,7 @@ export class ApiControllerFactory<E extends IApiBaseEntity, M extends EApiContro
 			ApiControllerAssertRouteRelationLoads(repository, this.properties.routes[routeType], `Controller "${this.target.name}" route "${routeType}"`);
 		}
 
+		ApiControllerAssertRouteRangeRead(repository, ApiControllerPathPlanGet(this.targetPrototype, ApiControllerGetMethodName(EApiRouteType.GET)), this.properties.routes[EApiRouteType.GET], `Controller "${this.target.name}" route "${EApiRouteType.GET}"`);
 		this.assertCreateRoute(repository, isSecurable);
 		ApiControllerAssertRouteCursorDataSource(this.targetPrototype, repository, this.properties.routes[EApiRouteType.GET_LIST], `Controller "${this.target.name}" route "${EApiRouteType.GET_LIST}"`);
 		ApiControllerAssertRouteRelationFilters(this.targetPrototype, repository, this.properties.routes[EApiRouteType.GET_LIST], `Controller "${this.target.name}" route "${EApiRouteType.GET_LIST}"`);

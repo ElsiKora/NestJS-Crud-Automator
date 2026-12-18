@@ -61,6 +61,7 @@ function createPathPlan(field: string): IApiControllerPathPlan {
 		isKeyCovered: true,
 		isRowPathDeclared: false,
 		primaryFields: ["id"],
+		rangeFields: [],
 		rowParameters: [{ field: "id", parameter: "id" }],
 		scopeParameters: [{ field, parameter: "scope" }],
 		signature: "signature",

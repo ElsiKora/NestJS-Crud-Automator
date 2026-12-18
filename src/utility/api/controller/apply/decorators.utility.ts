@@ -88,7 +88,7 @@ export function ApiControllerApplyDecoratorsWithIdentityPlan<E extends IApiBaseE
 	const rowPath: string = pathPlan ? pathPlan.rowParameters.map(({ parameter }: IApiControllerPathPlanParameter): string => `:${parameter}`).join("/") : `:${String(entity.primaryKey?.name)}`;
 	const responseDto: TApiRouteDiscriminatedDtoProperties | Type<unknown> | undefined = ApiControllerGetResponseDto(properties, entity, method, routeConfig, schemaPrefix, queryPlan, identityPlan);
 	const customDecorators: Array<MethodDecorator> = [...decorators];
-	const errorStatuses: Array<number> = ApiControllerGetErrorStatuses(method, routeConfig, (pathPlan?.scopeParameters.length ?? 0) > 0);
+	const errorStatuses: Array<number> = ApiControllerGetErrorStatuses(method, routeConfig, (pathPlan?.scopeParameters.length ?? 0) > 0, (pathPlan?.rangeFields.length ?? 0) > 0);
 
 	const errors: NonNullable<IApiRouteMetadata<E>["response"]>["errors"] = ApiControllerGetErrorFlags(errorStatuses);
 

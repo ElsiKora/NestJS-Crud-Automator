@@ -30,6 +30,12 @@ describe("ApiControllerGetErrorStatuses", () => {
 		expect(ApiControllerGetErrorStatuses<ErrorStatusesEntity>(routeType, {}, false)).toEqual(expected);
 	});
 
+	it("adds 409 to GET only when its path names a millisecond of a key column", () => {
+		expect(ApiControllerGetErrorStatuses<ErrorStatusesEntity>(EApiRouteType.GET, {}, false, true)).toEqual([HttpStatus.BAD_REQUEST, HttpStatus.NOT_FOUND, HttpStatus.CONFLICT, HttpStatus.INTERNAL_SERVER_ERROR]);
+		expect(ApiControllerGetErrorStatuses<ErrorStatusesEntity>(EApiRouteType.GET_LIST, {}, true, true)).toEqual([HttpStatus.BAD_REQUEST, HttpStatus.INTERNAL_SERVER_ERROR]);
+		expect(ApiControllerGetErrorStatuses<ErrorStatusesEntity>(EApiRouteType.DELETE, {}, false, true)).toEqual([HttpStatus.BAD_REQUEST, HttpStatus.NOT_FOUND, HttpStatus.CONFLICT, HttpStatus.INTERNAL_SERVER_ERROR]);
+	});
+
 	// ApiMethod is the one source of the guard statuses, for generated and custom routes alike
 	it("leaves 401 and 403 of guards to ApiMethod", () => {
 		const routeConfig: TApiControllerPropertiesRoute<ErrorStatusesEntity, EApiRouteType> = { execution: { guards: [ErrorStatusesGuard] }, security: { authentication } };

@@ -258,6 +258,27 @@ describe("ApiFunctionKeyPageLoader", () => {
 		expect(entityQueries).toHaveLength(1);
 	});
 
+	it("decides a sole joined temporal-key read on its key page of at most two text keys", async () => {
+		stubQueries();
+
+		expect(await ApiFunctionKeyPageLoader.findSole(ledgers, { relations: { account: true }, where: { id: LEDGER_ID } })).toEqual({ isAmbiguous: false, item: entities[0] });
+		expect(rawQueries[0]?.sql).toMatch(/LIMIT 2$/u);
+		expect(entityQueries).toHaveLength(1);
+
+		keyRows = [
+			{ key_0: LEDGER_ID, key_1: HISTORIC_KEY },
+			{ key_0: LEDGER_ID, key_1: "1800-06-01 14:30:17.000001+02:30:17" },
+		];
+
+		expect(await ApiFunctionKeyPageLoader.findSole(ledgers, { relations: { account: true }, where: { id: LEDGER_ID } })).toEqual({ isAmbiguous: true, item: null });
+		expect(entityQueries).toHaveLength(1);
+
+		keyRows = [];
+
+		expect(await ApiFunctionKeyPageLoader.findSole(ledgers, { relations: { account: true }, where: { id: LEDGER_ID } })).toEqual({ isAmbiguous: false, item: null });
+		expect(entityQueries).toHaveLength(1);
+	});
+
 	it("fails closed when a joined temporal-key page orders by a relation", async () => {
 		stubQueries();
 

@@ -14,6 +14,7 @@ import { PROPERTY_DESCRIBE_DECORATOR_API_CONSTANT } from "@constant/decorator/ap
 import { UNSAFE_OBJECT_PROPERTY_NAMES_CONSTANT } from "@constant/safe-object-property-names.constant";
 import { EApiControllerRequestTarget, EApiDtoType, EApiPropertyDescribeType, EApiRouteType } from "@enum/decorator/api";
 import { ApiControllerPathIsExactInstant } from "@utility/api/controller/path/is-exact-instant.utility";
+import { ApiControllerPathIsMillisecondRange } from "@utility/api/controller/path/is-millisecond-range.utility";
 import { DtoBuildDecorator } from "@utility/dto/build-decorator.utility";
 import { ErrorException } from "@utility/error/exception.utility";
 // path-to-regexp stays on 8.x, the release @nestjs/core 12 pins, so route paths are parsed the way Nest matches them
@@ -26,11 +27,15 @@ interface IPathParameter {
 }
 
 const ROW_ROUTE_TYPES: ReadonlySet<EApiRouteType> = new Set<EApiRouteType>([EApiRouteType.DELETE, EApiRouteType.GET, EApiRouteType.PARTIAL_UPDATE, EApiRouteType.UPDATE]);
+const ROW_WRITE_ROUTE_TYPES: ReadonlySet<EApiRouteType> = new Set<EApiRouteType>([EApiRouteType.DELETE, EApiRouteType.PARTIAL_UPDATE, EApiRouteType.UPDATE]);
+// Column types without a time zone on every driver that declares them.
+const WALL_CLOCK_COLUMN_TYPES: ReadonlySet<string> = new Set<string>(["datetime2", "smalldatetime", "timestamp without time zone"]);
 
 export class ApiControllerPathPlanCompiler {
 	/**
 	 * Fails startup when an enabled generated route cannot serve the compiled path plan.
 	 * It runs per enabled route, so a column left out of every enabled route's path is never checked.
+	 * A row write route whose path names a millisecond of a key column is refused: the millisecond may hold several rows, and a write cannot address a row a JavaScript `Date` does not reproduce.
 	 * @template E - Entity type owned by the controller.
 	 * @template R - Generated route type.
 	 * @param {IApiControllerPathPlan} pathPlan - Compiled controller path plan.
@@ -50,6 +55,15 @@ export class ApiControllerPathPlanCompiler {
 			}
 
 			return;
+		}
+
+		// A write cannot address a row finer than a millisecond whichever DTO declares its path, so a manual PARAMETERS DTO is refused too.
+		if (ROW_WRITE_ROUTE_TYPES.has(method) && pathPlan.rangeFields.length > 0) {
+			const rangeFieldNames: string = pathPlan.rangeFields.map((field: string): string => JSON.stringify(field)).join(", ");
+
+			throw ErrorException(
+				`Controller ${pathPlan.controllerName} generated ${method} route binds ${rangeFieldNames} in its path, a key column that keeps values finer than a millisecond: its path value names a millisecond, which may hold several rows, and a write cannot address a row a JavaScript Date does not reproduce. Declare the column with precision 0 to 3, so the database rounds what it stores, now() included, to the millisecond and the path matches it exactly, or disable the ${method} route`,
+			);
 		}
 
 		if (routeConfig.dto?.[EApiDtoType.PARAMETERS]) {
@@ -131,9 +145,10 @@ export class ApiControllerPathPlanCompiler {
 		const rowParameters: ReadonlyArray<IApiControllerPathPlanParameter> = Object.freeze(rowFields.map((field: string): IApiControllerPathPlanParameter => Object.freeze({ field, parameter: field })));
 		const isDefaultRowPath: boolean = scopeParameters.length === 0 && rowFields.length === primaryFields.length && rowFields.every((field: string, index: number): boolean => field === primaryFields[index]);
 		const isKeyCovered: boolean = primaryFields.every((field: string): boolean => rowFields.includes(field) || scopeFields.includes(field));
+		const rangeFields: ReadonlyArray<string> = Object.freeze(primaryFields.length > 1 ? [...scopeFields, ...rowFields].filter((field: string): boolean => this.isMillisecondRangeField(entityMetadata, field)) : []);
 		const signature: string = createHash("sha256").update(JSON.stringify({ rowParameters, scopeParameters })).digest("hex");
 
-		return Object.freeze({ controllerName: controller.name, isDefaultRowPath, isKeyCovered, isRowPathDeclared, primaryFields, rowParameters, scopeParameters, signature });
+		return Object.freeze({ controllerName: controller.name, isDefaultRowPath, isKeyCovered, isRowPathDeclared, primaryFields, rangeFields, rowParameters, scopeParameters, signature });
 	}
 
 	/**
@@ -165,7 +180,9 @@ export class ApiControllerPathPlanCompiler {
 	}
 
 	/**
-	 * Fails startup for a date and time key column in the path of a composite route, unless a JavaScript `Date` reproduces every stored value.
+	 * Fails startup for a date and time key column in the path of a composite route that a path instant cannot name.
+	 * A column a JavaScript `Date` reproduces is matched exactly, and a timestamptz or datetime column that keeps finer values is matched by the millisecond the path names.
+	 * A `timestamp` column is refused at any precision: PostgreSQL and CockroachDB keep it as a wall-clock time, and MySQL and MariaDB convert it through the session time zone. `timestamp without time zone`, `datetime2` and `smalldatetime` keep a wall-clock time, whose instant depends on the process time zone and which a daylight saving fall-back hour gives to two instants.
 	 * @template E - Entity type owned by the controller.
 	 * @param {string} controllerName - Controller class name.
 	 * @param {IApiEntityColumn<E>} column - Key column in the path.
@@ -182,9 +199,21 @@ export class ApiControllerPathPlanCompiler {
 			return;
 		}
 
-		if (!ApiControllerPathIsExactInstant(columnType, column.precision)) {
-			throw ErrorException(`Controller ${controllerName} path field "${String(column.name)}" of a composite key must be a timestamptz column with precision 0 to 3, or a datetime column with no precision or precision 0 to 3: leave it out of rowPath or change the column`);
+		if (ApiControllerPathIsExactInstant(columnType, column.precision) || ApiControllerPathIsMillisecondRange(columnType, column.precision)) {
+			return;
 		}
+
+		if (columnType === "timestamp") {
+			throw ErrorException(
+				`Controller ${controllerName} path field "${String(column.name)}" of a composite key is a timestamp column. PostgreSQL and CockroachDB store it as a wall-clock time without a time zone, and MySQL and MariaDB convert it through the session time zone, so the instant a path value names depends on a time zone outside the request, and a daylight saving fall-back hour names two instants: a path instant cannot name its rows. Use timestamptz on PostgreSQL or CockroachDB, datetime on MySQL or MariaDB, or leave it out of rowPath`,
+			);
+		}
+
+		if (columnType !== undefined && WALL_CLOCK_COLUMN_TYPES.has(columnType)) {
+			throw ErrorException(`Controller ${controllerName} path field "${String(column.name)}" of a composite key is a ${columnType} column, which stores a wall-clock time without a time zone: its instant depends on the process time zone and a daylight saving fall-back hour names two instants, so a path instant cannot name its rows. Use timestamptz on PostgreSQL or CockroachDB, datetimeoffset with precision 0 to 3 on SQL Server, or leave it out of rowPath`);
+		}
+
+		throw ErrorException(`Controller ${controllerName} path field "${String(column.name)}" of a composite key must be a timestamptz column with no precision or precision 0 to 6, a datetime column with no precision or precision 0 to 6, or a datetimeoffset column with precision 0 to 3: leave it out of rowPath or change the column`);
 	}
 
 	private static collectPathParameters(pathParts: ReadonlyArray<PathPart>, parameters: Array<IPathParameter>, controllerPath: string, isOptional: boolean = false): void {
@@ -205,6 +234,19 @@ export class ApiControllerPathPlanCompiler {
 
 			parameters.push({ isOptional, isWildcard: pathPart.type === "wildcard", name: pathPart.name });
 		}
+	}
+
+	/**
+	 * Tells whether a path field of a composite key matches the millisecond its path value names.
+	 * @template E - Entity type owned by the controller.
+	 * @param {IApiEntity<E>} entityMetadata - Entity metadata.
+	 * @param {string} field - Entity field bound to a path parameter.
+	 * @returns {boolean} Whether the column keeps finer values than a millisecond.
+	 */
+	private static isMillisecondRangeField<E extends IApiBaseEntity>(entityMetadata: IApiEntity<E>, field: string): boolean {
+		const column: IApiEntityColumn<E> | undefined = entityMetadata.columns.find((candidate: IApiEntityColumn<E>): boolean => String(candidate.name) === field);
+
+		return column !== undefined && !column.relation && typeof column.type === "string" && ApiControllerPathIsMillisecondRange(column.type, column.precision);
 	}
 
 	private static readDataProperty(value: object, key: string, context: string): unknown {
