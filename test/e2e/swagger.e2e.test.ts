@@ -818,7 +818,37 @@ describe("Swagger request DTO documentation (E2E)", () => {
 			}
 
 			return SwaggerStandardSchemaController;
-		}).toThrow("ApiMethod error: Route SwaggerStandardSchemaController.execute documents a 202 response with a standardSchema, which Swagger documents only as application/json, while documentation.response.mediaTypes sets text/plain: give the entry a type or a schema, or its own content");
+		}).toThrow("ApiMethod error: Route SwaggerStandardSchemaController.execute documents a 202 response with a standardSchema, which Swagger documents only as application/json, while documentation.response.mediaTypes sets text/plain: give the entry a type or a schema, or replace the standardSchema with its own content");
+	});
+
+	it("fails at startup when a documented response declares a standardSchema next to its own content, which Swagger would rebuild from the standardSchema", () => {
+		expect(() => {
+			@Controller("swagger-standard-schema-content")
+			class SwaggerStandardSchemaContentController {
+				@ApiRouteCustom<SwaggerEntity>({
+					documentation: {
+						response: {
+							statuses: [
+								{
+									content: { "application/problem+json": { schema: { properties: { title: { type: "string" } }, type: "object" } } },
+									description: "Execution conflict",
+									standardSchema: { "~standard": { validate: (): object => ({}), vendor: "test", version: 1 } } as never,
+									status: HttpStatus.CONFLICT,
+								},
+							],
+						},
+					},
+					resource: { action: "swagger.standardSchemaContent", entity: SwaggerEntity },
+					response: { status: HttpStatus.OK, type: SwaggerSessionResponseDto },
+					route: { method: RequestMethod.POST, path: "execute" },
+				})
+				public execute(): SwaggerSessionResponseDto {
+					return { mode: "session", sessionToken: "token" };
+				}
+			}
+
+			return SwaggerStandardSchemaContentController;
+		}).toThrow("ApiMethod error: Route SwaggerStandardSchemaContentController.execute documents a 409 response with both a standardSchema and its own content, and Swagger rebuilds that response from the standardSchema under the route media types (application/json unless @ApiProduces sets others), dropping the content: remove the standardSchema and keep the content, or remove the content");
 	});
 
 	it("generates pluralized documentation for generated CRUD routes", () => {

@@ -24,13 +24,20 @@ const RESPONSE_BODY_KEYS: ReadonlySet<string> = new Set<string>(["example", "exa
  * A 2xx response that documents a body (a type, a lazy type, a schema, or an example) gets that body under every configured media type, built as the primary success response builds it: a class as a component reference, a built-in type inline.
  * A 204 response documents no content. A response that brings its own `content`, a response of any other status, and every response of a route without configured media types stay as declared, so error responses keep the JSON the package sends.
  * A 2xx response with a `standardSchema` fails startup, because Swagger converts that schema only under `application/json`.
+ * A response of any status with both a `standardSchema` and its own `content` fails startup, because Swagger rebuilds that response from the `standardSchema` under the route media types (`application/json` unless `@ApiProduces` sets others) and drops the content.
  * @param {TApiRouteDocumentedResponse} response - Response the route documents.
  * @param {ReadonlyArray<string>} mediaTypes - Media types the route configures in `documentation.response.mediaTypes`.
  * @param {string} routeName - Controller and method of the route, for the startup error.
  * @returns {IApiRouteResponseDocumentedSuccess} A copy of the response to pass to `ApiResponse`, and the classes to register as extra models.
- * @throws {Error} When a 2xx response other than a 204 without its own content declares a `standardSchema`.
+ * @throws {Error} When a response declares both a `standardSchema` and its own `content`, or a 2xx response other than a 204 without its own content declares a `standardSchema`.
  */
 export function ApiRouteBuildDocumentedSuccessResponse(response: TApiRouteDocumentedResponse, mediaTypes: ReadonlyArray<string>, routeName: string): IApiRouteResponseDocumentedSuccess {
+	const declaredStandardSchema: unknown = (response as Pick<ApiResponseCommonMetadata, "standardSchema">).standardSchema;
+
+	if (declaredStandardSchema !== undefined && response.content !== undefined) {
+		throw ErrorException(`ApiMethod error: Route ${routeName} documents a ${String(response.status)} response with both a standardSchema and its own content, and Swagger rebuilds that response from the standardSchema under the route media types (application/json unless @ApiProduces sets others), dropping the content: remove the standardSchema and keep the content, or remove the content`);
+	}
+
 	if (mediaTypes.length === 0 || response.content !== undefined || !isSuccessStatus(response.status)) {
 		return { models: [], response: { ...response } };
 	}
@@ -44,8 +51,8 @@ export function ApiRouteBuildDocumentedSuccessResponse(response: TApiRouteDocume
 
 	const body: { example?: unknown; examples?: Record<string, ApiResponseExamples> } & ApiResponseCommonMetadata & Partial<Pick<ApiResponseSchemaHost, "schema">> = response;
 
-	if (body.standardSchema !== undefined) {
-		throw ErrorException(`ApiMethod error: Route ${routeName} documents a ${String(response.status)} response with a standardSchema, which Swagger documents only as application/json, while documentation.response.mediaTypes sets ${mediaTypes.join(", ")}: give the entry a type or a schema, or its own content`);
+	if (declaredStandardSchema !== undefined) {
+		throw ErrorException(`ApiMethod error: Route ${routeName} documents a ${String(response.status)} response with a standardSchema, which Swagger documents only as application/json, while documentation.response.mediaTypes sets ${mediaTypes.join(", ")}: give the entry a type or a schema, or replace the standardSchema with its own content`);
 	}
 
 	const models: Array<Type<unknown>> = [];

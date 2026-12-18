@@ -45,16 +45,29 @@ describe("ApiRouteBuildDocumentedSuccessResponse", () => {
 			{ description: "Accepted", example: { queued: true }, standardSchema, status: HttpStatus.ACCEPTED },
 		] as Array<TApiRouteDocumentedResponse>) {
 			expect(() => ApiRouteBuildDocumentedSuccessResponse(response, MEDIA_TYPES, ROUTE_NAME)).toThrow(
-				"ApiMethod error: Route CasinoController.execute documents a 202 response with a standardSchema, which Swagger documents only as application/json, while documentation.response.mediaTypes sets application/vnd.casino+json, text/csv: give the entry a type or a schema, or its own content",
+				"ApiMethod error: Route CasinoController.execute documents a 202 response with a standardSchema, which Swagger documents only as application/json, while documentation.response.mediaTypes sets application/vnd.casino+json, text/csv: give the entry a type or a schema, or replace the standardSchema with its own content",
 			);
 		}
+	});
+
+	it.each<{ label: string; mediaTypes: Array<string>; status: TApiRouteDocumentedResponse["status"] }>([
+		{ label: "a 2xx response under the route media types", mediaTypes: MEDIA_TYPES, status: HttpStatus.ACCEPTED },
+		{ label: "a 2xx response of a route without media types", mediaTypes: [], status: HttpStatus.ACCEPTED },
+		{ label: "a 204 response", mediaTypes: MEDIA_TYPES, status: HttpStatus.NO_CONTENT },
+		{ label: "an error response", mediaTypes: MEDIA_TYPES, status: HttpStatus.CONFLICT },
+	])("refuses a standardSchema next to its own content on $label, which Swagger would rebuild from the standardSchema", ({ mediaTypes, status }: { mediaTypes: Array<string>; status: TApiRouteDocumentedResponse["status"] }) => {
+		const standardSchema: never = { "~standard": { validate: (): object => ({}), vendor: "test", version: 1 } } as never;
+
+		expect(() => ApiRouteBuildDocumentedSuccessResponse({ content: { "text/csv": { schema: { type: "string" } } }, description: "Documented", standardSchema, status }, mediaTypes, ROUTE_NAME)).toThrow(
+			`ApiMethod error: Route CasinoController.execute documents a ${String(status)} response with both a standardSchema and its own content, and Swagger rebuilds that response from the standardSchema under the route media types (application/json unless @ApiProduces sets others), dropping the content: remove the standardSchema and keep the content, or remove the content`,
+		);
 	});
 
 	it("keeps a standardSchema where the media types do not apply, and drops it from a 204", () => {
 		const standardSchema: never = { "~standard": { validate: (): object => ({}), vendor: "test", version: 1 } } as never;
 
 		expect(ApiRouteBuildDocumentedSuccessResponse({ description: "Accepted", standardSchema, status: HttpStatus.ACCEPTED }, [], ROUTE_NAME).response).toEqual({ description: "Accepted", standardSchema, status: HttpStatus.ACCEPTED });
-		expect(ApiRouteBuildDocumentedSuccessResponse({ content: { "text/csv": {} }, description: "Accepted", standardSchema, status: HttpStatus.ACCEPTED }, MEDIA_TYPES, ROUTE_NAME).response).toEqual({ content: { "text/csv": {} }, description: "Accepted", standardSchema, status: HttpStatus.ACCEPTED });
+		expect(ApiRouteBuildDocumentedSuccessResponse({ description: "Conflict", standardSchema, status: HttpStatus.CONFLICT }, MEDIA_TYPES, ROUTE_NAME).response).toEqual({ description: "Conflict", standardSchema, status: HttpStatus.CONFLICT });
 		expect(ApiRouteBuildDocumentedSuccessResponse({ description: "Done", standardSchema, status: HttpStatus.NO_CONTENT }, MEDIA_TYPES, ROUTE_NAME).response).toEqual({ description: "Done", status: HttpStatus.NO_CONTENT });
 	});
 
