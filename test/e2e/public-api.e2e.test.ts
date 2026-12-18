@@ -709,6 +709,18 @@ describe("public API exports (E2E)", () => {
 		}
 	});
 
+	it("exports the authorization request metadata reader from built dist", async (): Promise<void> => {
+		const requestMetadata: Readonly<IApiAuthorizationRequestMetadata<PublicApiUser>> = Object.freeze({ headers: Object.freeze({ "x-request-id": "req-1" }), time: new Date("2026-12-18T10:00:00.000Z") });
+		const guardedRequest: Record<string, unknown> = { API_AUTHORIZATION_REQUEST_METADATA: requestMetadata };
+		const builtPackageEntryPath: string = "../../dist/index.js";
+
+		for (const built of [await import(builtPackageEntryPath), createRequire(import.meta.url)(builtPackageEntryPath)] as Array<{ AuthorizationRequestMetadataResolveFromRequest: (request?: unknown) => unknown }>) {
+			expect(built.AuthorizationRequestMetadataResolveFromRequest(guardedRequest)).toBe(requestMetadata);
+			expect(built.AuthorizationRequestMetadataResolveFromRequest({})).toBeUndefined();
+			expect(built.AuthorizationRequestMetadataResolveFromRequest()).toBeUndefined();
+		}
+	});
+
 	it("exports the copy source metadata key and its value type, and keeps the other PARAMETERS DTO keys private, from built dist", async (): Promise<void> => {
 		const builtPackageEntryPath: string = "../../dist/index.js";
 

@@ -1,3 +1,5 @@
+import type { IApiAuthenticationRequest } from "@interface/api";
+import type { IApiAuthorizationRequestMetadata } from "@interface/class/api/authorization";
 import type { ExecutionContext } from "@nestjs/common";
 
 import { ApiAuthorizationGuard } from "@class/api/authorization/guard.class";
@@ -8,6 +10,7 @@ import { EApiAuthorizationDecisionType, EApiAuthorizationMode, EApiAuthorization
 import { EApiDtoType, EApiRouteType } from "@enum/decorator/api";
 import { ForbiddenException, InternalServerErrorException, RequestMethod } from "@nestjs/common";
 import { ApiControllerIdentityPlanSet } from "@utility/api/controller/identity";
+import { AuthorizationRequestMetadataResolveFromRequest } from "@utility/authorization/request-metadata/resolve-from-request.utility";
 import { IsUUID } from "class-validator";
 import { describe, expect, it, vi } from "vitest";
 
@@ -369,6 +372,64 @@ describe("ApiAuthorizationGuard", () => {
 				},
 			}),
 		);
+	});
+
+	it.each([EApiPolicyEffect.ALLOW, EApiPolicyEffect.DENY])("attaches the exact frozen request metadata it evaluated next to a %s decision", async (effect: EApiPolicyEffect) => {
+		const decision = {
+			action: "partialUpdate",
+			appliedRules: [],
+			effect,
+			mode: EApiAuthorizationMode.HOOKS,
+			permissions: [],
+			policyId: "policy",
+			policyIds: ["policy"],
+			principal: { attributes: {}, id: "user", roles: [], type: EApiAuthorizationPrincipalType.USER },
+			resourceType: "GuardEntity",
+			trace: { decisionType: EApiAuthorizationDecisionType.EXPLICIT_ALLOW, mode: EApiAuthorizationMode.HOOKS, permissions: [] },
+			transforms: [],
+		};
+		const runtime = { evaluate: vi.fn().mockResolvedValue(decision) };
+		const guard = new ApiAuthorizationGuard(runtime as never, checkedRegistry("id"));
+		const handler = function partialUpdate() {};
+		const controller = class {};
+		const body: Record<string, unknown> = { name: "Updated" };
+		const query: Record<string, unknown> = { page: "1" };
+		const request: Record<string, unknown> = {
+			body,
+			headers: { "x-forwarded-for": ["10.0.0.1", "10.0.0.2"], "x-skipped": 5, "x-trace-id": "trace-1" },
+			ip: "127.0.0.1",
+			params: { id: "entity-1" },
+			query,
+		};
+
+		Reflect.defineMetadata(CONTROLLER_API_DECORATOR_CONSTANT.SECURABLE_METADATA_KEY, true, controller);
+		Reflect.defineMetadata(CONTROLLER_API_DECORATOR_CONSTANT.PROPERTIES_METADATA_KEY, { authorization: { defaultMode: EApiAuthorizationMode.HOOKS }, entity: GuardEntity, routes: { partialUpdate: {} } }, controller);
+		defineRouteMetadata(handler, "partialUpdate", EApiRouteType.PARTIAL_UPDATE);
+
+		const outcome: unknown = await guard.canActivate(createExecutionContext(controller, handler, request)).catch((error: unknown): unknown => error);
+		const evaluated: IApiAuthorizationRequestMetadata<GuardEntity> = (runtime.evaluate.mock.calls[0]?.[0] as { requestMetadata: IApiAuthorizationRequestMetadata<GuardEntity> }).requestMetadata;
+		const attached: Readonly<IApiAuthorizationRequestMetadata<GuardEntity>> | undefined = AuthorizationRequestMetadataResolveFromRequest<GuardEntity>(request as unknown as IApiAuthenticationRequest);
+
+		expect(effect === EApiPolicyEffect.ALLOW ? outcome : outcome instanceof ForbiddenException).toBe(true);
+		expect(request[AUTHORIZATION_DECISION_METADATA_CONSTANT.REQUEST_METADATA_KEY]).toBe(evaluated);
+		expect(attached).toBe(evaluated);
+		expect(attached).toEqual({ body, headers: { "x-forwarded-for": "10.0.0.1", "x-trace-id": "trace-1" }, ip: "127.0.0.1", parameters: { id: "entity-1" }, query, time: expect.any(Date) as Date });
+		expect(Object.isFrozen(attached)).toBe(true);
+		expect(Object.isFrozen(attached?.headers)).toBe(true);
+		expect(Object.isFrozen(attached?.parameters)).toBe(true);
+		expect(attached?.body).toBe(body);
+		expect(attached?.query).toBe(query);
+		expect(Object.isFrozen(body)).toBe(false);
+	});
+
+	it("attaches no request metadata to a request of a controller that is not securable", async () => {
+		const runtime = { evaluate: vi.fn() };
+		const guard = new ApiAuthorizationGuard(runtime as never, new ApiAuthorizationParametersRuleRegistry());
+		const handler = function get() {};
+		const request: Record<string, unknown> = {};
+
+		await expect(guard.canActivate(createExecutionContext(class {}, handler, request))).resolves.toBe(true);
+		expect(AuthorizationRequestMetadataResolveFromRequest(request as unknown as IApiAuthenticationRequest)).toBeUndefined();
 	});
 
 	it.each([EApiAuthorizationMode.HOOKS, EApiAuthorizationMode.IAM])("canonicalizes an identity alias for %s authorization without mutating raw request params", async (mode) => {

@@ -88,7 +88,7 @@ export class ApiAuthorizationGuard implements CanActivate {
 			routeType: routeMetadata.route.type,
 		});
 
-		this.attachDecisionToRequest(request, decision);
+		this.attachDecisionToRequest(request, decision, requestMetadata);
 
 		if (decision.effect === EApiPolicyEffect.DENY) {
 			authorizationGuardLogger.warn(`Access denied for entity "${entityConstructor.name}" action "${action}" principal "${decision.principal.id}"`);
@@ -125,9 +125,18 @@ export class ApiAuthorizationGuard implements CanActivate {
 		}
 	}
 
-	private attachDecisionToRequest<R>(request: TApiAuthorizationGuardRequest, decision: IApiAuthorizationDecision<IApiBaseEntity, R>): void {
+	/**
+	 * Attaches to the request the decision and the request metadata it was evaluated with, so a later evaluation in the same request reads the same headers, path values and time.
+	 * @param {TApiAuthorizationGuardRequest} request - HTTP request.
+	 * @param {IApiAuthorizationDecision<IApiBaseEntity, R>} decision - Decision of the evaluation.
+	 * @param {IApiAuthorizationRequestMetadata<IApiBaseEntity, EApiControllerGetListQueryPaginationMode>} requestMetadata - Frozen request metadata the decision was evaluated with.
+	 * @returns {void}
+	 * @template R - Result payload type
+	 */
+	private attachDecisionToRequest<R>(request: TApiAuthorizationGuardRequest, decision: IApiAuthorizationDecision<IApiBaseEntity, R>, requestMetadata: IApiAuthorizationRequestMetadata<IApiBaseEntity, EApiControllerGetListQueryPaginationMode>): void {
 		request.authorizationDecision = decision as IApiAuthorizationDecision<IApiBaseEntity, unknown>;
 		request[AUTHORIZATION_DECISION_METADATA_CONSTANT.REQUEST_KEY] = decision;
+		request[AUTHORIZATION_DECISION_METADATA_CONSTANT.REQUEST_METADATA_KEY] = requestMetadata;
 	}
 
 	/**
@@ -240,15 +249,27 @@ export class ApiAuthorizationGuard implements CanActivate {
 		return resolvedParameters as Partial<E>;
 	}
 
+	/**
+	 * Builds the request metadata the decision is evaluated with. The metadata, its headers and its path values are frozen, as they are copies the guard made; the body and the query stay the objects of the request, and `time` is a `Date`, which cannot be frozen: none of the three must be mutated.
+	 * @param {TApiAuthorizationGuardRequest} request - HTTP request.
+	 * @param {Partial<E> | undefined} parameters - Validated path values.
+	 * @param {IApiControllerIdentityPlan} [identityPlan] - Identity plan of a generated route.
+	 * @returns {IApiAuthorizationRequestMetadata<E, M>} The frozen request metadata.
+	 * @template E - Entity type
+	 * @template M - Pagination mode
+	 */
 	private resolveRequestMetadata<E extends IApiBaseEntity, M extends EApiControllerGetListQueryPaginationMode = EApiControllerGetListQueryPaginationMode.PAGE>(request: TApiAuthorizationGuardRequest, parameters: Partial<E> | undefined, identityPlan?: IApiControllerIdentityPlan): IApiAuthorizationRequestMetadata<E, M> {
-		return {
+		const headers: Record<string, string> | undefined = this.resolveHeaders(request.headers);
+		const serializedParameters: Record<string, string> | undefined = AuthorizationSerializeParameters(identityPlan ? this.resolveIdentityParameters<E>(parameters, identityPlan) : parameters);
+
+		return Object.freeze({
 			body: request.body as DeepPartial<E> | undefined,
-			headers: this.resolveHeaders(request.headers),
+			headers: headers ? Object.freeze(headers) : undefined,
 			ip: typeof request.ip === "string" ? request.ip : undefined,
-			parameters: AuthorizationSerializeParameters(identityPlan ? this.resolveIdentityParameters<E>(parameters, identityPlan) : parameters),
+			parameters: serializedParameters ? Object.freeze(serializedParameters) : undefined,
 			query: request.query as TApiControllerGetListQuery<E, M> | undefined,
 			time: new Date(),
-		};
+		});
 	}
 
 	private resolveRouteMetadata(context: ExecutionContext): IApiRouteMetadata<IApiBaseEntity> {

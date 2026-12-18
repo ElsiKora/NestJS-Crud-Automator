@@ -1195,6 +1195,24 @@ if (decision.effect !== EApiPolicyEffect.ALLOW) {
 }
 ```
 
+To evaluate a second action inside a request that `ApiAuthorizationGuard` already authorized, such as an audit or a step of a custom route, pass the request metadata the guard evaluated with. `AuthorizationRequestMetadataResolveFromRequest(request)` returns that exact object, next to the decision `AuthorizationDecisionResolveFromRequest(request)` returns, so the second evaluation reads the same headers, path values and `request.time`. The metadata, its `headers` and its `parameters` are frozen; `body` and `query` are the objects of the request, and `time` is a `Date`, which cannot be frozen: do not mutate any of the three, since a second evaluation reads what they hold then (`time.setTime(...)` moves `request.time`). It returns `undefined` when no guard ran on the request; nothing rebuilds it.
+
+```typescript filename="authorization/second-evaluation.ts" copy
+import { AuthorizationRequestMetadataResolveFromRequest, EApiAuthorizationMode } from "@elsikora/nestjs-crud-automator";
+
+const requestMetadata = AuthorizationRequestMetadataResolveFromRequest<ItemEntity>(request);
+
+if (requestMetadata) {
+	const auditDecision = await runtime.evaluate({
+		action: "item.audit",
+		authenticationRequest: request,
+		authorization: { defaultMode: EApiAuthorizationMode.HOOKS },
+		entity: ItemEntity,
+		requestMetadata,
+	});
+}
+```
+
 The simulator applies the same IAM rules as generated routes: pass `routeType` to select list, create, or row semantics, and pass `resource` to evaluate `resource.*` keys in memory instead of planning them into `decision.scope`.
 
 The simulator reads `resource.operator.id` from a nested `{ operator: { id } }`, as a list loads the relation; a flat `{ operatorId }` does not count. For an entity no DataSource holds, the simulator reads the portable dialect: a plain Allow allows, and a String equality, on a text, UUID or enum column alike, grants nothing, since the portable dialect cannot tell whether the database compares text with case.
