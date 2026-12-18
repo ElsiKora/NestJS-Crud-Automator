@@ -444,7 +444,7 @@ Do not put a raw `class-validator` `@ValidateNested()` without `@Type` on a plai
 
 ## Self-Listing Object DTOs
 
-Do not nest a decorator-less subclass of a self-listing `@ApiPropertyObject` DTO (a condition group whose conditions hold groups) as another DTO's property type without `@ApiExtraModels(Parent)` on the subclass: the parent leaves itself out of its own extra models, so the subclass's `$ref` to the parent dangles. As a route's body or response type the route registers the parent itself. Do not let two classes list each other in polymorphic properties, or a class list its own subclass: both fail at decoration, because Swagger would overflow the stack.
+Do not add `@ApiExtraModels(Parent)` to a decorator-less subclass of a self-listing `@ApiPropertyObject` DTO (a condition group whose conditions hold groups): the parent leaves itself out of its own extra models, and the route registers it wherever the subclass appears, as the `@ApiRouteCustom` body or response type, the `@ApiMethod` response type, or a property type at any depth below them. Only a route declared through Swagger decorators or handler parameters alone, as a plain `@Controller` route with `@Body()`, `@ApiBody` or `@ApiOkResponse({ type })`, needs `@ApiExtraModels(Parent)` on the handler, and so does an `@ApiMethod` route outside `@ApiController` whose nested property decorates late because its `entity` resolves only after its module has loaded. Do not let two classes list each other in polymorphic properties, or a class list its own subclass: both fail at decoration, because Swagger would overflow the stack.
 
 ## Discriminator Keep Option
 

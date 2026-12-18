@@ -4,7 +4,7 @@ import { ApiRouteGetSelfListingAncestors } from "@utility/api/route/get-self-lis
 import { GetRegisteredAutoDtoChildrenRecursive } from "@utility/register-auto-dto-child.utility";
 
 /**
- * Adds a DTO, all registered nested manual DTO children, and the parent classes of the DTO that list their own class (see `ApiRouteGetSelfListingAncestors`) to an accumulator.
+ * Adds a DTO, all registered nested manual DTO children, and the parent classes that list their own class of the DTO and of every class it reaches (see `ApiRouteGetSelfListingAncestors`) to an accumulator.
  * @param {Array<Type<unknown>>} target - DTO accumulator.
  * @param {Array<Type<unknown>> | Type<unknown>} dto - DTO or DTO list to add.
  * @returns {void}

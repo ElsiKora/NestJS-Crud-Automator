@@ -99,7 +99,7 @@ export function ApiMethod<E extends IApiBaseEntity>(options: IApiMethodPropertie
 	} else if (!Array.isArray(metadata.response?.type)) {
 		successType = metadata.response?.type;
 
-		// A subclass of a DTO that lists itself references that DTO's component, which only its parent's own exploration would register.
+		// A subclass of a DTO that lists itself references that DTO's component, which only its parent's own exploration would register, as the response type or nested at any depth below it.
 		const selfListingAncestors: Array<Type<unknown>> = ApiRouteGetSelfListingAncestors(successType);
 
 		if (selfListingAncestors.length > 0) {

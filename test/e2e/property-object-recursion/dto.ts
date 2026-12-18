@@ -40,3 +40,18 @@ export class E2eRecursionNodeDTO {
 	@ApiPropertyObject({ description: "children", discriminator: { mapping: { node: E2eRecursionNodeDTO }, propertyName: "kind" }, entity: E2eRecursionNodeDTO, isArray: true, isResponse: true, isUniqueItems: false, maxItems: 8, minItems: 0, type: [E2eRecursionNodeDTO] })
 	public children!: Array<E2eRecursionNodeDTO>;
 }
+
+// Two levels down: a holder nests this DTO, which nests the subclass as its single class.
+export class E2eRecursionSubHolderInnerDTO {
+	@ApiPropertyObject({ description: "group", entity: E2eRecursionSubHolderInnerDTO, shouldValidateNested: true, type: E2eRecursionSubGroupDTO })
+	public group!: E2eRecursionSubGroupDTO;
+}
+
+// Reaches the subclass only through properties: nested two levels deep and as an array item.
+export class E2eRecursionSubHolderDTO {
+	@ApiPropertyObject({ description: "groups", entity: E2eRecursionSubHolderDTO, isArray: true, isUniqueItems: false, maxItems: 8, minItems: 0, shouldValidateNested: true, type: E2eRecursionSubGroupDTO })
+	public groups!: Array<E2eRecursionSubGroupDTO>;
+
+	@ApiPropertyObject({ description: "inner", entity: E2eRecursionSubHolderDTO, shouldValidateNested: true, type: E2eRecursionSubHolderInnerDTO })
+	public inner!: E2eRecursionSubHolderInnerDTO;
+}

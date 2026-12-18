@@ -1,9 +1,9 @@
 import { Body, Controller, HttpCode, HttpStatus, Post, RequestMethod } from "@nestjs/common";
 import { DataSource, type Repository } from "typeorm";
 
-import { ApiController, ApiRouteCustom, ApiService, ApiServiceBase, EApiDtoType, EApiRouteType } from "../../../src/index";
+import { ApiController, ApiPropertyObject, ApiRouteCustom, ApiService, ApiServiceBase, EApiDtoType, EApiRouteType } from "../../../src/index";
 
-import { E2eRecursionConditionDTO, E2eRecursionGroupDTO, E2eRecursionNodeDTO, E2eRecursionSubGroupDTO } from "./dto";
+import { E2eRecursionConditionDTO, E2eRecursionGroupDTO, E2eRecursionNodeDTO, E2eRecursionSubGroupDTO, E2eRecursionSubHolderDTO } from "./dto";
 import { E2eRecursionRuleEntity } from "./entity";
 
 const DISABLED = { generation: { isEnabled: false } } as const;
@@ -19,6 +19,45 @@ export class E2eRecursionSubController {
 	@ApiRouteCustom<E2eRecursionRuleEntity>({ resource: { action: "recursion.subResponse", entity: E2eRecursionRuleEntity }, response: { status: HttpStatus.OK, type: E2eRecursionSubGroupDTO }, route: { method: RequestMethod.GET, path: "response", type: EApiRouteType.GET } })
 	public response(): void {}
 }
+
+// Each controller goes into a document of its own, where only properties of the holder reach the subclass.
+@ApiController<E2eRecursionRuleEntity>({ entity: E2eRecursionRuleEntity, path: "recursion-sub-property-body", routes: { [EApiRouteType.CREATE]: DISABLED, [EApiRouteType.DELETE]: DISABLED, [EApiRouteType.GET]: DISABLED, [EApiRouteType.GET_LIST]: DISABLED, [EApiRouteType.PARTIAL_UPDATE]: DISABLED, [EApiRouteType.UPDATE]: DISABLED } })
+export class E2eRecursionSubPropertyBodyController {
+	public service!: never;
+
+	@ApiRouteCustom<E2eRecursionRuleEntity>({ dto: { [EApiDtoType.BODY]: E2eRecursionSubHolderDTO }, resource: { action: "recursion.subPropertyBody", entity: E2eRecursionRuleEntity }, response: { status: HttpStatus.OK, type: E2eRecursionConditionDTO }, route: { method: RequestMethod.POST, path: "body", type: EApiRouteType.CREATE } })
+	public body(): void {}
+}
+
+@ApiController<E2eRecursionRuleEntity>({ entity: E2eRecursionRuleEntity, path: "recursion-sub-property-response", routes: { [EApiRouteType.CREATE]: DISABLED, [EApiRouteType.DELETE]: DISABLED, [EApiRouteType.GET]: DISABLED, [EApiRouteType.GET_LIST]: DISABLED, [EApiRouteType.PARTIAL_UPDATE]: DISABLED, [EApiRouteType.UPDATE]: DISABLED } })
+export class E2eRecursionSubPropertyResponseController {
+	public service!: never;
+
+	@ApiRouteCustom<E2eRecursionRuleEntity>({ resource: { action: "recursion.subPropertyResponse", entity: E2eRecursionRuleEntity }, response: { status: HttpStatus.OK, type: E2eRecursionSubHolderDTO }, route: { method: RequestMethod.GET, path: "response", type: EApiRouteType.GET } })
+	public response(): void {}
+}
+
+// Resolves only after the route below is decorated, as an entity from a circular import does, so the property decorates in a microtask after the route decorators have run.
+let deferredEntity: typeof E2eRecursionConditionDTO | undefined;
+
+// Declared next to its route so the module runner cannot settle the deferred decorator in between.
+export class E2eRecursionSubDeferredHolderDTO {
+	@ApiPropertyObject({ description: "group", entity: () => deferredEntity, shouldValidateNested: true, type: E2eRecursionSubGroupDTO })
+	public group!: E2eRecursionSubGroupDTO;
+}
+
+@ApiController<E2eRecursionRuleEntity>({ entity: E2eRecursionRuleEntity, path: "recursion-sub-deferred", routes: { [EApiRouteType.CREATE]: DISABLED, [EApiRouteType.DELETE]: DISABLED, [EApiRouteType.GET]: DISABLED, [EApiRouteType.GET_LIST]: DISABLED, [EApiRouteType.PARTIAL_UPDATE]: DISABLED, [EApiRouteType.UPDATE]: DISABLED } })
+export class E2eRecursionSubDeferredController {
+	public service!: never;
+
+	@ApiRouteCustom<E2eRecursionRuleEntity>({ dto: { [EApiDtoType.BODY]: E2eRecursionSubDeferredHolderDTO }, resource: { action: "recursion.subDeferredBody", entity: E2eRecursionRuleEntity }, response: { status: HttpStatus.OK, type: E2eRecursionConditionDTO }, route: { method: RequestMethod.POST, path: "body", type: EApiRouteType.CREATE } })
+	public body(): void {}
+
+	@ApiRouteCustom<E2eRecursionRuleEntity>({ resource: { action: "recursion.subDeferredResponse", entity: E2eRecursionRuleEntity }, response: { status: HttpStatus.OK, type: E2eRecursionSubDeferredHolderDTO }, route: { method: RequestMethod.GET, path: "response", type: EApiRouteType.GET } })
+	public response(): void {}
+}
+
+deferredEntity = E2eRecursionConditionDTO;
 
 @Controller("recursion-echo")
 export class E2eRecursionEchoController {

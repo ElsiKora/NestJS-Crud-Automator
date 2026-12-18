@@ -7,6 +7,7 @@ import { CONTROLLER_STARTUP_CHECK_METADATA_KEY } from "@constant/decorator/api/c
 import { ApiControllerFactory } from "@factory/api-controller.factory";
 import { ApiControllerApplyGuardResponses } from "@utility/api/controller/apply/guard-responses.utility";
 import { ApiControllerApplySecurableResponses } from "@utility/api/controller/apply/securable-responses.utility";
+import { ApiControllerApplySelfListingAncestors } from "@utility/api/controller/apply/self-listing-ancestors.utility";
 
 /**
  * Automatically generates CRUD endpoints for an entity.
@@ -39,6 +40,7 @@ export const ApiController =
 		factory.installBootstrapChecks();
 		ApiControllerApplySecurableResponses(target);
 		ApiControllerApplyGuardResponses(target);
+		ApiControllerApplySelfListingAncestors(target);
 
 		let isStartupChecked: boolean = false;
 
@@ -62,6 +64,8 @@ export const ApiController =
 					runStartupCheck();
 					// A guard decorator above this one writes to the class this decorator returns, so it only shows from here on, before Swagger reads the routes
 					ApiControllerApplyGuardResponses(new.target);
+					// A property decorator deferred until its entity resolves has run by now, so the routes see the classes it adds
+					ApiControllerApplySelfListingAncestors(new.target);
 				}
 			}
 		};
@@ -73,6 +77,7 @@ export const ApiController =
 			(controller: TApiControllerConstructor, isConstructedPerRequest: boolean): void => {
 				runStartupCheck();
 				ApiControllerApplyGuardResponses(controller);
+				ApiControllerApplySelfListingAncestors(controller);
 				isStartupChecked = isConstructedPerRequest;
 			},
 			target,
