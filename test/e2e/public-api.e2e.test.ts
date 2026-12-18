@@ -67,6 +67,7 @@ import {
 	ApiAuthorizationPolicyBase,
 	ApiPropertyCopy,
 	ApiPropertyDescribe,
+	ApiRouteValidateDiscriminatedBody,
 	ApiFunction,
 	ApiFunctionUpdate,
 	ApiService,
@@ -107,6 +108,8 @@ import {
 	GetDefaultStringFormatProperties,
 } from "../../src/index";
 import { BadRequestException } from "@nestjs/common";
+import { ApiProperty } from "@nestjs/swagger";
+import { IsEmail, IsOptional, IsString, IsUUID } from "class-validator";
 import { Entity, PrimaryGeneratedColumn } from "typeorm";
 import { describe, expect, it } from "vitest";
 
@@ -667,6 +670,43 @@ describe("public API exports (E2E)", () => {
 		} satisfies TApiServiceProperties<PublicApiUser>;
 
 		expect(typeof ApiService(service)).toBe("function");
+	});
+
+	it("exports the discriminated body validation the custom route runs, from built dist", async (): Promise<void> => {
+		class PublicApiCommandEmailDto {
+			@ApiProperty()
+			@IsString()
+			public channel!: string;
+
+			@IsEmail()
+			public email!: string;
+
+			@IsOptional()
+			@IsUUID()
+			public ownerId?: string;
+		}
+
+		const config = {
+			discriminator: { mapping: { email: PublicApiCommandEmailDto }, propertyName: "channel" },
+			type: [PublicApiCommandEmailDto],
+		} satisfies TApiRouteDiscriminatedDtoProperties;
+		const builtPackageEntryPath: string = "../../dist/index.js";
+
+		expect(await ApiRouteValidateDiscriminatedBody(config, { channel: "email", email: "user@example.com" }, "Public API command")).toBeInstanceOf(PublicApiCommandEmailDto);
+
+		for (const built of [await import(builtPackageEntryPath), createRequire(import.meta.url)(builtPackageEntryPath)] as Array<{
+			ApiRequestValidationException: new (...arguments_: Array<never>) => Error;
+			ApiRouteValidateDiscriminatedBody: typeof ApiRouteValidateDiscriminatedBody;
+		}>) {
+			const instance: object = await built.ApiRouteValidateDiscriminatedBody(config, { channel: "email", email: "user@example.com" }, "Public API command");
+			const unknownError: unknown = await built.ApiRouteValidateDiscriminatedBody(config, { channel: "fax" }, "Public API command").catch((error: unknown): unknown => error);
+			const uuidError: unknown = await built.ApiRouteValidateDiscriminatedBody(config, { channel: "email", email: "user@example.com", ownerId: "3F2504E0-4F89-41D3-9A0C-0305E82C3301" }, "Public API command").catch((error: unknown): unknown => error);
+
+			expect(instance).toBeInstanceOf(PublicApiCommandEmailDto);
+			expect(unknownError).toBeInstanceOf(BadRequestException);
+			expect((unknownError as BadRequestException).getResponse()).toEqual({ error: "Bad Request", message: ["channel has invalid discriminator value. must be one of: 'email'"], statusCode: 400 });
+			expect(uuidError).toBeInstanceOf(built.ApiRequestValidationException);
+		}
 	});
 
 	it("exports the copy source metadata key and its value type, and keeps the other PARAMETERS DTO keys private, from built dist", async (): Promise<void> => {

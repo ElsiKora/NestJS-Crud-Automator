@@ -26,8 +26,6 @@ import type { TApiRouteDiscriminatedDtoProperties } from "@type/decorator/api/ro
 import type { TApiControllerTransformDataObjectToTransform } from "@type/utility";
 import type { TApiControllerTransformDataTargets } from "@type/utility/api/controller/transform-data/targets.type";
 import type { TTypeOrmColumnMetadata } from "@type/utility/typeorm";
-import type { ClassConstructor } from "class-transformer";
-import type { ValidationError } from "class-validator";
 import type { DeepPartial, EntityManager, EntityMetadata, FindOptionsOrder, FindOptionsSelect, FindOptionsWhere, ObjectLiteral, RelationMetadata } from "typeorm";
 
 import { ApiControllerGeneratedCreateIdentityContract, ApiControllerGeneratedCreateTemporalKeyContract, ApiControllerGeneratedInsertedKeyStorage, ApiControllerGeneratedReadScopeStorage, ApiControllerGeneratedSecuritySnapshot, ApiControllerGeneratedWrittenPropertiesStorage } from "@class/api/controller/generated";
@@ -38,7 +36,6 @@ import { ApiControllerGetListQueryRuntime } from "@class/api/controller/get-list
 import { ApiFunctionContextStorage } from "@class/api/function/context-storage.class";
 import { ApiFunctionPrincipalStorage } from "@class/api/function/principal-storage.class";
 import { ApiFunctionTransactionRuntime } from "@class/api/function/transaction/runtime.class";
-import { ApiRequestValidationException } from "@class/api/request-validation-exception.class";
 import { ApiServiceBase } from "@class/api/service-base.class";
 import { ApiSubscriberExecutor } from "@class/api/subscriber/executor.class";
 import { ClassTransformerFreeFormValue } from "@class/class-transformer-free-form-value.class";
@@ -70,9 +67,8 @@ import { ApiControllerRejectToManyUpdateKeys } from "@utility/api/controller/rej
 import { ApiControllerSerializeRouteResponse } from "@utility/api/controller/serialize-route-response.utility";
 import { ApiControllerTransformData, ApiControllerTransformRouteData } from "@utility/api/controller/transform-data.utility";
 import { ApiControllerValidateRequest } from "@utility/api/controller/validate-request.utility";
-import { ApiRouteProjectRelationResponse, ApiRouteValidationFlattenErrors } from "@utility/api/route";
-import { ApiRouteCreateDiscriminatedDtoValidationFailure, ApiRouteIsDiscriminatedDtoProperties, ApiRoutePrepareDiscriminatedDtoPayload, ApiRouteResolveDiscriminatedDto, ApiRouteValidateDiscriminatedDtoProperties } from "@utility/api/route/discriminator";
-import { ApiRouteGetNonCanonicalUuidFailures } from "@utility/api/route/get-non-canonical-uuid-failures.utility";
+import { ApiRouteProjectRelationResponse } from "@utility/api/route";
+import { ApiRouteIsDiscriminatedDtoProperties, ApiRouteValidateDiscriminatedBody } from "@utility/api/route/discriminator";
 import { ApiRouteResponseIsListEnvelope } from "@utility/api/route/response/is-list-envelope.utility";
 import { ApiRouteSerializeResponse } from "@utility/api/route/response/serialize.utility";
 import { AuthorizationDecisionApplyResult, AuthorizationDecisionAttachResource, AuthorizationDecisionResolveFromRequest } from "@utility/authorization/decision";
@@ -84,8 +80,7 @@ import { DatabaseTypeOrmGetViolatedForeignKeyColumn } from "@utility/database/ty
 import { DatabaseTypeOrmIsRepository } from "@utility/database/typeorm/is/repository.utility";
 import { ErrorException } from "@utility/error/exception.utility";
 import { LoggerUtility } from "@utility/logger.utility";
-import { plainToInstance } from "class-transformer";
-import { getMetadataStorage, validate } from "class-validator";
+import { getMetadataStorage } from "class-validator";
 import { Repository } from "typeorm";
 
 // A filter value key names its path before "[value]" or "[values]", as the query carries it.
@@ -448,34 +443,7 @@ export class ApiRouteRuntime {
 			return;
 		}
 
-		ApiRouteValidateDiscriminatedDtoProperties(bodyDto, "ApiRouteCustom body");
-
-		let selectedDto: Type<unknown> | undefined;
-		let transformedBody: unknown;
-		let validationErrors: Array<ValidationError> = [];
-
-		try {
-			selectedDto = ApiRouteResolveDiscriminatedDto(bodyDto, request.body, "ApiRouteCustom body");
-		} catch {
-			validationErrors = [ApiRouteCreateDiscriminatedDtoValidationFailure(bodyDto, request.body)];
-		}
-
-		if (selectedDto) {
-			const uuidFailures: Array<ValidationError> = ApiRouteGetNonCanonicalUuidFailures(selectedDto, request.body, "");
-
-			if (uuidFailures.length > 0) {
-				throw new ApiRequestValidationException(uuidFailures);
-			}
-
-			transformedBody = plainToInstance(selectedDto as ClassConstructor<unknown>, ApiRoutePrepareDiscriminatedDtoPayload(bodyDto, request.body), bodyDto.transformOptions);
-			validationErrors = await validate(transformedBody as object, bodyDto.validatorOptions);
-		}
-
-		if (validationErrors.length > 0) {
-			throw bodyDto.exceptionFactory ? await bodyDto.exceptionFactory(validationErrors) : new BadRequestException(ApiRouteValidationFlattenErrors(validationErrors));
-		}
-
-		request.body = transformedBody as Partial<E>;
+		request.body = await ApiRouteValidateDiscriminatedBody(bodyDto, request.body, "ApiRouteCustom body");
 	}
 
 	private static async executeGeneratedErrorSubscribers<E extends IApiBaseEntity, R extends EApiRouteType>(

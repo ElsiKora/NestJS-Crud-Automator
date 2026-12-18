@@ -439,6 +439,14 @@ Determines whether a GET_LIST filter path names a described column whose value t
 
 **Internal Use:** Used for list filter configuration.
 
+## Route Request Utilities
+
+### ApiRouteValidateDiscriminatedBody
+
+`ApiRouteValidateDiscriminatedBody<T extends object = object>(config, payload, context): Promise<T>` validates a payload against a discriminated body config (`TApiRouteDiscriminatedDtoProperties`) and resolves to the instance of the variant it selects. An `@ApiRouteCustom` route with a discriminated body runs this same function, so a payload validated outside HTTP, such as a realtime socket command, passes the same steps in the same order: config check, discriminator resolution (or one synthetic `mustMatchDiscriminatorMapping` failure without `value`), refusal of a UUID or signed 64-bit value that is not canonical with `ApiRequestValidationException`, removal of the discriminator when `shouldKeepDiscriminatorProperty` is `false`, `plainToInstance` with `transformOptions`, `validate` with `validatorOptions`, and finally the `exceptionFactory` result or a `BadRequestException` with the flattened messages. `context` names the payload in a config error, which stays a server-side error. An error a transformer throws propagates unchanged.
+
+**Location:** `src/utility/api/route/discriminator/validate-body.utility.ts`
+
 ## Route Response Utilities
 
 ### ApiRouteSerializeResponse

@@ -189,6 +189,14 @@ dto: {
 },
 ```
 
+To validate the same body outside HTTP, such as a realtime socket command, call `ApiRouteValidateDiscriminatedBody(config, payload, context)` from the package root with the same config object. The route runs this function itself, so the steps, their order and the errors are the same: the config is checked (a server-side error naming `context`), the variant is resolved or the synthetic `mustMatchDiscriminatorMapping` failure is raised, a UUID or signed 64-bit value that is not canonical throws `ApiRequestValidationException`, the discriminator is removed when the config asks, the payload is transformed and validated, and a failure throws the `exceptionFactory` result or the default `BadRequestException`. It resolves to the validated variant instance, typed as the union of variant DTOs you name as its type argument (`object` without one; the type argument is not checked against the config).
+
+```typescript
+import { ApiRouteValidateDiscriminatedBody } from "@elsikora/nestjs-crud-automator";
+
+const command: EmailRegistrationBodyDto | UsernameRegistrationBodyDto = await ApiRouteValidateDiscriminatedBody<EmailRegistrationBodyDto | UsernameRegistrationBodyDto>(REGISTRATION_BODY, payload, "Registration socket command");
+```
+
 For responses, Swagger emits `oneOf` with an OpenAPI discriminator. When serialization is enabled, Crud Automator selects the response DTO from the returned value's discriminator, then applies the same `excludeExtraneousValues` response serialization used by single DTO responses. Returning a value without a valid discriminator is treated as a route contract error.
 
 Single DTO configs remain unchanged: `dto.body: SomeDto`, `response.type: SomeDto`, and `response.type: undefined` keep their existing behavior. Generated CRUD routes are not changed by root-level custom route discriminators.

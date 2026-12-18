@@ -4,4 +4,5 @@ export { ApiRouteIsDiscriminatedDtoProperties } from "./is-dto-properties.utilit
 export { ApiRoutePrepareDiscriminatedDtoPayload } from "./prepare-payload.utility";
 export { ApiRouteResolveDiscriminatedDto } from "./resolve-dto.utility";
 export { ApiRouteValidateDiscriminatedBodyProperties } from "./validate-body-properties.utility";
+export { ApiRouteValidateDiscriminatedBody } from "./validate-body.utility";
 export { ApiRouteValidateDiscriminatedDtoProperties } from "./validate-dto-properties.utility";
