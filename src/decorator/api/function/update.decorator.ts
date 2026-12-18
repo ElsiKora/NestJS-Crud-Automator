@@ -16,6 +16,7 @@ import { ApiControllerGeneratedReadScopeStorage } from "@class/api/controller/ge
 import { ApiControllerGeneratedScopeWhereContract } from "@class/api/controller/generated/scope-where-contract.class";
 import { ApiControllerGeneratedSecuritySnapshot } from "@class/api/controller/generated/security-snapshot.class";
 import { ApiFunctionContextStorage } from "@class/api/function/context-storage.class";
+import { ApiFunctionKeyPageLoader } from "@class/api/function/key-page-loader.class";
 import { ApiFunctionPrincipalStorage } from "@class/api/function/principal-storage.class";
 import { ApiFunctionWriteCondition } from "@class/api/function/write-condition.class";
 import { ApiSubscriberExecutor } from "@class/api/subscriber/executor.class";
@@ -43,6 +44,8 @@ import { LoggerUtility } from "@utility/logger.utility";
 import { InstanceChecker, IsNull } from "typeorm";
 
 const PATCH_RELATION_COMPOSITE_CLEAR_REJECTION_REASON: string = "a relation over several join columns cannot be cleared by PATCH";
+// The find options that load relations or order rows through them. PATCH's own read finds one row by its key, so it leaves them out, and the reread after the write keeps them.
+const PATCH_KEY_READ_OMITTED_OPTIONS: ReadonlySet<string> = new Set<string>(["join", "loadRelationIds", "order", "relationLoadStrategy", "relations"]);
 const PATCH_RELATION_CONFLICT_REJECTION_REASON: string = "relation must name the same value as the entity's own column";
 
 /**
@@ -270,20 +273,25 @@ function createPatchParameterException(propertyName: string, reason: string): Ba
 }
 
 /**
- * Captures the one protected GET selection used by a PATCH executor.
+ * Captures the one protected GET selection used by a PATCH executor, and answers the options PATCH's own read of the row runs with: the effective ones without a relation load and without an order.
+ * The read only finds one row by its key and reads its columns, so it loads no eager relation, no requested relation, no relation id and no join, and orders nothing; the reread after the write keeps the captured options, relation loads and order included.
  * @template E Entity type.
  * @param {Repository<E>} repository - Native metadata owner.
  * @param {TApiFunctionUpdateCriteria<E>} identity - Immutable original primary tuple.
  * @param {Array<NonNullable<IApiFunctionUpdateExecutorProperties<E>["patch"]>>} captures - This invocation's private capture slot.
- * @returns {(properties: TApiFunctionGetProperties<E>) => void} Once-only effective read observer.
+ * @returns {(properties: TApiFunctionGetProperties<E>) => TApiFunctionGetProperties<E>} Once-only effective read observer.
  */
-function createPatchReadCapture<E extends IApiBaseEntity>(repository: Repository<E>, identity: TApiFunctionUpdateCriteria<E>, captures: Array<NonNullable<IApiFunctionUpdateExecutorProperties<E>["patch"]>>): (properties: TApiFunctionGetProperties<E>) => void {
-	return (properties: TApiFunctionGetProperties<E>): void => {
+function createPatchReadCapture<E extends IApiBaseEntity>(repository: Repository<E>, identity: TApiFunctionUpdateCriteria<E>, captures: Array<NonNullable<IApiFunctionUpdateExecutorProperties<E>["patch"]>>): (properties: TApiFunctionGetProperties<E>) => TApiFunctionGetProperties<E> {
+	return (properties: TApiFunctionGetProperties<E>): TApiFunctionGetProperties<E> => {
 		if (captures.length > 0) throw new BadRequestException("PATCH read properties must be captured exactly once");
 		const selectedColumns: ReadonlySet<string> = readPatchSelectedColumns(repository, properties);
 
 		if (!isDeepStrictEqual(readPatchIdentity(repository, properties.where), identity)) throw new BadRequestException("PATCH read scope changed its primary identity");
 		captures.push({ identity, readProperties: ApiControllerGeneratedSecuritySnapshot.detach(properties), selectedColumns });
+		const flatEntries: Array<[string, unknown]> = Object.entries(properties).filter(([key]: [string, unknown]): boolean => !PATCH_KEY_READ_OMITTED_OPTIONS.has(key));
+
+		// eslint-disable-next-line @elsikora/typescript/naming-convention -- TypeORM owns this fixed FindOneOptions field.
+		return { ...(Object.fromEntries(flatEntries) as TApiFunctionGetProperties<E>), loadEagerRelations: false };
 	};
 }
 
@@ -295,10 +303,10 @@ function createPatchReadCapture<E extends IApiBaseEntity>(repository: Repository
  * @param {(properties: TApiFunctionGetProperties<E>) => Promise<E>} getFunction - Decorated GET implementation
  * @param {TApiFunctionUpdateCriteria<E>} criteria - Update criteria passed to the generated service function
  * @param {TApiAuthorizationScopeWhere<E>} [mandatoryWhere] - Generated route scope that the internal GET must preserve
- * @param {(properties: TApiFunctionGetProperties<E>) => void} [capture] - PATCH-only capture of the effective protected read
+ * @param {(properties: TApiFunctionGetProperties<E>) => TApiFunctionGetProperties<E>} [capture] - PATCH-only capture of the effective protected read, which answers the options the read runs with
  * @returns {Promise<E>} The entity loaded within the generated route scope
  */
-async function executeProtectedGet<E extends IApiBaseEntity>(service: { repository: Repository<E> }, getFunction: (this: { repository: Repository<E> }, properties: TApiFunctionGetProperties<E>) => Promise<E>, criteria: TApiFunctionUpdateCriteria<E>, mandatoryWhere?: TApiAuthorizationScopeWhere<E>, capture?: (properties: TApiFunctionGetProperties<E>) => void): Promise<E> {
+async function executeProtectedGet<E extends IApiBaseEntity>(service: { repository: Repository<E> }, getFunction: (this: { repository: Repository<E> }, properties: TApiFunctionGetProperties<E>) => Promise<E>, criteria: TApiFunctionUpdateCriteria<E>, mandatoryWhere?: TApiAuthorizationScopeWhere<E>, capture?: (properties: TApiFunctionGetProperties<E>) => TApiFunctionGetProperties<E>): Promise<E> {
 	const getProperties: TApiFunctionGetProperties<E> = { where: criteria };
 
 	return mandatoryWhere ? await ApiControllerGeneratedReadScopeStorage.runWriteHydration(getProperties, mandatoryWhere, async (): Promise<E> => await Reflect.apply(getFunction, service, [getProperties]), capture) : await Reflect.apply(getFunction, service, [getProperties]);
@@ -346,16 +354,18 @@ async function executor<E extends IApiBaseEntity>(options: IApiFunctionUpdateExe
 				if (updateResult.affected !== 1) throw new InternalServerErrorException("PATCH must affect exactly one row");
 			}
 
+			// The reread answers the row as the effective GET options load it, eager and requested relations included, as GET reads it.
 			const reloadProperties: TApiFunctionGetProperties<E> = {
 				...patch.readProperties,
 				// eslint-disable-next-line @elsikora/typescript/naming-convention -- TypeORM owns this fixed FindOneOptions field.
 				cache: false,
-				// eslint-disable-next-line @elsikora/typescript/naming-convention -- TypeORM owns this fixed FindOneOptions field.
-				loadEagerRelations: false,
 				where: hasValues ? patch.identity : where,
 			};
 			DatabaseTypeOrmAssertRequiredWhere(reloadProperties.where);
-			result = await repository.findOneOrFail(reloadProperties);
+			const reloaded: E | null = await ApiFunctionKeyPageLoader.findOne(repository, reloadProperties);
+
+			if (!reloaded) throw new NotFoundException(ErrorString({ entity, type: EErrorStringAction.NOT_FOUND }));
+			result = reloaded;
 		} else {
 			const ownedRelations: ReadonlyArray<RelationMetadata> = readOwnedToOneRelations(repository);
 			const updatedProperties: Partial<E> = {};
@@ -782,7 +792,7 @@ function readPatchLiteral(value: unknown): unknown {
 }
 
 /**
- * Reads the actual GET projection and admits only flat native hydration.
+ * Reads the actual GET projection and admits only direct columns. Relation loads are no concern here: PATCH's own read of the row leaves them out.
  * @template E Entity type.
  * @param {Repository<E>} repository - Native repository metadata owner.
  * @param {TApiFunctionGetProperties<E>} properties - Captured effective GET options.
@@ -792,7 +802,7 @@ function readPatchSelectedColumns<E extends IApiBaseEntity>(repository: Reposito
 	assertPatchDataGraph(properties, true);
 	const metadata: EntityMetadata = repository.metadata;
 
-	if (properties.lock || Object.getOwnPropertyDescriptor(properties, "join")?.value || properties.loadRelationIds || (properties.relations && Object.keys(properties.relations).length > 0) || metadata.relations.some((relation: RelationMetadata): boolean => relation.isLazy || (relation.isEager && properties.loadEagerRelations !== false))) throw new BadRequestException("PATCH requires flat hydration without relation loads or initial row locks");
+	if (properties.lock) throw new BadRequestException("PATCH requires a read without an initial row lock");
 	const columns: Array<TTypeOrmColumnMetadata> = metadata.columns.filter((column: TTypeOrmColumnMetadata): boolean => !column.embeddedMetadata && !column.isVirtual && !column.isVirtualProperty && column.propertyPath === column.propertyName);
 	const selected: Set<string> = new Set<string>();
 	const selection: unknown = properties.select;

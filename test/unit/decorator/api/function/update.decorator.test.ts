@@ -576,13 +576,15 @@ function createPatchFixture() {
 		target: UpdateEntity,
 	};
 	const execute = vi.fn(async (): Promise<{ affected: number | undefined }> => ({ affected: 1 }));
+	const hydrate = vi.fn(async (_properties: FindOneOptions<UpdateEntity>): Promise<null | Partial<UpdateEntity>> => ({ count: 1, id: "id-1", name: "old", status: "INACTIVE" }));
+	const reread = vi.fn(async (_properties: FindOneOptions<UpdateEntity>): Promise<null | Partial<UpdateEntity>> => ({ count: 1, id: "id-1", name: "new", status: "ACTIVE" }));
 	const builder = { execute, set: vi.fn(), update: vi.fn(), where: vi.fn() };
 	for (const method of ["set", "update", "where"] as const) builder[method].mockReturnValue(builder);
 	const repository = {
 		createQueryBuilder: vi.fn(() => builder),
 		find: vi.fn(async (_properties: FindOneOptions<UpdateEntity>): Promise<Array<{ id: string }>> => [{ id: "id-1" }]),
-		findOne: vi.fn(async (_properties: FindOneOptions<UpdateEntity>) => ({ count: 1, id: "id-1", name: "old", status: "INACTIVE" })),
-		findOneOrFail: vi.fn(async (_properties: FindOneOptions<UpdateEntity>) => ({ count: 1, id: "id-1", name: "new", status: "ACTIVE" })),
+		// PATCH's own read of the row loads no eager relation; the reread after the write loads what the effective GET options name.
+		findOne: vi.fn(async (properties: FindOneOptions<UpdateEntity>) => (properties.loadEagerRelations === false ? await hydrate(properties) : await reread(properties))),
 		manager: { dataSource: { options: { type: "postgres" } } },
 		metadata,
 		save: vi.fn(),
@@ -594,7 +596,7 @@ function createPatchFixture() {
 	const after = vi.spyOn(ApiSubscriberExecutor, "executeFunctionSubscribers").mockResolvedValue(undefined);
 	const error = vi.spyOn(ApiSubscriberExecutor, "executeFunctionErrorSubscribers").mockResolvedValue(undefined);
 	const service = buildUpdateService(baseRepository, EApiFunctionTransactionMode.REQUIRED, EApiFunctionUpdatePersistenceMode.PATCH);
-	return { after, baseRepository, before, builder, columns, error, execute, manager, metadata, repository, service, transaction };
+	return { after, baseRepository, before, builder, columns, error, execute, hydrate, manager, metadata, repository, reread, service, transaction };
 }
 
 describe("ApiFunctionUpdate explicit PATCH persistence", () => {
@@ -608,7 +610,9 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 		expect(fixture.builder.set).toHaveBeenCalledExactlyOnceWith({ count: 1, description: null });
 		expect(fixture.repository.save).not.toHaveBeenCalled();
 		expect(result.status).toBe("ACTIVE");
-		expect(fixture.repository.findOneOrFail).toHaveBeenCalledWith(expect.objectContaining({ cache: false, loadEagerRelations: false, where: { id: "id-1" } }));
+		expect(fixture.hydrate).toHaveBeenCalledWith(expect.objectContaining({ loadEagerRelations: false }));
+		expect(fixture.reread).toHaveBeenCalledWith(expect.objectContaining({ cache: false, where: { id: "id-1" } }));
+		expect(fixture.reread.mock.calls[0]?.[0]).not.toHaveProperty("loadEagerRelations");
 		expect(fixture.transaction.dataSource.createQueryRunner).toHaveBeenCalledOnce();
 		expect(fixture.transaction.queryRunner.commitTransaction).toHaveBeenCalledOnce();
 		const context = fixture.before.mock.calls.find((call) => call[2] === EApiFunctionType.UPDATE)?.[3] as TApiSubscriberFunctionBeforeUpdateContext<UpdateEntity>;
@@ -620,14 +624,14 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 	it("pins original criteria rather than a load-hook primary presentation or later caller mutation", async () => {
 		const fixture = createPatchFixture();
 		const criteria = { id: "id-1" };
-		fixture.repository.findOne.mockResolvedValue({ count: 1, id: "presentation-id", name: "old", status: "INACTIVE" });
+		fixture.hydrate.mockResolvedValue({ count: 1, id: "presentation-id", name: "old", status: "INACTIVE" });
 		fixture.before.mockImplementation(async (_constructor, _entity, functionType) => {
 			if (functionType === EApiFunctionType.UPDATE) criteria.id = "other-row";
 			return undefined;
 		});
 		await fixture.service.update(criteria, { name: "new" });
 		expect(fixture.builder.where).toHaveBeenCalledWith({ id: Equal("id-1") });
-		expect(fixture.repository.findOneOrFail.mock.calls[0]?.[0].where).toEqual({ id: "id-1" });
+		expect(fixture.reread.mock.calls[0]?.[0].where).toEqual({ id: "id-1" });
 	});
 
 	it("keeps the actual selected columns and narrowed scope after GET AFTER mutates its options alias", async () => {
@@ -643,8 +647,8 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 		});
 		await fixture.service.update({ id: "id-1" }, { name: "new" });
 		expect(fixture.builder.where).toHaveBeenCalledWith({ id: Equal("id-1"), tenantId: Equal("tenant-a") });
-		expect(fixture.repository.findOneOrFail.mock.calls[0]?.[0].select).toEqual({ id: true, name: true });
-		expect(fixture.repository.findOneOrFail.mock.calls[0]?.[0].where).toEqual({ id: "id-1" });
+		expect(fixture.reread.mock.calls[0]?.[0].select).toEqual({ id: true, name: true });
+		expect(fixture.reread.mock.calls[0]?.[0].where).toEqual({ id: "id-1" });
 	});
 
 	it("accepts a common complete equality in native AND and OR scope branches without losing conjuncts", async () => {
@@ -659,7 +663,7 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 		expect(where[0].id.type).toBe("and");
 		expect(where[0].tenantId).toEqual(Equal("a"));
 		expect(where[1].tenantId).toEqual(Equal("b"));
-		expect(fixture.repository.findOneOrFail.mock.calls[0]?.[0].where).toEqual({ id: "id-1" });
+		expect(fixture.reread.mock.calls[0]?.[0].where).toEqual({ id: "id-1" });
 	});
 
 	it.each([{}, { id: In(["id-1"]) }, [{ id: "id-1" }, { id: "id-2" }]])("rejects missing, broad or divergent primary equality before GET for %j", async (criteria) => {
@@ -688,7 +692,7 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 		const fixture = createPatchFixture();
 		await fixture.service.update([{ id: In([]) }, { id: "id-1", tenantId: "b" }] as never, { name: "new" });
 		expect(fixture.builder.set).toHaveBeenCalledExactlyOnceWith({ name: "new" });
-		expect(fixture.repository.findOneOrFail.mock.calls[0]?.[0].where).toEqual({ id: "id-1" });
+		expect(fixture.reread.mock.calls[0]?.[0].where).toEqual({ id: "id-1" });
 	});
 
 	it.each([{ operator: null }, { operator: null, operatorId: null }, { operatorId: null }])("writes a null single-column relation as its join column set to null: %j", async (patch) => {
@@ -741,7 +745,7 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 		fixture.before.mockImplementation(async (_constructor, _entity, functionType) => (functionType === EApiFunctionType.UPDATE ? ({} as never) : undefined));
 		await fixture.service.update({ id: "id-1" }, { sourceLanguage: "en" } as never);
 		expect(fixture.repository.createQueryBuilder).not.toHaveBeenCalled();
-		expect(fixture.repository.findOneOrFail).toHaveBeenCalledOnce();
+		expect(fixture.reread).toHaveBeenCalledOnce();
 	});
 
 	it("refuses a member no BEFORE subscriber takes out that is no column, after the subscribers, through the AFTER_ERROR subscribers", async () => {
@@ -786,7 +790,7 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 		expect(fixture.error.mock.calls.map((call) => [call[2], call[3]])).toEqual([[EApiFunctionType.UPDATE, EApiSubscriberOnType.AFTER_ERROR]]);
 		expect(fixture.repository.createQueryBuilder).not.toHaveBeenCalled();
 		expect(fixture.execute).not.toHaveBeenCalled();
-		expect(fixture.repository.findOneOrFail).not.toHaveBeenCalled();
+		expect(fixture.reread).not.toHaveBeenCalled();
 		expect(fixture.after.mock.calls.some((call) => call[2] === EApiFunctionType.UPDATE)).toBe(false);
 	});
 
@@ -814,7 +818,7 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 		fixture.metadata.primaryColumns.push(tenant);
 		await expect(fixture.service.update({ id: "id-1" }, { name: "new" })).rejects.toMatchObject({ status: 400 });
 		await fixture.service.update({ id: "id-1", tenantId: "a" }, { name: "new" });
-		expect(fixture.repository.findOneOrFail.mock.calls[0]?.[0].where).toEqual({ id: "id-1", tenantId: "a" });
+		expect(fixture.reread.mock.calls[0]?.[0].where).toEqual({ id: "id-1", tenantId: "a" });
 	});
 
 	it.each([[], {}, { id: false }, { name: true }, null, { id: true, metadata: { label: true } }])("rejects projection fallback or incomplete/nonflat projection %j before query", async (select) => {
@@ -838,6 +842,44 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 		expect(fixture.execute).not.toHaveBeenCalled();
 	});
 
+	it.each([
+		["an eager relation", { isEager: true }],
+		["a lazy relation", { isLazy: true }],
+	])("reads the row of an entity with %s without loading it, and leaves its loading to the reread", async (_label: string, kind: { isEager?: boolean; isLazy?: boolean }) => {
+		const fixture = createPatchFixture();
+		Object.assign(fixture.metadata.relations[0]!, kind);
+		await fixture.service.update({ id: "id-1" }, { name: "new" });
+		expect(fixture.hydrate).toHaveBeenCalledOnce();
+		expect(fixture.builder.set).toHaveBeenCalledExactlyOnceWith({ name: "new" });
+		expect(fixture.reread).toHaveBeenCalledOnce();
+		expect(fixture.reread.mock.calls[0]?.[0]).not.toHaveProperty("loadEagerRelations");
+	});
+
+	it("leaves the relation loads a GET subscriber asks for out of the read of the row and keeps them on the reread", async () => {
+		const fixture = createPatchFixture();
+		const loads = { join: { alias: "item", leftJoinAndSelect: { operator: "item.operator" } }, loadEagerRelations: true, loadRelationIds: { relations: ["operator"] }, order: { operator: { name: "ASC" } }, relationLoadStrategy: "query", relations: { operator: true } };
+		fixture.before.mockImplementation(async (_constructor, _entity, functionType) => (functionType === EApiFunctionType.GET ? (loads as never) : undefined));
+		await fixture.service.update({ id: "id-1" }, { name: "new" });
+		const hydration = fixture.hydrate.mock.calls[0]?.[0] as Record<string, unknown>;
+		expect(hydration.loadEagerRelations).toBe(false);
+		for (const key of ["join", "loadRelationIds", "order", "relationLoadStrategy", "relations"]) expect(hydration).not.toHaveProperty(key);
+		expect(fixture.reread.mock.calls[0]?.[0]).toMatchObject({ ...loads, cache: false, where: { id: "id-1" } });
+	});
+
+	it("still refuses an initial row lock a GET subscriber asks for, without a read", async () => {
+		const fixture = createPatchFixture();
+		fixture.before.mockImplementation(async (_constructor, _entity, functionType) => (functionType === EApiFunctionType.GET ? ({ lock: { mode: "pessimistic_write" } } as never) : undefined));
+		await expect(fixture.service.update({ id: "id-1" }, { name: "new" })).rejects.toBeDefined();
+		expect(fixture.repository.findOne).not.toHaveBeenCalled();
+		expect(fixture.execute).not.toHaveBeenCalled();
+	});
+
+	it("answers 404 when the reread finds no row", async () => {
+		const fixture = createPatchFixture();
+		fixture.reread.mockResolvedValue(null);
+		await expect(fixture.service.update({ id: "id-1" }, { name: "new" })).rejects.toMatchObject({ status: 404 });
+	});
+
 	it("rejects default embedded hydration but accepts an explicit direct projection", async () => {
 		const fixture = createPatchFixture();
 		fixture.columns.push({ ...fixture.columns[1]!, embeddedMetadata: {}, propertyName: "label", propertyPath: "nested.label" });
@@ -846,7 +888,7 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 		fixture.before.mockImplementation(async (_constructor, _entity, functionType) => (functionType === EApiFunctionType.GET ? { select: { id: true, name: true } } : undefined));
 		await fixture.service.update({ id: "id-1" }, { name: "new" });
 		expect(fixture.builder.set).toHaveBeenCalledExactlyOnceWith({ name: "new" });
-		expect(fixture.repository.findOneOrFail.mock.calls[0]?.[0].select).toEqual({ id: true, name: true });
+		expect(fixture.reread.mock.calls[0]?.[0].select).toEqual({ id: true, name: true });
 	});
 
 	it.each(["id", "secret", "createdAt", "updatedAt", "version", "deletedAt", "generated", "readOnly", "unknown", "relation"])("rejects unselected, managed, primary or unknown supplied field %s", async (key) => {
@@ -883,7 +925,7 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 		const fixture = createPatchFixture();
 		fixture.execute.mockResolvedValue({ affected });
 		await expect(fixture.service.update({ id: "id-1" }, { name: "new" })).rejects.toMatchObject({ status: affected === 0 ? 404 : 500 });
-		expect(fixture.repository.findOneOrFail).not.toHaveBeenCalled();
+		expect(fixture.reread).not.toHaveBeenCalled();
 		expect(fixture.after.mock.calls.some((call) => call[2] === EApiFunctionType.UPDATE)).toBe(false);
 		expect(fixture.transaction.queryRunner.rollbackTransaction).toHaveBeenCalledOnce();
 	});
@@ -893,7 +935,7 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 		fixture.metadata.deleteDateColumn = fixture.columns.find((column) => column.propertyName === "deletedAt");
 		await fixture.service.update({ id: "id-1", status: "INACTIVE" }, { status: "ACTIVE" });
 		expect(fixture.builder.where).toHaveBeenCalledWith({ deletedAt: IsNull(), id: Equal("id-1"), status: Equal("INACTIVE") });
-		expect(fixture.repository.findOneOrFail.mock.calls[0]?.[0].where).toEqual({ id: "id-1" });
+		expect(fixture.reread.mock.calls[0]?.[0].where).toEqual({ id: "id-1" });
 	});
 
 	it.each([
@@ -929,7 +971,7 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 		fixture.metadata.deleteDateColumn = fixture.columns.find((column) => column.propertyName === "deletedAt");
 		await fixture.service.update({ id: "id-1", tenantId: "a" }, { name: undefined });
 		expect(fixture.repository.createQueryBuilder).not.toHaveBeenCalled();
-		expect(fixture.repository.findOneOrFail.mock.calls[0]?.[0]).toMatchObject({ cache: false, where: { deletedAt: IsNull(), id: Equal("id-1"), tenantId: Equal("a") } });
+		expect(fixture.reread.mock.calls[0]?.[0]).toMatchObject({ cache: false, where: { deletedAt: IsNull(), id: Equal("id-1"), tenantId: Equal("a") } });
 		expect(fixture.after.mock.calls.filter((call) => call[2] === EApiFunctionType.UPDATE)).toHaveLength(1);
 	});
 

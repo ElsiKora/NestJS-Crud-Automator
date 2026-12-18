@@ -33,10 +33,9 @@ export class ApiControllerGeneratedReadScopeStorage {
 		}
 
 		entry.isWriteHydrationReadCaptured = true;
-		const detachedProperties: T = ApiControllerGeneratedSecuritySnapshot.detach(properties);
-		entry.captureWriteHydrationReadProperties(ApiControllerGeneratedSecuritySnapshot.detach(detachedProperties));
 
-		return detachedProperties;
+		// The observer keeps its own copy and answers the options the read runs with, so a PATCH read can leave out the relation loads its write never uses.
+		return ApiControllerGeneratedSecuritySnapshot.detach(entry.captureWriteHydrationReadProperties(ApiControllerGeneratedSecuritySnapshot.detach(properties))) as T;
 	}
 
 	public static claim<E extends IApiBaseEntity>(functionType: TApiControllerGeneratedScopeFunctionType, input: object): TApiAuthorizationScopeWhere<E> | undefined {
@@ -128,22 +127,11 @@ export class ApiControllerGeneratedReadScopeStorage {
 		return this.runWithEntry(functionType, input, where, callback, false);
 	}
 
-	public static runWriteHydration<E extends IApiBaseEntity, R>(input: object, where: TApiAuthorizationScopeWhere<E>, callback: () => Promise<R>, captureReadProperties?: (properties: TApiFunctionGetProperties<E>) => void): Promise<R> {
-		return this.runWithEntry(
-			EApiFunctionType.GET,
-			input,
-			where,
-			callback,
-			true,
-			captureReadProperties
-				? (properties: object): void => {
-						captureReadProperties(properties);
-					}
-				: undefined,
-		);
+	public static runWriteHydration<E extends IApiBaseEntity, R>(input: object, where: TApiAuthorizationScopeWhere<E>, callback: () => Promise<R>, captureReadProperties?: (properties: TApiFunctionGetProperties<E>) => TApiFunctionGetProperties<E>): Promise<R> {
+		return this.runWithEntry(EApiFunctionType.GET, input, where, callback, true, captureReadProperties ? (properties: object): object => captureReadProperties(properties) : undefined);
 	}
 
-	private static runWithEntry<E extends IApiBaseEntity, R>(functionType: TApiControllerGeneratedScopeFunctionType, input: object, where: TApiAuthorizationScopeWhere<E>, callback: () => Promise<R>, isWriteHydration: boolean, captureWriteHydrationReadProperties?: (properties: object) => void): Promise<R> {
+	private static runWithEntry<E extends IApiBaseEntity, R>(functionType: TApiControllerGeneratedScopeFunctionType, input: object, where: TApiAuthorizationScopeWhere<E>, callback: () => Promise<R>, isWriteHydration: boolean, captureWriteHydrationReadProperties?: (properties: object) => object): Promise<R> {
 		const normalizedWhere: TApiAuthorizationScopeWhere<E> = AuthorizationScopeMergeWhere(undefined, ApiControllerGeneratedSecuritySnapshot.detach(where));
 
 		const entry: IApiControllerGeneratedReadScopeEntry = {

@@ -4,7 +4,7 @@ import type { HttpException, INestApplication } from "@nestjs/common";
 import type { TypeOrmModuleOptions } from "@nestjs/typeorm";
 import type { StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { Relation, Repository } from "typeorm";
-import type { IApiSubscriberFunctionExecutionContext, IApiSubscriberFunctionExecutionContextData, TApiFunctionGetProperties, TApiSubscriberFunctionBeforeUpdateContext } from "../../src/index";
+import type { TApiSubscriberFunctionBeforeUpdateContext } from "../../src/index";
 
 import { Inject, Injectable, Module } from "@nestjs/common";
 import { FastifyAdapter } from "@nestjs/platform-fastify";
@@ -202,11 +202,6 @@ class PatchChecksEagerArticleSubscriber extends ApiFunctionSubscriberBase<PatchC
 		updateErrors.push({ entity: "eager", message: error.message, status: (error as Partial<HttpException>).getStatus?.() });
 
 		return Promise.resolve();
-	}
-
-	// PATCH needs flat hydration, so the reads of an entity with an eager relation leave it out.
-	public async onBeforeGet(context: IApiSubscriberFunctionExecutionContext<PatchChecksEagerArticleEntity, TApiFunctionGetProperties<PatchChecksEagerArticleEntity>, IApiSubscriberFunctionExecutionContextData<PatchChecksEagerArticleEntity>>): Promise<TApiFunctionGetProperties<PatchChecksEagerArticleEntity>> {
-		return Promise.resolve({ ...context.result, loadEagerRelations: false });
 	}
 
 	public async onBeforeUpdate(context: TApiSubscriberFunctionBeforeUpdateContext<PatchChecksEagerArticleEntity>): Promise<PatchChecksEagerArticleEntity> {

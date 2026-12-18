@@ -53,6 +53,8 @@ describe("ApiFunctionGet", () => {
 			async () => await service.get(request),
 			(properties) => {
 				captured = properties;
+
+				return properties;
 			},
 		);
 

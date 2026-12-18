@@ -22,6 +22,8 @@ describe("ApiControllerGeneratedReadScopeStorage", () => {
 		let captured: FindOneOptions<GeneratedReadScopeEntity> | undefined;
 		const capture = vi.fn((properties: FindOneOptions<GeneratedReadScopeEntity>) => {
 			captured = properties;
+
+			return properties;
 		});
 
 		await ApiControllerGeneratedReadScopeStorage.runWriteHydration(
@@ -46,6 +48,25 @@ describe("ApiControllerGeneratedReadScopeStorage", () => {
 				expect(() => ApiControllerGeneratedReadScopeStorage.captureWriteHydrationReadProperties(input, queryOptions)).toThrow("captured exactly once");
 			},
 			capture,
+		);
+	});
+
+	it("runs the write hydration read with the options the capture answers, detached from the capture's own copy", async () => {
+		const input = { where: { id: "item" } };
+		const options: FindOneOptions<GeneratedReadScopeEntity> = { relations: { tenant: true } as never, where: input.where };
+		const answered: FindOneOptions<GeneratedReadScopeEntity> = { loadEagerRelations: false, where: input.where };
+
+		await ApiControllerGeneratedReadScopeStorage.runWriteHydration(
+			input,
+			input.where,
+			async () => {
+				ApiControllerGeneratedReadScopeStorage.claim(EApiFunctionType.GET, input);
+				const queryOptions = ApiControllerGeneratedReadScopeStorage.captureWriteHydrationReadProperties(input, options);
+
+				expect(queryOptions).toEqual(answered);
+				expect(queryOptions).not.toBe(answered);
+			},
+			() => answered,
 		);
 	});
 
