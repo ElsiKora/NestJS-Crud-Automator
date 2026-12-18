@@ -3,10 +3,13 @@ const AUTO_DTO_CONTEXT_LISTENERS: WeakMap<object, Set<() => boolean>> = new Weak
 
 /**
  * Executes and clears all queued handlers that were waiting for the DTO context on the specified prototype.
+ * Every handler runs, and then the first error one threw is thrown, so a decorator that refuses the context it receives fails where the context arrives.
  * @param {object} target - DTO prototype whose queued handlers should run.
+ * @throws {unknown} The first error a queued handler threw.
  */
 export function FlushAutoDtoContextExecutions(target: object): void {
 	const queue: Set<() => void> | undefined = AUTO_DTO_CONTEXT_QUEUE.get(target);
+	const errors: Array<unknown> = [];
 
 	if (queue) {
 		AUTO_DTO_CONTEXT_QUEUE.delete(target);
@@ -14,30 +17,34 @@ export function FlushAutoDtoContextExecutions(target: object): void {
 		for (const handler of queue.values()) {
 			try {
 				handler();
-			} catch {
-				// ignore to avoid breaking other handlers
+			} catch (error) {
+				errors.push(error);
 			}
 		}
 	}
 
 	const listeners: Set<() => boolean> | undefined = AUTO_DTO_CONTEXT_LISTENERS.get(target);
 
-	if (!listeners) return;
+	if (listeners) {
+		for (const listener of listeners) {
+			try {
+				const shouldKeepListener: boolean = listener();
 
-	for (const listener of listeners) {
-		try {
-			const shouldKeepListener: boolean = listener();
-
-			if (!shouldKeepListener) {
+				if (!shouldKeepListener) {
+					listeners.delete(listener);
+				}
+			} catch {
 				listeners.delete(listener);
 			}
-		} catch {
-			listeners.delete(listener);
+		}
+
+		if (listeners.size === 0) {
+			AUTO_DTO_CONTEXT_LISTENERS.delete(target);
 		}
 	}
 
-	if (listeners.size === 0) {
-		AUTO_DTO_CONTEXT_LISTENERS.delete(target);
+	if (errors.length > 0) {
+		throw errors[0];
 	}
 }
 

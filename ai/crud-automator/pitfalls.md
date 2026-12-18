@@ -20,6 +20,10 @@ Do not expect a generated route to invoke an arbitrary `create`, `get`, `getList
 
 Do not make a service read-only by overriding the write methods with no-ops or by relying on the `ApiServiceBase` methods: the base `create` and `update` resolve `{}` as if they wrote. Disable each write function with `functions[EApiFunctionType.CREATE | UPDATE | DELETE].generation.isEnabled: false`; a call then rejects with `Function "<Service>.<function>" is disabled`. Do not also declare a method of that name (fails at decoration), give the disabled entry a `transaction` or `persistenceMode`, or leave a generated write route enabled on a controller over that service (fails at startup). The class type still lists `create`: narrow it at injection with `Pick<Service, "get" | "getList" | "getMany">`.
 
+## Copying A Body Member For A Read Method
+
+Do not copy a manual body member with `ApiPropertyCopy({ method: EApiRouteType.GET | GET_LIST | DELETE, dtoType: EApiDtoType.BODY })`, or let a copy auto-resolve to that context. The BODY strategy marks no member of those methods required, so a required column used to pass validation when missing; the copy now throws when the class is declared or the context arrives. Use method CREATE, UPDATE or PARTIAL_UPDATE for a body that must require its members, or QUERY/PARAMETERS for read inputs.
+
 ## Old Route Config Shape
 
 Avoid stale flat fields:

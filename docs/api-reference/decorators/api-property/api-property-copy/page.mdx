@@ -31,6 +31,8 @@ ApiPropertyCopy<E>({
 
 - Resolves the entity (sync or async) and ensures `propertyName` metadata exists, throwing descriptive errors if not.
 - Determines the correct DTO context either from `method`/`dtoType` or the auto context queue.
+- Refuses a BODY copy for method `GET`, `GET_LIST` or `DELETE`, explicit or auto-resolved: no BODY member of those methods is required, so a required column copied that way would pass validation when the client leaves it out. The decorator throws when the class is declared (an explicit context) or when the auto context arrives, naming the host class, the host property, the entity property and the method: `ApiPropertyCopy on "<Host>.<property>" copies entity property "<column>" as a BODY member of method <method>, but no BODY member of GET, GET_LIST or DELETE is required, ...`. Copy a body member with `CREATE`, `UPDATE` or `PARTIAL_UPDATE`, or a read input with the DTO type the route reads (`QUERY` or `PARAMETERS`). Generated routes never build a BODY DTO for those methods, so their copies are unchanged.
+- A queued auto-context copy that fails, this refusal included, throws where its context arrives, after every other queued copy of that DTO has run.
 - Calls the DTO generator to produce the same decorators originally attached to the entity property and re-applies them to the DTO field.
 - May explicitly copy a source property declared with `ApiPropertyDescribe({ isAutoDtoEnabled: false })`. This is an intentional manual-DTO opt-in that bypasses only the global auto-generation boundary; all other source route/DTO, guard, validator, transformer, and Swagger rules still apply.
 - Supports guard-aware decorator generation so field-level guards remain in sync.

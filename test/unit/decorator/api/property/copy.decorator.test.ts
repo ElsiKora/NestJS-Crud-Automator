@@ -532,4 +532,84 @@ describe("ApiPropertyCopy", () => {
 
 		expect(errors.length).toBeGreaterThan(0);
 	});
+
+	describe("a BODY copy for a method without a required body member", () => {
+		const READ_METHODS: ReadonlyArray<EApiRouteType> = [EApiRouteType.DELETE, EApiRouteType.GET, EApiRouteType.GET_LIST];
+
+		/**
+		 * The error a BODY copy of CopyEntity.id onto a host property throws.
+		 * @param {string} host - Host class.
+		 * @param {string} property - Host property.
+		 * @param {EApiRouteType} method - Method of the copy.
+		 * @returns {string} Error message.
+		 */
+		function bodyMethodError(host: string, property: string, method: EApiRouteType): string {
+			return `[NestJS-Crud-Automator] ApiPropertyCopy on "${host}.${property}" copies entity property "id" as a BODY member of method ${method}, but no BODY member of GET, GET_LIST or DELETE is required, so a missing value would pass validation.`;
+		}
+
+		it.each(READ_METHODS)("throws at decoration for an explicit BODY copy of method %s, naming the host class, the host property, the entity property and the method", (method: EApiRouteType) => {
+			expect(() => {
+				class ReadBodyDto {
+					@ApiPropertyCopy({ dtoType: EApiDtoType.BODY, entity: CopyEntity, method, propertyName: "id" })
+					public targetId!: string;
+				}
+
+				return ReadBodyDto;
+			}).toThrow(bodyMethodError("ReadBodyDto", "targetId", method));
+		});
+
+		it("throws at decoration before a lazy entity resolves", () => {
+			expect(() => {
+				class LazyReadBodyDto {
+					@ApiPropertyCopy<CopyEntity>({ dtoType: EApiDtoType.BODY, entity: () => undefined, method: EApiRouteType.GET, propertyName: "id" })
+					public targetId!: string;
+				}
+
+				return LazyReadBodyDto;
+			}).toThrow(bodyMethodError("LazyReadBodyDto", "targetId", EApiRouteType.GET));
+		});
+
+		it.each(READ_METHODS)("throws when an auto-resolved context is BODY with method %s", (method: EApiRouteType) => {
+			class AutoReadBodyDto {
+				@ApiPropertyCopy({ entity: CopyEntity, propertyName: "id", shouldAutoResolveContext: true })
+				public targetId!: string;
+			}
+
+			expect(() => DtoAutoContextPush(AutoReadBodyDto.prototype, method, EApiDtoType.BODY)).toThrow(bodyMethodError("AutoReadBodyDto", "targetId", method));
+		});
+
+		it("throws when an explicit BODY dtoType meets an auto-resolved GET_LIST method", () => {
+			class MixedReadBodyDto {
+				@ApiPropertyCopy({ dtoType: EApiDtoType.BODY, entity: CopyEntity, propertyName: "id", shouldAutoResolveContext: true })
+				public targetId!: string;
+			}
+
+			expect(() => DtoAutoContextPush(MixedReadBodyDto.prototype, EApiRouteType.GET_LIST, EApiDtoType.QUERY)).toThrow(bodyMethodError("MixedReadBodyDto", "targetId", EApiRouteType.GET_LIST));
+		});
+
+		it.each([EApiRouteType.CREATE, EApiRouteType.PARTIAL_UPDATE, EApiRouteType.UPDATE])("keeps a BODY copy of method %s", (method: EApiRouteType) => {
+			expect(() => {
+				class WriteBodyDto {
+					@ApiPropertyCopy({ dtoType: EApiDtoType.BODY, entity: CopyEntity, method, propertyName: "id" })
+					public targetId!: string;
+				}
+
+				return WriteBodyDto;
+			}).not.toThrow();
+		});
+
+		it("keeps a QUERY copy of method GET_LIST and a PARAMETERS copy of method GET", () => {
+			expect(() => {
+				class ReadQueryDto {
+					@ApiPropertyCopy({ dtoType: EApiDtoType.QUERY, entity: CopyEntity, method: EApiRouteType.GET_LIST, propertyName: "id" })
+					public targetId!: string;
+
+					@ApiPropertyCopy({ dtoType: EApiDtoType.PARAMETERS, entity: CopyEntity, method: EApiRouteType.GET, propertyName: "id" })
+					public id!: string;
+				}
+
+				return ReadQueryDto;
+			}).not.toThrow();
+		});
+	});
 });

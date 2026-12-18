@@ -1,4 +1,3 @@
-import type { EApiDtoType, EApiRouteType } from "@enum/decorator/api";
 import type { IApiEntity, IApiEntityColumn } from "@interface/entity";
 import type { Type } from "@nestjs/common";
 import type { TApiEntityReference } from "@type/api-entity-reference.type";
@@ -6,6 +5,7 @@ import type { TApiPropertyDescribeProperties } from "@type/decorator/api/propert
 import type { TApiPropertyCopyProperties } from "@type/decorator/api/property/copy-properties.type";
 
 import { PROPERTY_DESCRIBE_DECORATOR_API_CONSTANT } from "@constant/decorator/api";
+import { EApiDtoType, EApiRouteType } from "@enum/decorator/api";
 import { applyDecorators } from "@nestjs/common";
 import { API_CONTROLLER_PARAMETERS_AUTO_COPY_METADATA_KEY, API_CONTROLLER_PARAMETERS_SOURCE_METADATA_KEY } from "@utility/api/controller/parameters/dto/metadata-key.constant";
 import { DtoBuildDecorator } from "@utility/dto/build-decorator.utility";
@@ -36,6 +36,9 @@ const copiedDecoratorCache: WeakMap<object, Map<string, { decorators: Array<Prop
  * A nested DTO that the copy generates (a relation or a dynamic object variant) is named after the host DTO and the host property:
  * `<Host><Property>DTO` or `<Host><Property><Variant>DTO`, where `<Host>` is the host class name without a trailing `DTO` in any case
  * and `<Property>` is the decorated property of the host, so one entity property copied into two host properties gets two names.
+ *
+ * A BODY copy for method GET, GET_LIST or DELETE, explicit or auto-resolved, throws: the BODY strategy marks no member of those methods required,
+ * so a required member would pass validation when missing.
  * @example
  * ```ts
  * class DepositCallbackRequestBodyDto {
@@ -64,6 +67,8 @@ export function ApiPropertyCopy<E>(properties: TApiPropertyCopyProperties<E>): P
 	const { dtoType, entity, guard, metadata, method, propertyName, shouldAutoResolveContext }: TApiPropertyCopyProperties<E> = properties;
 
 	return function (target: object, key: string | symbol): void {
+		ApiPropertyCopyAssertBodyMethod(target, key, propertyName, method, dtoType);
+
 		const executeWithEntity = (decoratorTarget: object): void => {
 			WithResolvedPropertyEntity(entity, "ApiPropertyCopy", (resolvedEntity: TApiEntityReference) => {
 				executeWithContext(decoratorTarget, resolvedEntity as Type<E>);
@@ -87,6 +92,8 @@ export function ApiPropertyCopy<E>(properties: TApiPropertyCopyProperties<E>): P
 			}
 
 			const { dtoType: resolvedDtoType, method: resolvedMethod }: { dtoType: EApiDtoType; method: EApiRouteType } = resolvedContext;
+
+			ApiPropertyCopyAssertBodyMethod(target, key, propertyName, resolvedMethod, resolvedDtoType);
 			const entityMetadata: IApiEntity<E> = GenerateEntityInformation(resolvedEntity);
 
 			if (!entityMetadata?.columns) {
@@ -157,4 +164,24 @@ export function ApiPropertyCopy<E>(properties: TApiPropertyCopyProperties<E>): P
 
 		executeWithEntity(target);
 	};
+}
+
+/**
+ * Refuses a BODY copy for a method whose BODY strategy marks no member required, so a required member would pass validation when missing.
+ * @param {object} target - Host DTO prototype, or the host class for a static property.
+ * @param {string | symbol} key - Host property.
+ * @param {PropertyKey} propertyName - Copied entity property.
+ * @param {EApiRouteType | undefined} method - Method of the copy context, once known.
+ * @param {EApiDtoType | undefined} dtoType - DTO type of the copy context, once known.
+ * @returns {void}
+ * @throws {Error} When the context is BODY with method GET, GET_LIST or DELETE, naming the host class, the host property, the entity property and the method.
+ */
+function ApiPropertyCopyAssertBodyMethod(target: object, key: string | symbol, propertyName: PropertyKey, method: EApiRouteType | undefined, dtoType: EApiDtoType | undefined): void {
+	if (dtoType !== EApiDtoType.BODY || (method !== EApiRouteType.DELETE && method !== EApiRouteType.GET && method !== EApiRouteType.GET_LIST)) {
+		return;
+	}
+
+	const host: { name: string } = typeof target === "function" ? target : target.constructor;
+
+	throw ErrorException(`ApiPropertyCopy on "${host.name}.${String(key)}" copies entity property "${String(propertyName)}" as a BODY member of method ${method}, but no BODY member of GET, GET_LIST or DELETE is required, so a missing value would pass validation. Copy it with method CREATE, UPDATE or PARTIAL_UPDATE for a body, or with the DTO type the route reads, such as QUERY or PARAMETERS.`);
 }
