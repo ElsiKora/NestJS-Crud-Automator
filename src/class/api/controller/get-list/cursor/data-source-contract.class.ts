@@ -3,9 +3,9 @@ import type { IApiControllerGetListQueryPlanOrderEntry } from "@interface/class/
 import type { TApiControllerGetListQueryCompiledOrderField } from "@type/class/api/controller/get-list/compiled/order-field.type";
 import type { TApiControllerGetListQueryCompiledPlan } from "@type/class/api/controller/get-list/compiled/plan.type";
 import type { TTypeOrmColumnMetadata } from "@type/utility/typeorm";
-import type { EntitySubscriberInterface, EntityTarget, Repository } from "typeorm";
+import type { DataSource, EntityMetadata, EntitySubscriberInterface, EntityTarget, Repository } from "typeorm";
 
-import { API_CONTROLLER_CURSOR_EXACT_TIMESTAMP_PATTERN, API_CONTROLLER_CURSOR_TIMESTAMP_PATTERN, API_CONTROLLER_CURSOR_TOKEN_MAX_LENGTH } from "@constant/api-controller-cursor.constant";
+import { API_CONTROLLER_CURSOR_EXACT_TIMESTAMP_PATTERN, API_CONTROLLER_CURSOR_MILLISECOND_TIMESTAMP_MAXIMUM_PRECISION, API_CONTROLLER_CURSOR_TIMESTAMP_MAXIMUM_PRECISION, API_CONTROLLER_CURSOR_TIMESTAMP_PATTERN, API_CONTROLLER_CURSOR_TOKEN_MAX_LENGTH } from "@constant/api-controller-cursor.constant";
 import { API_CONTROLLER_TESTING_GUIDE_URL } from "@constant/api-controller-testing-guide.constant";
 import { DATABASE_COLUMN_TYPE_CONSTANT } from "@constant/database-column-type.constant";
 import { EApiPropertyDateType, EApiPropertyDescribeType, EApiPropertyNumberType, EApiPropertyStringType } from "@enum/decorator/api";
@@ -16,6 +16,9 @@ import { ErrorException } from "@utility/error/exception.utility";
 import { ObjectFindPropertyDescriptor } from "@utility/object-find-property-descriptor.utility";
 
 const ERROR_EXCEPTION_PREFIX_PATTERN: RegExp = /^\[NestJS-Crud-Automator\] /u;
+
+// The physical timestamptz precision of each column, read once per DataSource.
+const PHYSICAL_TIMESTAMP_PRECISIONS: WeakMap<DataSource, Map<string, Promise<null | number>>> = new WeakMap<DataSource, Map<string, Promise<null | number>>>();
 const POSTGRES_BOOLEAN_OID: number = 16;
 const POSTGRES_BIGINT_OID: number = 20;
 const POSTGRES_SMALLINT_OID: number = 21;
@@ -66,6 +69,60 @@ const EXACT_STORAGE_TYPES_BY_DRIVER: Readonly<Record<string, Readonly<Record<str
  * contract for every protected cursor tuple field.
  */
 export class ApiControllerGetListCursorDataSourceContract {
+	/**
+	 * Refuses a millisecond timestamptz order field whose physical column holds finer values, which the millisecond path would round.
+	 * A field that declares precision 0 to 3 pages by a JS Date, so a physical precision above 3 would skip or repeat rows tied within one millisecond.
+	 * The physical precision of each column is read once per DataSource; a column the table does not have yet is read again by the next check. A DataSource that has not started, or that is not PostgreSQL, is not checked.
+	 * @param {Repository<E>} repository - Repository of the route entity
+	 * @param {TApiControllerGetListQueryCompiledPlan} plan - Compiled query plan of the route
+	 * @template E - The entity type
+	 * @returns {Promise<void>} Resolves when every millisecond field is millisecond storage
+	 * @throws {Error} When a millisecond field is stored finer, or its column cannot be read
+	 */
+	public static async assertPhysicalPrecisionSafe<E extends IApiBaseEntity>(repository: Repository<E>, plan: TApiControllerGetListQueryCompiledPlan): Promise<void> {
+		const dataSource: DataSource = repository.manager.dataSource;
+
+		if (!dataSource.isInitialized || this.getDriverType(repository) !== "postgres") {
+			return;
+		}
+
+		for (const field of this.getOrderFields(plan)) {
+			if (this.getStorageContract(field) !== "TIMESTAMPTZ" || ApiControllerGetListQueryIsExactCursorInstant(field)) {
+				continue;
+			}
+
+			const column: TTypeOrmColumnMetadata | undefined = repository.metadata.columns.find((candidate: TTypeOrmColumnMetadata): boolean => candidate.propertyPath === field.path);
+
+			if (!column) {
+				throw ErrorException(`CURSOR GET_LIST active repository is missing order field "${field.path}"`);
+			}
+
+			const physicalPrecision: null | number = await this.readPhysicalPrecision(dataSource, repository.metadata, column);
+
+			// A table created after the DataSource started has no column yet; the route reads it again before query I/O.
+			if (physicalPrecision !== null && physicalPrecision > API_CONTROLLER_CURSOR_MILLISECOND_TIMESTAMP_MAXIMUM_PRECISION) {
+				throw ErrorException(`CURSOR GET_LIST date order field "${field.path}" of entity "${repository.metadata.name}" declares timestamptz precision ${String(field.precision)}, but its physical column "${column.databaseName}" has precision ${String(physicalPrecision)}, so paging by milliseconds would skip or repeat rows tied within one millisecond; remove the declared precision or declare precision ${String(API_CONTROLLER_CURSOR_TIMESTAMP_MAXIMUM_PRECISION)}`);
+			}
+		}
+	}
+
+	/**
+	 * Runs the physical precision check for a route, naming the route and the testing guide when it fails.
+	 * @param {Repository<E>} repository - Repository of the route entity
+	 * @param {TApiControllerGetListQueryCompiledPlan} plan - Compiled query plan of the route
+	 * @param {string} source - Route named in the error
+	 * @template E - The entity type
+	 * @returns {Promise<void>} Resolves when every millisecond field is millisecond storage
+	 * @throws {Error} When a millisecond field is stored finer, or its column cannot be read
+	 */
+	public static async assertRoutePhysicalPrecisionSafe<E extends IApiBaseEntity>(repository: Repository<E>, plan: TApiControllerGetListQueryCompiledPlan, source: string): Promise<void> {
+		try {
+			await this.assertPhysicalPrecisionSafe(repository, plan);
+		} catch (error) {
+			throw this.createRouteError(error, source);
+		}
+	}
+
 	/**
 	 * Runs the contract for a route at application bootstrap, naming the route and the testing guide when it fails.
 	 * @param {Repository<E>} repository - Repository of the route entity
@@ -608,5 +665,51 @@ export class ApiControllerGetListCursorDataSourceContract {
 		}
 
 		return typeof type === "string" ? type.trim().toLowerCase() : "unknown";
+	}
+
+	/**
+	 * Reads the physical precision of a timestamptz column from information_schema, once per DataSource and column that exists.
+	 * @param {DataSource} dataSource - Initialized PostgreSQL DataSource
+	 * @param {EntityMetadata} metadata - Metadata of the entity whose table holds the column
+	 * @param {TTypeOrmColumnMetadata} column - Column to read
+	 * @returns {Promise<null | number>} The precision, or null when the table has no such column
+	 */
+	private static readPhysicalPrecision(dataSource: DataSource, metadata: EntityMetadata, column: TTypeOrmColumnMetadata): Promise<null | number> {
+		let precisions: Map<string, Promise<null | number>> | undefined = PHYSICAL_TIMESTAMP_PRECISIONS.get(dataSource);
+
+		if (!precisions) {
+			precisions = new Map<string, Promise<null | number>>();
+			PHYSICAL_TIMESTAMP_PRECISIONS.set(dataSource, precisions);
+		}
+
+		const schema: null | string = metadata.schema ?? null;
+		const key: string = JSON.stringify([schema, metadata.tableName, column.databaseName]);
+		let precision: Promise<null | number> | undefined = precisions.get(key);
+
+		if (!precision) {
+			const cache: Map<string, Promise<null | number>> = precisions;
+
+			// An unqualified table resolves through the search path, as TypeORM's own statements do.
+			precision = dataSource.query(`SELECT datetime_precision::int AS "precision" FROM information_schema.columns WHERE table_schema = COALESCE($1::text, current_schema()) AND table_name = $2 AND column_name = $3`, [schema, metadata.tableName, column.databaseName]).then((rows: unknown): null | number => {
+				const row: unknown = Array.isArray(rows) ? (rows as Array<unknown>)[0] : undefined;
+				const value: unknown = row && typeof row === "object" ? (row as Record<string, unknown>).precision : undefined;
+
+				return typeof value === "number" ? value : null;
+			});
+			cache.set(key, precision);
+			// A failed read, or a column the table does not have yet, is read again by the next check, so a passing outage or a later migration does not fix the answer.
+			precision.then(
+				(value: null | number): void => {
+					if (value === null) {
+						cache.delete(key);
+					}
+				},
+				(): void => {
+					cache.delete(key);
+				},
+			);
+		}
+
+		return precision;
 	}
 }

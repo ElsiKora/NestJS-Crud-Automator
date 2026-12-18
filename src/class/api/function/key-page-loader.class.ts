@@ -717,7 +717,7 @@ export class ApiFunctionKeyPageLoader {
 
 			return column;
 		});
-		const keyOf = (item: object): string => this.createExactKey(primaryColumns.map((column: TTypeOrmColumnMetadata): unknown => column.getEntityValue(item)));
+		const keyOf: (item: object) => string = (item: object): string => this.createExactKey(primaryColumns.map((column: TTypeOrmColumnMetadata): unknown => column.getEntityValue(item)));
 		const values: Map<string, ReadonlyArray<string>> = new Map<string, ReadonlyArray<string>>();
 
 		if (!builder) {

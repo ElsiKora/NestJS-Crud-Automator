@@ -212,6 +212,17 @@ export class ApiControllerGetListCursorRuntime {
 		return ApiSubqueryRaw.create((columnAlias: string): string => `${columnAlias} ${operator} CAST(:${parameterName} AS timestamptz)`, { [parameterName]: value });
 	}
 
+	/**
+	 * Builds the seek predicate of a window as one branch per order entry: equality on every earlier entry and a strict comparison on the entry itself, in the direction of the window.
+	 * A microsecond timestamptz entry compares as a bound timestamptz cast of its exact text; every other entry compares its decoded value.
+	 * @template E The entity type
+	 * @param {TApiControllerGetListQueryCompiledPlan<EApiControllerGetListQueryPaginationMode.CURSOR>} plan - Compiled CURSOR plan.
+	 * @param {ReadonlyArray<IApiControllerGetListQueryPlanOrderEntry>} order - Effective order of the window.
+	 * @param {ReadonlyArray<unknown>} values - Decoded cursor values, one per order entry.
+	 * @param {"after" | "before"} direction - Side of the cursor the window reads.
+	 * @returns {Array<FindOptionsWhere<E>>} The branches, which the read combines with OR.
+	 * @throws {BadRequestException} CURSOR_NOT_VALID when the values do not match the order
+	 */
 	private static createWindowWhere<E extends IApiBaseEntity>(plan: TApiControllerGetListQueryCompiledPlan<EApiControllerGetListQueryPaginationMode.CURSOR>, order: ReadonlyArray<IApiControllerGetListQueryPlanOrderEntry>, values: ReadonlyArray<unknown>, direction: "after" | "before"): Array<FindOptionsWhere<E>> {
 		if (order.length === 0 || order.length !== values.length) {
 			throw new BadRequestException("CURSOR_NOT_VALID");

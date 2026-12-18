@@ -2,13 +2,13 @@ import "reflect-metadata";
 
 import type { INestApplication } from "@nestjs/common";
 import type { StartedPostgreSqlContainer } from "@testcontainers/postgresql";
-import type { DataSource } from "typeorm";
 
 import { HttpStatus } from "@nestjs/common";
 import { FastifyAdapter } from "@nestjs/platform-fastify";
 import { Test } from "@nestjs/testing";
 import { getDataSourceToken, TypeOrmModule } from "@nestjs/typeorm";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
+import { DataSource } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { ApiAuthorizationModule, ApiSubscriberModule, EFilterOrderDirection } from "../../src/index";
@@ -416,6 +416,50 @@ describe("generated CURSOR pagination over microsecond timestamptz order fields 
 
 	it("pages the bounded partitioned route exactly", async () => {
 		await expectWalk("/exact-ledger", [["A", "C"], ["B", "D"], ["E"]], "createdAt[operator]=between&createdAt[values]=2026-01-01T00:00:00.000Z&createdAt[values]=2026-01-01T23:59:59.999Z");
+	});
+
+	it("refuses at startup a millisecond field whose physical column holds microseconds, also on a partitioned table", async () => {
+		// A table of its own database, so the declared precision 3 of the stamps entity meets the physical column it would meet in a database migrated by hand.
+		await dataSource.query(`CREATE DATABASE e2e_cursor_exact_physical`);
+
+		const url: string = container.getConnectionUri().replace(/\/[^/]+$/u, "/e2e_cursor_exact_physical");
+		const startStamps = async (): Promise<INestApplication> => {
+			const moduleReference = await Test.createTestingModule({
+				controllers: [createExactCursorController({ entity: E2eCursorExactStampEntity, path: "exact-stamps", service: E2eCursorExactStampService, tieBreakers: DESCENDING })],
+				imports: [TypeOrmModule.forRoot({ entities: [E2eCursorExactStampEntity], synchronize: false, type: "postgres", url }), TypeOrmModule.forFeature([E2eCursorExactStampEntity]), ApiAuthorizationModule.forRoot(), ApiSubscriberModule],
+				providers: [E2eCursorExactStampService],
+			}).compile();
+
+			return moduleReference.createNestApplication(new FastifyAdapter());
+		};
+		const physical: DataSource = new DataSource({ type: "postgres", url });
+
+		await physical.initialize();
+
+		try {
+			await physical.query(`CREATE TABLE e2e_cursor_exact_stamps (id uuid NOT NULL, "createdAt" timestamptz(3) NOT NULL, PRIMARY KEY (id)) PARTITION BY HASH (id)`);
+			await physical.query(`CREATE TABLE e2e_cursor_exact_stamps_0 PARTITION OF e2e_cursor_exact_stamps FOR VALUES WITH (MODULUS 1, REMAINDER 0)`);
+
+			const millisecondApp: INestApplication = await startStamps();
+
+			try {
+				await expect(millisecondApp.init()).resolves.toBe(millisecondApp);
+			} finally {
+				await millisecondApp.close();
+			}
+
+			await physical.query(`ALTER TABLE e2e_cursor_exact_stamps ALTER COLUMN "createdAt" TYPE timestamptz(6)`);
+
+			const microsecondApp: INestApplication = await startStamps();
+
+			try {
+				await expect(microsecondApp.init()).rejects.toThrow(': CURSOR GET_LIST date order field "createdAt" of entity "E2eCursorExactStampEntity" declares timestamptz precision 3, but its physical column "createdAt" has precision 6, so paging by milliseconds would skip or repeat rows tied within one millisecond; remove the declared precision or declare precision 6');
+			} finally {
+				await microsecondApp.close();
+			}
+		} finally {
+			await physical.destroy();
+		}
 	});
 
 	it("refuses at route build a microsecond date order field that is not timestamptz", async () => {

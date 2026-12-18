@@ -9,7 +9,7 @@ import { EFilterOrderDirection } from "@enum/filter";
 import { CursorQueryEntity } from "@test/unit/class/api/controller/get-list/query/fixture/cursor.entity";
 import { types } from "pg";
 import { DataSource } from "typeorm";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 function createBigintStringPlan(): TApiControllerGetListQueryCompiledPlan<EApiControllerGetListQueryPaginationMode.CURSOR> {
 	const field: TApiControllerGetListQueryCompiledOrderField = {
@@ -528,6 +528,86 @@ describe("ApiControllerGetListCursorDataSourceContract", () => {
 		expect(() => validate(field, "2026-01-01T12:00:00.1234000Z")).toThrow("invalid active storage value");
 		expect(() => validate(field, "0000-01-01T00:00:00.000000Z")).toThrow("invalid active storage value");
 		expect(() => validate(field, new Date("2026-01-01T12:00:00.123Z"))).toThrow("invalid active storage value");
+	});
+
+	describe("physical timestamptz precision", () => {
+		const createPhysicalRepository = (precision: number | undefined, query: (sql: string, parameters: Array<unknown>) => Promise<unknown>, isInitialized: boolean = true): Repository<CursorQueryEntity> => {
+			const field: TApiControllerGetListQueryCompiledOrderField = { ...createTimestampField("timestamptz"), precision };
+			const repository = createDriverRepository("postgres", field, { normalizeType: (): string => "timestamp with time zone" });
+
+			Object.assign(repository.manager.dataSource, { isInitialized, query });
+			Object.assign(repository.metadata, { name: "LedgerEntity", schema: undefined, tableName: "ledger" });
+			Object.assign(repository.metadata.columns[0] as object, { databaseName: "created_at" });
+
+			return repository;
+		};
+		const createPhysicalPlan = (precision: number | undefined): TApiControllerGetListQueryCompiledPlan => createStoragePlan({ ...createTimestampField("timestamptz"), precision });
+
+		it("refuses a millisecond field whose physical column holds microseconds, naming the entity, both precisions and the fix", async () => {
+			const query = vi.fn(async () => [{ precision: 6 }]);
+			const repository = createPhysicalRepository(3, query);
+
+			await expect(ApiControllerGetListCursorDataSourceContract.assertPhysicalPrecisionSafe(repository, createPhysicalPlan(3))).rejects.toThrow('CURSOR GET_LIST date order field "createdAt" of entity "LedgerEntity" declares timestamptz precision 3, but its physical column "created_at" has precision 6, so paging by milliseconds would skip or repeat rows tied within one millisecond; remove the declared precision or declare precision 6');
+			expect(query).toHaveBeenCalledWith(expect.stringContaining("information_schema.columns"), [null, "ledger", "created_at"]);
+		});
+
+		it.each([0, 3])("accepts a millisecond field whose physical column has precision %s and reads it once per DataSource", async (physical) => {
+			const query = vi.fn(async () => [{ precision: physical }]);
+			const repository = createPhysicalRepository(3, query);
+
+			await ApiControllerGetListCursorDataSourceContract.assertPhysicalPrecisionSafe(repository, createPhysicalPlan(3));
+			await ApiControllerGetListCursorDataSourceContract.assertPhysicalPrecisionSafe(repository, createPhysicalPlan(3));
+
+			expect(query).toHaveBeenCalledTimes(1);
+		});
+
+		it.each([undefined, 4, 6] as const)("reads nothing for a microsecond field of precision %s, which pages by the database's text", async (precision) => {
+			const query = vi.fn(async () => [{ precision: 6 }]);
+
+			await ApiControllerGetListCursorDataSourceContract.assertPhysicalPrecisionSafe(createPhysicalRepository(precision, query), createPhysicalPlan(precision));
+
+			expect(query).not.toHaveBeenCalled();
+		});
+
+		it("leaves a DataSource that has not started to the check before query I/O", async () => {
+			const query = vi.fn(async () => [{ precision: 6 }]);
+
+			await ApiControllerGetListCursorDataSourceContract.assertPhysicalPrecisionSafe(createPhysicalRepository(3, query, false), createPhysicalPlan(3));
+
+			expect(query).not.toHaveBeenCalled();
+		});
+
+		it("leaves a column the table does not have yet to the next check, which reads it again", async () => {
+			const query = vi
+				.fn()
+				.mockResolvedValueOnce([])
+				.mockResolvedValue([{ precision: 6 }]);
+			const repository = createPhysicalRepository(3, query);
+
+			await ApiControllerGetListCursorDataSourceContract.assertPhysicalPrecisionSafe(repository, createPhysicalPlan(3));
+			await expect(ApiControllerGetListCursorDataSourceContract.assertPhysicalPrecisionSafe(repository, createPhysicalPlan(3))).rejects.toThrow("has precision 6");
+
+			expect(query).toHaveBeenCalledTimes(2);
+		});
+
+		it("reads the column again after a failed read", async () => {
+			const query = vi
+				.fn()
+				.mockRejectedValueOnce(new Error("connection lost"))
+				.mockResolvedValue([{ precision: 3 }]);
+			const repository = createPhysicalRepository(3, query);
+
+			await expect(ApiControllerGetListCursorDataSourceContract.assertPhysicalPrecisionSafe(repository, createPhysicalPlan(3))).rejects.toThrow("connection lost");
+			await ApiControllerGetListCursorDataSourceContract.assertPhysicalPrecisionSafe(repository, createPhysicalPlan(3));
+
+			expect(query).toHaveBeenCalledTimes(2);
+		});
+
+		it("names the route when the route check refuses", async () => {
+			const repository = createPhysicalRepository(3, async () => [{ precision: 6 }]);
+
+			await expect(ApiControllerGetListCursorDataSourceContract.assertRoutePhysicalPrecisionSafe(repository, createPhysicalPlan(3), 'Controller "LedgerController" route "getList"')).rejects.toThrow('Controller "LedgerController" route "getList": CURSOR GET_LIST date order field "createdAt"');
+		});
 	});
 
 	it("keeps millisecond timestamptz boundaries of precision 3 as three-digit UTC text", () => {

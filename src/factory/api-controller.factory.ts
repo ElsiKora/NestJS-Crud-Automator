@@ -31,7 +31,7 @@ import { ApiControllerGetMethodName, ApiControllerWriteMethod } from "@utility/a
 import { ApiControllerApplyDecoratorsWithIdentityPlan } from "@utility/api/controller/apply/decorators.utility";
 import { ApiControllerApplyMetadataWithPathPlan } from "@utility/api/controller/apply/metadata.utility";
 import { ApiControllerGetInheritedRouteMethod } from "@utility/api/controller/apply/route-methods.utility";
-import { ApiControllerAssertRouteCursorDataSource, ApiControllerAssertRouteFunctions, ApiControllerAssertRouteRelationFilters, ApiControllerAssertRouteRelationLoads } from "@utility/api/controller/assert";
+import { ApiControllerAssertRouteCursorDataSource, ApiControllerAssertRouteFunctions, ApiControllerAssertRouteRelationFilters, ApiControllerAssertRouteRelationLoads, ApiControllerAssertRouteTimestampPrecision } from "@utility/api/controller/assert";
 import { ApiControllerAssertRepositoryEntity } from "@utility/api/controller/assert-repository-entity.utility";
 import { ApiControllerGetListQueryPlanGet, ApiControllerGetListQueryPlanSet } from "@utility/api/controller/get-list/query";
 import { ApiControllerGetListResponsePublishedFields } from "@utility/api/controller/get-list/response-published-fields.utility";
@@ -44,6 +44,7 @@ import { ApiControllerWriteDtoSwaggerWithPathPlan } from "@utility/api/controlle
 import { ApiRouteRebindInheritedCustom } from "@utility/api/route/rebind-inherited-custom.utility";
 import { DatabaseTypeOrmAssertBackslashEscapes } from "@utility/database/typeorm/assert/backslash-escapes.utility";
 import { DatabaseTypeOrmAssertServiceRepository } from "@utility/database/typeorm/assert/service-repository.utility";
+import { DatabaseTypeOrmIsRepository } from "@utility/database/typeorm/is/repository.utility";
 import { ErrorException } from "@utility/error/exception.utility";
 import { GenerateEntityInformation } from "@utility/generate-entity-information.utility";
 import { InstanceChecker } from "typeorm";
@@ -368,10 +369,10 @@ export class ApiControllerFactory<E extends IApiBaseEntity, M extends EApiContro
 	}
 
 	/**
-	 * Validates what a generated route needs of the database itself, which only a query can read: a MySQL or MariaDB DataSource must keep backslash escapes, with or without authorization. A controller with every generated route disabled, and a DataSource the application starts later, are checked on the first request instead.
+	 * Validates what a generated route needs of the database itself, which only a query can read: a MySQL or MariaDB DataSource must keep backslash escapes, with or without authorization, and a CURSOR route's millisecond timestamptz order fields must have millisecond physical columns. A controller with every generated route disabled, and a DataSource the application starts later, are checked on the first request instead.
 	 * @param {object} controller - The controller instance Nest bootstraps
 	 * @returns {Promise<void>} Resolves when the DataSource can serve the routes
-	 * @throws {Error} When the sql_mode of the DataSource holds NO_BACKSLASH_ESCAPES
+	 * @throws {Error} When the sql_mode of the DataSource holds NO_BACKSLASH_ESCAPES, or a millisecond CURSOR order field has a finer physical column
 	 */
 	private async assertDataSourceBootstrap(controller: object): Promise<void> {
 		if (!Object.values(EApiRouteType).some((routeType: EApiRouteType): boolean => this.properties.routes[routeType]?.generation?.isEnabled !== false)) {
@@ -382,6 +383,10 @@ export class ApiControllerFactory<E extends IApiBaseEntity, M extends EApiContro
 		const repository: unknown = service && (typeof service === "object" || typeof service === "function") ? Reflect.get(service, "repository") : undefined;
 
 		await DatabaseTypeOrmAssertBackslashEscapes(repository, this.target.name);
+
+		if (DatabaseTypeOrmIsRepository<E>(repository)) {
+			await ApiControllerAssertRouteTimestampPrecision(this.targetPrototype, repository, this.properties.routes[EApiRouteType.GET_LIST], `Controller "${this.target.name}" route "${EApiRouteType.GET_LIST}"`);
+		}
 	}
 
 	/**

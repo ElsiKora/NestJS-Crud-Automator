@@ -656,6 +656,9 @@ export class ApiRouteRuntime {
 						const activeRepository: Repository<E> = this.resolveActiveRepository(service, eventManager);
 						const validateStorageValue: TApiControllerGetListCursorExecutionOptions<E>["validateStorageValue"] = ApiControllerGetListCursorDataSourceContract.createRouteValueValidator(activeRepository, cursorPlan, routeSource);
 
+						// A request-scoped controller and a DataSource started after bootstrap meet the physical precision check here; each column is read once per DataSource.
+						await ApiControllerGetListCursorDataSourceContract.assertRoutePhysicalPrecisionSafe(activeRepository, cursorPlan, routeSource);
+
 						return await ApiControllerGetListCursorRuntime.execute<E>({
 							baseProperties,
 							contextHash,
