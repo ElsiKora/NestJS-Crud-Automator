@@ -461,6 +461,18 @@ Projects configured response relations to scalar or object references. To-many r
 
 **Location:** `src/utility/api/route/response/project-relation.utility.ts`
 
+### ApiRouteResponseRelationRead
+
+Builds the relation find options of a read that a route answers with its `relations.response` config: `relations`, `relationLoadStrategy` and, for the relations whose reference the row's join columns hold, `loadRelationIds: { disableMixedMap: true, relations }`. It also returns those relations as `referenceRelations`. A repository whose DataSource is not initialized gets the configured `include` unchanged. See [References Read From Join Columns](/guides/relations#references-read-from-join-columns).
+
+**Location:** `src/utility/api/route/response/relation-read.utility.ts`
+
+### ApiRouteResponseNullRelationReferences
+
+Sets each relation of `referenceRelations` to `null`, on an entity or an array of entities, when its join column map holds a `null`, as a join would.
+
+**Location:** `src/utility/api/route/response/null-relation-reference.utility.ts`
+
 ## Authorization Utilities
 
 - `AuthorizationDecisionApplyResult` applies an authorization decision's response transforms.

@@ -10,9 +10,10 @@ import type { IApiRouteRuntimeContextData, IApiRouteRuntimeCustomExecutionOption
 import type { IApiSubscriberRouteErrorExecutionContext } from "@interface/class/api/subscriber/route/error-execution-context.interface";
 import type { IApiSubscriberRouteExecutionContextData } from "@interface/class/api/subscriber/route/execution/context";
 import type { IApiSubscriberRouteExecutionContext } from "@interface/class/api/subscriber/route/execution/context";
-import type { IApiControllerProperties, IApiControllerPropertiesRouteBaseRelationsResponseLoad, IApiControllerPropertiesRouteBaseRequestTarget, IApiRouteMetadata, IApiRouteRuntimeProperties } from "@interface/decorator/api";
+import type { IApiControllerProperties, IApiControllerPropertiesRouteBaseRequestTarget, IApiRouteMetadata, IApiRouteRuntimeProperties } from "@interface/decorator/api";
 import type { IApiControllerPropertiesRouteGetListResponseDtoConfig } from "@interface/decorator/api/controller/properties/route";
 import type { IApiEntityColumn } from "@interface/entity";
+import type { IApiRouteResponseRelationRead } from "@interface/utility/route/response";
 import type { Type } from "@nestjs/common";
 import type { TApiAuthorizationRuleTransformPayload } from "@type/class/api/authorization/rule/transform-payload.type";
 import type { TApiAuthorizationScopeWhere } from "@type/class/api/authorization/scope-where.type";
@@ -67,7 +68,7 @@ import { ApiControllerRejectToManyUpdateKeys } from "@utility/api/controller/rej
 import { ApiControllerSerializeRouteResponse } from "@utility/api/controller/serialize-route-response.utility";
 import { ApiControllerTransformData, ApiControllerTransformRouteData } from "@utility/api/controller/transform-data.utility";
 import { ApiControllerValidateRequest } from "@utility/api/controller/validate-request.utility";
-import { ApiRouteProjectRelationResponse } from "@utility/api/route";
+import { ApiRouteProjectRelationResponse, ApiRouteResponseNullRelationReferences, ApiRouteResponseRelationRead } from "@utility/api/route";
 import { ApiRouteIsDiscriminatedDtoProperties, ApiRouteValidateDiscriminatedBody } from "@utility/api/route/discriminator";
 import { ApiRouteResponseIsListEnvelope } from "@utility/api/route/response/is-list-envelope.utility";
 import { ApiRouteSerializeResponse } from "@utility/api/route/response/serialize.utility";
@@ -513,15 +514,16 @@ export class ApiRouteRuntime {
 						const identityRepository: Repository<E> | undefined = repository && eventManager?.getRepository<E>(repository.target);
 						const identity: FindOptionsWhere<E> = await ApiControllerGeneratedCreateIdentityContract.identify(identityRepository, insertedKey as Partial<Record<keyof E, unknown>>);
 
+						const responseRead: IApiRouteResponseRelationRead<E> = ApiRouteResponseRelationRead(options.controller.service.repository, routeConfig.relations?.response);
+
 						const requestProperties: TApiFunctionGetProperties<E> = {
-							relationLoadStrategy: routeConfig.relations?.response?.load?.relationLoadStrategy,
-							relations: routeConfig.relations?.response?.load?.include,
+							...responseRead.properties,
 							where: AuthorizationScopeMergeWhere(identity, scopeWhere),
 						};
 
 						const created: E = await ApiControllerGeneratedReadScopeStorage.run(EApiFunctionType.GET, requestProperties, requestProperties.where, async (): Promise<E> => {
 							try {
-								return await Reflect.apply(getFunction, service, [requestProperties]);
+								return ApiRouteResponseNullRelationReferences(await Reflect.apply(getFunction, service, [requestProperties]), responseRead.referenceRelations);
 							} catch (error) {
 								if (isScopedWrite && ApiControllerGeneratedReadScopeStorage.isReadMissed(requestProperties)) {
 									throw new ForbiddenException();
@@ -567,9 +569,10 @@ export class ApiRouteRuntime {
 					const pathPlan: IApiControllerPathPlan = this.resolvePathPlan(options);
 					const routeWhere: FindOptionsWhere<E> = this.resolveRouteWhere(options, targets, pathPlan, ApiControllerPathRouteParameters(pathPlan, method, identityPlan));
 
+					const responseRead: IApiRouteResponseRelationRead<E> = ApiRouteResponseRelationRead(options.controller.service.repository, routeConfig.relations?.response);
+
 					const requestProperties: TApiFunctionGetProperties<E> = {
-						relationLoadStrategy: routeConfig.relations?.response?.load?.relationLoadStrategy,
-						relations: routeConfig.relations?.response?.load?.include,
+						...responseRead.properties,
 						where: AuthorizationScopeMergeWhere(routeWhere, ApiControllerGeneratedSecuritySnapshot.createMutableScopeWhere(authorizationDecision)),
 					};
 
@@ -582,7 +585,7 @@ export class ApiRouteRuntime {
 
 					markAfterBoundary();
 
-					return await ApiControllerGeneratedReadScopeStorage.run(EApiFunctionType.GET, requestProperties, requestProperties.where, async (): Promise<E> => await Reflect.apply(getFunction, service, [requestProperties]), isSoleRead);
+					return await ApiControllerGeneratedReadScopeStorage.run(EApiFunctionType.GET, requestProperties, requestProperties.where, async (): Promise<E> => ApiRouteResponseNullRelationReferences(await Reflect.apply(getFunction, service, [requestProperties]), responseRead.referenceRelations), isSoleRead);
 				});
 			}
 
@@ -664,6 +667,8 @@ export class ApiRouteRuntime {
 				const getManyFunction: ((this: ApiServiceBase<E>, properties: TApiFunctionGetManyProperties<E>) => Promise<Array<E>>) | undefined = cursorRuntimeQuery ? ApiControllerGeneratedFunctionCapability.resolve(service, EApiFunctionType.GET_MANY, EApiFunctionType.GET_MANY, options.properties.entity) : undefined;
 				const getListFunction: ((this: ApiServiceBase<E>, properties: TApiFunctionGetListProperties<E>) => Promise<unknown>) | undefined = cursorRuntimeQuery ? undefined : ApiControllerGeneratedFunctionCapability.resolve(service, EApiFunctionType.GET_LIST, EApiFunctionType.GET_LIST, options.properties.entity);
 
+				const responseRead: IApiRouteResponseRelationRead<E> = ApiRouteResponseRelationRead(options.controller.service.repository, routeConfig.relations?.response);
+
 				return await this.executeGeneratedTransaction(options, routeConfig, async (eventManager: EntityManager | undefined): Promise<unknown> => {
 					const routeScopedFilter: TApiAuthorizationScopeWhere<E> = scopedPathPlan ? AuthorizationScopeMergeWhere(filter, this.resolveRouteWhere(options, targets, scopedPathPlan, scopedPathPlan.scopeParameters)) : filter;
 					const scopedFilter: Array<TApiFunctionGetListPropertiesWhere<E>> | TApiFunctionGetListPropertiesWhere<E> | undefined = AuthorizationScopeMergeWhere(routeScopedFilter, ApiControllerGeneratedSecuritySnapshot.createMutableScopeWhere(authorizationDecision));
@@ -678,8 +683,7 @@ export class ApiRouteRuntime {
 						}
 
 						const baseProperties: TApiFunctionGetManyProperties<E> = {
-							relationLoadStrategy: routeConfig.relations?.response?.load?.relationLoadStrategy,
-							relations: routeConfig.relations?.response?.load?.include,
+							...responseRead.properties,
 							where: scopedFilter ?? filter,
 						};
 						const routePath: string = options.properties.path ?? (options.properties.entity.name ? options.properties.entity.name.toLowerCase() : "UnknownResource");
@@ -713,7 +717,7 @@ export class ApiRouteRuntime {
 							onBeforeQuery: markAfterBoundary,
 							order: cursorRuntimeQuery.order,
 							plan: cursorPlan,
-							run: async (properties: TApiFunctionGetManyProperties<E>): Promise<Array<E>> => await ApiControllerGeneratedReadScopeStorage.run(EApiFunctionType.GET_MANY, properties, properties.where, async (): Promise<Array<E>> => await Reflect.apply(getManyFunction, service, [properties])),
+							run: async (properties: TApiFunctionGetManyProperties<E>): Promise<Array<E>> => await ApiControllerGeneratedReadScopeStorage.run(EApiFunctionType.GET_MANY, properties, properties.where, async (): Promise<Array<E>> => ApiRouteResponseNullRelationReferences(await Reflect.apply(getManyFunction, service, [properties]), responseRead.referenceRelations)),
 							validateStorageValue,
 						});
 					}
@@ -723,8 +727,7 @@ export class ApiRouteRuntime {
 					}
 
 					const requestProperties: TApiFunctionGetListProperties<E> = {
-						relationLoadStrategy: routeConfig.relations?.response?.load?.relationLoadStrategy,
-						relations: routeConfig.relations?.response?.load?.include,
+						...responseRead.properties,
 						skip: effectiveLimit * (effectivePage - 1),
 						take: effectiveLimit,
 						where: scopedFilter ?? filter,
@@ -744,7 +747,13 @@ export class ApiRouteRuntime {
 
 					markAfterBoundary();
 
-					return await ApiControllerGeneratedReadScopeStorage.run(EApiFunctionType.GET_LIST, requestProperties, requestProperties.where, async (): Promise<unknown> => await Reflect.apply(getListFunction, service, [requestProperties]));
+					return await ApiControllerGeneratedReadScopeStorage.run(EApiFunctionType.GET_LIST, requestProperties, requestProperties.where, async (): Promise<unknown> => {
+						const list: unknown = await Reflect.apply(getListFunction, service, [requestProperties]);
+
+						ApiRouteResponseNullRelationReferences((list as { items?: unknown } | null | undefined)?.items, responseRead.referenceRelations);
+
+						return list;
+					});
 				});
 			}
 		}
@@ -943,7 +952,7 @@ export class ApiRouteRuntime {
 		eventManager: EntityManager | undefined,
 		isScopedWrite: boolean,
 	): Promise<E> {
-		const responseLoad: IApiControllerPropertiesRouteBaseRelationsResponseLoad<E> | undefined = routeConfig.relations?.response?.load;
+		const responseRead: IApiRouteResponseRelationRead<E> = ApiRouteResponseRelationRead(options.controller.service.repository, routeConfig.relations?.response);
 
 		targets.body ??= {} as never;
 		await this.loadWriteRelations(options, routeConfig, targets.body as Record<string, unknown>);
@@ -954,8 +963,7 @@ export class ApiRouteRuntime {
 
 		// The route answers with the row it wrote, read as GET reads it by the key the request resolved, so neither the body's raw relation keys nor the update result shape the response.
 		const requestProperties: TApiFunctionGetProperties<E> = {
-			relationLoadStrategy: responseLoad?.relationLoadStrategy,
-			relations: responseLoad?.include,
+			...responseRead.properties,
 			// The write addressed one row by these criteria and the body cannot change its key, so they still name that row.
 			where: updateCriteria,
 		};
@@ -963,7 +971,7 @@ export class ApiRouteRuntime {
 		// The reload reads through the same scope as the write, so a body that moved the row out of it misses here; inside the scoped write's transaction that miss rolls the update back.
 		return await ApiControllerGeneratedReadScopeStorage.run(EApiFunctionType.GET, requestProperties, requestProperties.where, async (): Promise<E> => {
 			try {
-				return await Reflect.apply(getFunction, service, [requestProperties]);
+				return ApiRouteResponseNullRelationReferences(await Reflect.apply(getFunction, service, [requestProperties]), responseRead.referenceRelations);
 			} catch (error) {
 				if (isScopedWrite && ApiControllerGeneratedReadScopeStorage.isReadMissed(requestProperties)) {
 					throw new ForbiddenException();
@@ -1137,11 +1145,15 @@ export class ApiRouteRuntime {
 			key[field] = value;
 		}
 
-		return await service.get({
-			relationLoadStrategy: runtimeProperties.relations?.response?.load?.relationLoadStrategy,
-			relations: runtimeProperties.relations?.response?.load?.include,
-			where: await this.resolveKeyWhere(service, key, primaryFields),
-		});
+		const responseRead: IApiRouteResponseRelationRead<E> = ApiRouteResponseRelationRead(repository, runtimeProperties.relations?.response);
+
+		return ApiRouteResponseNullRelationReferences(
+			await service.get({
+				...responseRead.properties,
+				where: await this.resolveKeyWhere(service, key, primaryFields),
+			}),
+			responseRead.referenceRelations,
+		);
 	}
 
 	/**

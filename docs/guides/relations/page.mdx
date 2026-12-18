@@ -140,6 +140,25 @@ To-many relations (`OneToMany`, `ManyToMany`) are projected element by element, 
 
 Null elements inside a loaded array are left in place, the same way a `null` to-one value is left unchanged. The order of to-many elements is not guaranteed: it is whatever the database returns for the relation load.
 
+### References Read From Join Columns
+
+A to-one relation that a route publishes only as its reference often needs no join: the row already holds the reference in its join columns. The route reads such a relation from the row's join column values through TypeORM `loadRelationIds`, and does not join the related table, when all of these hold:
+
+- it is a top-level `include` entry set to `true`;
+- it is a `@ManyToOne`, or a `@OneToOne` with `@JoinColumn` on this side;
+- the reference key, `id` by default, is a column its join columns reference, such as `id` for `authorId → id`, or `code` for a composite `(pairCode → code, pairRegion → region)`;
+- it is not `eager`, its target has no `@DeleteDateColumn`, and its target is not part of a single-table hierarchy (`@TableInheritance` or `@ChildEntity`), so the reference stays whatever the join reads for a row of another subtype.
+
+Every other relation is loaded as before, by a join or by the `relationLoadStrategy`. GET, GET_LIST on PAGE and CURSOR, the reads that answer generated `POST`, `PUT` and `PATCH`, and custom routes that load `relations.response` follow the same rule.
+
+| Join column value                  | Joined key (`code` on `authorId → id`) | Key read from the join columns (`id` on `authorId → id`) |
+| ---------------------------------- | -------------------------------------- | -------------------------------------------------------- |
+| Names a row                        | `{ "code": "a" }`                      | `{ "id": "a1" }`                                         |
+| `null`, or any of composite `null` | `null`                                 | `null`                                                   |
+| Names no row (no foreign key)      | `null`                                 | `{ "id": "a1" }`                                         |
+
+From 5.5.0, a relation read from its join columns that names no row, which a table without a foreign key allows, is published as its reference `{ id }` instead of `null`. A client that read `null` as "the related row does not exist" must read the related row to know. Subscribers and transformers that run before the projection (function `onAfterGet`, `onAfterGetList` and `onAfterGetMany`, route `AFTER`, `response` transformers) now see the relation as the object of its referenced columns, such as `{ id }` or `{ code, region }`, not as a loaded row, so a subscriber that read another column of the related row must load it itself, or the route must leave the relation to a join: make the include nested, such as `{ author: { id: true } }`.
+
 ### Response Schema
 
 The generated response DTO of a route describes each relation exactly as that route sends it, and Swagger is generated from the same DTO, so the schema matches the wire for every reference shape and key, to-one and to-many:
