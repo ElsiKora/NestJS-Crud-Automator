@@ -5,8 +5,9 @@ import type { TApiEntityReference } from "@type/api-entity-reference.type";
 import type { TTypeOrmInheritanceMetadataArguments, TTypeOrmMetadataArgumentsStorage, TTypeOrmRelationMetadataArguments } from "@type/utility/typeorm";
 import type { EntityMetadata } from "typeorm";
 
+import { ApiControllerGeneratedDisabledFunction } from "@class/api/controller/generated/disabled-function.class";
 import { ApiServiceBase } from "@class/api/service-base.class";
-import { EApiControllerRelationReferenceShape, EApiFunctionTransactionMode, EApiRouteType } from "@enum/decorator/api";
+import { EApiControllerRelationReferenceShape, EApiFunctionTransactionMode, EApiFunctionType, EApiRouteType } from "@enum/decorator/api";
 import { DatabaseTypeOrmGetChildEntities } from "@utility/database/typeorm/get/child-entities.utility";
 import { DatabaseTypeOrmIsInverseSideRelation } from "@utility/database/typeorm/is/inverse-side-relation.utility";
 import { EnumIsValue } from "@utility/enum/is-value.utility";
@@ -19,7 +20,7 @@ const REQUEST_RELATIONS_BOOTSTRAP_CHECKS: WeakMap<object, Array<{ owner: string;
 
 export class ApiControllerRequestRelationsValidator {
 	/**
-	 * Checks what only exists once the application runs: the service of every enabled include,
+	 * Checks what only exists once the application runs: the service of every enabled include, whose GET function `@ApiService` must not disable,
 	 * and nested include keys, whose relation types are lazy until TypeORM has built its metadata.
 	 * Nested keys follow TypeORM, because the include is passed to the find of the related service.
 	 * @param {unknown} controller - Controller instance with its injected services.
@@ -46,6 +47,10 @@ export class ApiControllerRequestRelationsValidator {
 
 			if (!(service instanceof ApiServiceBase)) {
 				throw ErrorException(`${owner} relations.request key "${relationKey}" needs ${serviceName} to be an instance of ApiServiceBase`);
+			}
+
+			if (ApiControllerGeneratedDisabledFunction.isDisabled(service, EApiFunctionType.GET)) {
+				throw ErrorException(`${owner} relations.request key "${relationKey}" reads the related row through the GET function of ${serviceName} (service "${service.constructor.name}"), but @ApiService disables that function with functions.get.generation.isEnabled: false. Enable the function, or leave "${relationKey}" out of relations.request.load.include.`);
 			}
 
 			const repository: unknown = (service as { repository?: unknown }).repository;

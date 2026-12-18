@@ -1,4 +1,6 @@
 import { ApiService } from "@decorator/api/service/decorator";
+import { ApiControllerGeneratedDisabledFunction } from "@class/api/controller/generated/disabled-function.class";
+import { ApiControllerGeneratedFunctionCapability } from "@class/api/controller/generated/function-capability.class";
 import { ApiFunctionTransactionScope } from "@class/api/function/transaction/scope.class";
 import { ApiServiceBase } from "@class/api/service-base.class";
 import { ApiSubscriberExecutor } from "@class/api/subscriber/executor.class";
@@ -460,5 +462,130 @@ describe("ApiService", () => {
 		await expect(ApiFunctionTransactionScope.runWithDataSource(dataSource, { name: "noneMode" }, async () => await service.create({ name: "created" }))).rejects.toThrow("ApiFunction transaction mode NONE cannot run inside an active transaction");
 		expect(errorSpy).toHaveBeenCalledWith(expect.any(Function), expect.any(ServiceEntity), EApiFunctionType.CREATE, EApiSubscriberOnType.BEFORE_ERROR, expect.any(Object), expect.any(Error));
 		expect(repository.save).not.toHaveBeenCalled();
+	});
+
+	describe("a function disabled with generation.isEnabled: false", () => {
+		const GENERATED_FUNCTION_TYPES: ReadonlyArray<EApiFunctionType> = [EApiFunctionType.CREATE, EApiFunctionType.DELETE, EApiFunctionType.GET, EApiFunctionType.GET_LIST, EApiFunctionType.GET_MANY, EApiFunctionType.UPDATE];
+
+		/**
+		 * Builds a repository whose every method records its calls.
+		 * @returns {Record<string, ReturnType<typeof vi.fn>>} Repository.
+		 */
+		function createRepository(): Record<string, ReturnType<typeof vi.fn>> {
+			return { find: vi.fn(async () => []), findAndCount: vi.fn(async () => [[], 0]), findOne: vi.fn(async () => ({ id: "id-1" })), remove: vi.fn(async (entity: unknown) => entity), save: vi.fn(async (entity: unknown) => entity) };
+		}
+
+		it.each(GENERATED_FUNCTION_TYPES)("rejects every call of a disabled %s function, naming the service, the function and the switch", async (functionType: EApiFunctionType) => {
+			const repository: Record<string, ReturnType<typeof vi.fn>> = createRepository();
+			const name: string = functionType.replaceAll(/([A-Z])/g, "_$1").toUpperCase();
+
+			@ApiService({ entity: ServiceEntity, functions: { [functionType]: { generation: { isEnabled: false } } } })
+			class DisabledFunctionService extends ApiServiceBase<ServiceEntity> {
+				public constructor(public repository: unknown) {
+					super();
+				}
+			}
+
+			const service: DisabledFunctionService = new DisabledFunctionService(repository);
+			const call: () => Promise<unknown> = Reflect.get(service, functionType) as () => Promise<unknown>;
+
+			expect(Object.prototype.hasOwnProperty.call(service, functionType)).toBe(true);
+			expect(call).not.toBe(Reflect.get(ApiServiceBase.prototype, functionType));
+			await expect(Reflect.apply(call, service, [{ where: { id: "id-1" } }, { name: "changed" }])).rejects.toThrow(`[NestJS-Crud-Automator] Function "DisabledFunctionService.${functionType}" is disabled: @ApiService sets functions.${functionType}.generation.isEnabled to false, so the service has no ${name} function to call.`);
+
+			for (const method of Object.values(repository)) {
+				expect(method).not.toHaveBeenCalled();
+			}
+
+			expect(ApiControllerGeneratedDisabledFunction.isDisabled(service, functionType)).toBe(true);
+			expect(() => ApiControllerGeneratedFunctionCapability.resolve(service, functionType, functionType as never, ServiceEntity)).toThrow("is not protected by its built-in decorator");
+		});
+
+		it("keeps generating the functions a read-only service leaves out of the map", async () => {
+			const repository: Record<string, ReturnType<typeof vi.fn>> = createRepository();
+
+			@ApiService({
+				entity: ServiceEntity,
+				functions: {
+					[EApiFunctionType.CREATE]: { generation: { isEnabled: false } },
+					[EApiFunctionType.DELETE]: { generation: { isEnabled: false } },
+					[EApiFunctionType.GET]: { generation: { isEnabled: true }, transaction: { mode: EApiFunctionTransactionMode.SUPPORTS } },
+					[EApiFunctionType.UPDATE]: { generation: { isEnabled: false } },
+				},
+			})
+			class ReadOnlyService extends ApiServiceBase<ServiceEntity> {
+				public constructor(public repository: unknown) {
+					super();
+				}
+			}
+
+			const service: ReadOnlyService = new ReadOnlyService(repository);
+
+			await expect(service.get({ where: { id: "id-1" } })).resolves.toMatchObject({ id: "id-1" });
+			await expect(service.getMany({ where: { id: "id-1" } })).resolves.toEqual([]);
+			await expect(service.create({ name: "created" })).rejects.toThrow('Function "ReadOnlyService.create" is disabled');
+			await expect(service.update({ id: "id-1" }, { name: "changed" })).rejects.toThrow('Function "ReadOnlyService.update" is disabled');
+			await expect(service.delete({ id: "id-1" })).rejects.toThrow('Function "ReadOnlyService.delete" is disabled');
+			expect(repository.save).not.toHaveBeenCalled();
+			expect(repository.remove).not.toHaveBeenCalled();
+
+			for (const functionType of [EApiFunctionType.GET, EApiFunctionType.GET_LIST, EApiFunctionType.GET_MANY]) {
+				expect(ApiControllerGeneratedDisabledFunction.isDisabled(service, functionType)).toBe(false);
+			}
+		});
+
+		it("refuses at class decoration a class that declares its own method of a disabled function", () => {
+			expect(() => {
+				@ApiService({ entity: ServiceEntity, functions: { [EApiFunctionType.CREATE]: { generation: { isEnabled: false } } } })
+				class OwnCreateService extends ApiServiceBase<ServiceEntity> {
+					public override create(): Promise<ServiceEntity> {
+						return Promise.resolve({ id: "own" } as ServiceEntity);
+					}
+				}
+
+				return OwnCreateService;
+			}).toThrow('[NestJS-Crud-Automator] Service "OwnCreateService" declares its own create method and also disables the CREATE function with functions.create.generation.isEnabled: false. Remove the method, or remove that entry');
+		});
+
+		it("refuses at class decoration a method a parent class declares", () => {
+			class ParentService extends ApiServiceBase<ServiceEntity> {
+				public override getList(): never {
+					throw new Error("parent");
+				}
+			}
+
+			expect(() => ApiService({ entity: ServiceEntity, functions: { [EApiFunctionType.GET_LIST]: { generation: { isEnabled: false } } } })(class ChildService extends ParentService {})).toThrow('Service "ChildService" declares its own getList method and also disables the GET_LIST function');
+		});
+
+		it("refuses at construction an instance field of a disabled function", () => {
+			@ApiService({ entity: ServiceEntity, functions: { [EApiFunctionType.DELETE]: { generation: { isEnabled: false } } } })
+			class FieldDeleteService {
+				public delete: () => Promise<void> = async (): Promise<void> => undefined;
+			}
+
+			expect(() => new FieldDeleteService()).toThrow('Service "FieldDeleteService" declares its own delete method and also disables the DELETE function');
+		});
+
+		it.each([[{ generation: { isEnabled: false }, transaction: { mode: EApiFunctionTransactionMode.SUPPORTS } }], [{ generation: { isEnabled: false }, persistenceMode: EApiFunctionUpdatePersistenceMode.PATCH }]])("refuses a disabled entry that also configures the function: %j", (entry: object) => {
+			expect(() => ApiService({ entity: ServiceEntity, functions: { [EApiFunctionType.UPDATE]: entry } } as unknown as TApiServiceProperties<ServiceEntity>)(class ConfiguredService {})).toThrow('Service "ConfiguredService" disables its UPDATE function with functions.update.generation.isEnabled: false, so that entry takes no transaction or persistenceMode.');
+		});
+
+		it("does not ask a disabled PATCH update for a transaction", () => {
+			expect(() => ApiService({ entity: ServiceEntity, functions: { [EApiFunctionType.UPDATE]: { generation: { isEnabled: false } } } })(class DisabledUpdateService {})).not.toThrow();
+		});
+
+		it("types a disabled entry with generation only", () => {
+			const properties: Array<TApiServiceProperties<ServiceEntity>> = [
+				{ entity: ServiceEntity, functions: { [EApiFunctionType.GET_LIST]: { generation: { isEnabled: false } } } },
+				// @ts-expect-error A disabled entry takes no transaction.
+				{ entity: ServiceEntity, functions: { [EApiFunctionType.CREATE]: { generation: { isEnabled: false }, transaction: { mode: EApiFunctionTransactionMode.SUPPORTS } } } },
+				// @ts-expect-error A disabled entry takes no persistence mode.
+				{ entity: ServiceEntity, functions: { [EApiFunctionType.UPDATE]: { generation: { isEnabled: false }, persistenceMode: EApiFunctionUpdatePersistenceMode.SAVE } } },
+				// @ts-expect-error An enabled entry still needs its transaction.
+				{ entity: ServiceEntity, functions: { [EApiFunctionType.GET]: { generation: { isEnabled: true } } } },
+			];
+
+			expect(properties).toHaveLength(4);
+		});
 	});
 });

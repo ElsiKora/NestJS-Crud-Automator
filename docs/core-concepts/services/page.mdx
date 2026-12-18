@@ -126,6 +126,38 @@ Generated methods refuse a `where` that TypeORM would widen. A condition set to 
 
 The refusal surfaces as `InternalServerErrorException`, because it is a programming error in the calling code, not bad client input.
 
+## Read-Only Services
+
+A service can leave any generated function out with `functions[type].generation.isEnabled: false`, the same switch routes use. A read-only service disables the three write functions; every function without an entry is still generated:
+
+```typescript filename="user-read.service.ts" copy
+@Injectable()
+@ApiService<UserEntity>({
+	entity: UserEntity,
+	functions: {
+		[EApiFunctionType.CREATE]: { generation: { isEnabled: false } },
+		[EApiFunctionType.DELETE]: { generation: { isEnabled: false } },
+		[EApiFunctionType.UPDATE]: { generation: { isEnabled: false } },
+	},
+})
+export class UserReadService extends ApiServiceBase<UserEntity> {
+	constructor(
+		@InjectRepository(UserEntity)
+		public repository: Repository<UserEntity>,
+	) {
+		super();
+	}
+}
+```
+
+- A disabled entry takes only `generation`, with no `transaction` or `persistenceMode`.
+- Calling a disabled function rejects with an error that names the service, the function and the switch, and touches no row. It never falls through to the `ApiServiceBase` stub, which would resolve as if it wrote.
+- A controller whose enabled generated route needs a disabled function fails at startup and names the route and the service. Disable that route on the controller too: a read-only service suits a controller with only the GET and GET_LIST routes enabled. A request relation load reads its related row through that service's `get`, so a service with a disabled `get` cannot serve one.
+- A class that also declares its own method of a disabled function fails when it is declared.
+- The class type still lists `create`, because a decorator cannot narrow it. Inject the service as `Pick<UserReadService, "get" | "getList" | "getMany">` where the narrower type helps.
+
+See [`@ApiService`](/docs/nestjs-crud-automator/api-reference/decorators/api-service/api-service#disabled-functions) for the exact rules.
+
 ## Custom Methods
 
 Use names other than `create`, `get`, `getList`, `getMany`, `update`, and `delete` for ordinary domain methods. A [generated `CREATE`](/docs/nestjs-crud-automator/guides/authorization#scoped-create) treats `create` like the others, and its controller fails at startup when `create` or `get` is not protected. Starting with the 4.0 capability boundary, generated controller routes invoke those reserved operations only when the exact function was produced for the same entity and function type by `@ApiService` or the matching built-in `@ApiFunction*` decorator. Undecorated overrides can still be called directly, but generated routes reject them before the Automator-managed route transaction or repository I/O. Prefer subscribers for generated CRUD lifecycle changes and `@ApiFunctionCustom` or a custom route for a distinct operation. See [Migrating to 4.0](/docs/nestjs-crud-automator/guides/migrating-to-4-0).

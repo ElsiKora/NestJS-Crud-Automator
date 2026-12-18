@@ -29,6 +29,7 @@ import type {
 	IApiFunctionUpdateProperties,
 	TApiFunctionProperties,
 	TApiServiceProperties,
+	TApiServiceFunctionDisabledProperties,
 	IApiHookPermissionSource,
 	IApiSubscriberFunctionExecutionContextData,
 	IApiSubscriberFunctionExecutionContextUpdateData,
@@ -650,5 +651,15 @@ describe("public API exports (E2E)", () => {
 			expect(typeof built.ApiService(service)).toBe("function");
 			expect(typeof built.ApiFunctionUpdate({ entity: PublicApiUser })).toBe("function");
 		}
+	});
+
+	it("types a disabled generated service function through the package root", (): void => {
+		const disabled = { generation: { isEnabled: false } } satisfies TApiServiceFunctionDisabledProperties;
+		const service = {
+			entity: PublicApiUser,
+			functions: { [EApiFunctionType.CREATE]: disabled, [EApiFunctionType.DELETE]: disabled, [EApiFunctionType.UPDATE]: disabled },
+		} satisfies TApiServiceProperties<PublicApiUser>;
+
+		expect(typeof ApiService(service)).toBe("function");
 	});
 });

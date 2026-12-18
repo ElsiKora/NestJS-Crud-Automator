@@ -3,6 +3,7 @@ import type { IApiGetListResponseResult } from "@interface/decorator/api";
 import type { TApiFunctionCreateProperties, TApiFunctionDeleteCriteria, TApiFunctionGetListProperties, TApiFunctionGetManyProperties, TApiFunctionGetProperties, TApiFunctionUpdateCriteria, TApiFunctionUpdateProperties } from "@type/decorator/api/function";
 import type { TApiServiceProperties } from "@type/decorator/api/service";
 
+import { ApiControllerGeneratedDisabledFunction } from "@class/api/controller/generated/disabled-function.class";
 import { ApiControllerGeneratedFunctionCapability } from "@class/api/controller/generated/function-capability.class";
 import { ApiServiceBase } from "@class/api/service-base.class";
 import { ApiFunction } from "@decorator/api/function";
@@ -27,10 +28,19 @@ export function ApiService<E extends IApiBaseEntity>(properties: TApiServiceProp
 		}
 	}
 
+	const disabledFunctionTypes: ReadonlySet<EApiFunctionType> = new Set<EApiFunctionType>(Object.values(EApiFunctionType).filter((functionType: EApiFunctionType): boolean => functions?.[functionType]?.generation?.isEnabled === false));
+
 	// eslint-disable-next-line @elsikora/typescript/no-explicit-any
 	return function <TFunction extends new (...arguments_: Array<any>) => object>(target: TFunction): TFunction {
+		for (const functionType of disabledFunctionTypes) {
+			ApiServiceAssertDisabledFunction(target, functionType, functions?.[functionType]);
+		}
+
 		// The generated update is built at call time, so a misconfigured PATCH is checked here, when the service class is declared.
-		ApiFunctionAssertUpdatePersistence(target, EApiFunctionType.UPDATE, functions?.[EApiFunctionType.UPDATE]?.persistenceMode, functions?.[EApiFunctionType.UPDATE]?.transaction?.mode);
+		if (!disabledFunctionTypes.has(EApiFunctionType.UPDATE)) {
+			ApiFunctionAssertUpdatePersistence(target, EApiFunctionType.UPDATE, functions?.[EApiFunctionType.UPDATE]?.persistenceMode, functions?.[EApiFunctionType.UPDATE]?.transaction?.mode);
+		}
+
 		const originalConstructor: TFunction = target;
 
 		// eslint-disable-next-line @elsikora/typescript/no-explicit-any
@@ -40,7 +50,16 @@ export function ApiService<E extends IApiBaseEntity>(properties: TApiServiceProp
 				// eslint-disable-next-line @elsikora/typescript/no-unsafe-argument
 				super(..._arguments);
 
-				if (ApiServiceShouldDefineFunction(this, originalConstructor.prototype, EApiFunctionType.GET_LIST)) {
+				// A disabled function replaces the ApiServiceBase stub, which would resolve as if it wrote.
+				for (const functionType of disabledFunctionTypes) {
+					if (Object.prototype.hasOwnProperty.call(this, functionType)) {
+						throw ErrorException(ApiServiceDescribeDisabledOwnFunction(originalConstructor.name, functionType));
+					}
+
+					ApiControllerGeneratedDisabledFunction.define(this, functionType);
+				}
+
+				if (!disabledFunctionTypes.has(EApiFunctionType.GET_LIST) && ApiServiceShouldDefineFunction(this, originalConstructor.prototype, EApiFunctionType.GET_LIST)) {
 					Object.defineProperty(this, EApiFunctionType.GET_LIST, {
 						// eslint-disable-next-line @elsikora/typescript/naming-convention
 						configurable: true,
@@ -82,7 +101,7 @@ export function ApiService<E extends IApiBaseEntity>(properties: TApiServiceProp
 					ApiControllerGeneratedFunctionCapability.markOwn(this, EApiFunctionType.GET_LIST, EApiFunctionType.GET_LIST, entity, functions?.[EApiFunctionType.GET_LIST]?.transaction?.mode ?? EApiFunctionTransactionMode.SUPPORTS);
 				}
 
-				if (ApiServiceShouldDefineFunction(this, originalConstructor.prototype, EApiFunctionType.GET)) {
+				if (!disabledFunctionTypes.has(EApiFunctionType.GET) && ApiServiceShouldDefineFunction(this, originalConstructor.prototype, EApiFunctionType.GET)) {
 					Object.defineProperty(this, EApiFunctionType.GET, {
 						// eslint-disable-next-line @elsikora/typescript/naming-convention
 						configurable: true,
@@ -124,7 +143,7 @@ export function ApiService<E extends IApiBaseEntity>(properties: TApiServiceProp
 					ApiControllerGeneratedFunctionCapability.markOwn(this, EApiFunctionType.GET, EApiFunctionType.GET, entity, functions?.[EApiFunctionType.GET]?.transaction?.mode ?? EApiFunctionTransactionMode.SUPPORTS);
 				}
 
-				if (ApiServiceShouldDefineFunction(this, originalConstructor.prototype, EApiFunctionType.GET_MANY)) {
+				if (!disabledFunctionTypes.has(EApiFunctionType.GET_MANY) && ApiServiceShouldDefineFunction(this, originalConstructor.prototype, EApiFunctionType.GET_MANY)) {
 					Object.defineProperty(this, EApiFunctionType.GET_MANY, {
 						// eslint-disable-next-line @elsikora/typescript/naming-convention
 						configurable: true,
@@ -166,7 +185,7 @@ export function ApiService<E extends IApiBaseEntity>(properties: TApiServiceProp
 					ApiControllerGeneratedFunctionCapability.markOwn(this, EApiFunctionType.GET_MANY, EApiFunctionType.GET_MANY, entity, functions?.[EApiFunctionType.GET_MANY]?.transaction?.mode ?? EApiFunctionTransactionMode.SUPPORTS);
 				}
 
-				if (ApiServiceShouldDefineFunction(this, originalConstructor.prototype, EApiFunctionType.CREATE)) {
+				if (!disabledFunctionTypes.has(EApiFunctionType.CREATE) && ApiServiceShouldDefineFunction(this, originalConstructor.prototype, EApiFunctionType.CREATE)) {
 					Object.defineProperty(this, EApiFunctionType.CREATE, {
 						// eslint-disable-next-line @elsikora/typescript/naming-convention
 						configurable: true,
@@ -208,7 +227,7 @@ export function ApiService<E extends IApiBaseEntity>(properties: TApiServiceProp
 					ApiControllerGeneratedFunctionCapability.markOwn(this, EApiFunctionType.CREATE, EApiFunctionType.CREATE, entity, functions?.[EApiFunctionType.CREATE]?.transaction?.mode ?? EApiFunctionTransactionMode.SUPPORTS);
 				}
 
-				if (ApiServiceShouldDefineFunction(this, originalConstructor.prototype, EApiFunctionType.UPDATE)) {
+				if (!disabledFunctionTypes.has(EApiFunctionType.UPDATE) && ApiServiceShouldDefineFunction(this, originalConstructor.prototype, EApiFunctionType.UPDATE)) {
 					Object.defineProperty(this, EApiFunctionType.UPDATE, {
 						// eslint-disable-next-line @elsikora/typescript/naming-convention
 						configurable: true,
@@ -251,7 +270,7 @@ export function ApiService<E extends IApiBaseEntity>(properties: TApiServiceProp
 					ApiControllerGeneratedFunctionCapability.markOwn(this, EApiFunctionType.UPDATE, EApiFunctionType.UPDATE, entity, functions?.[EApiFunctionType.UPDATE]?.transaction?.mode ?? EApiFunctionTransactionMode.SUPPORTS);
 				}
 
-				if (ApiServiceShouldDefineFunction(this, originalConstructor.prototype, EApiFunctionType.DELETE)) {
+				if (!disabledFunctionTypes.has(EApiFunctionType.DELETE) && ApiServiceShouldDefineFunction(this, originalConstructor.prototype, EApiFunctionType.DELETE)) {
 					Object.defineProperty(this, EApiFunctionType.DELETE, {
 						// eslint-disable-next-line @elsikora/typescript/naming-convention
 						configurable: true,
@@ -305,6 +324,58 @@ export function ApiService<E extends IApiBaseEntity>(properties: TApiServiceProp
 }
 
 /**
+ * Refuses, when the service class is declared, a disabled function entry that also configures the function or names a method the class declares.
+ * @param {{ name: string; prototype: unknown }} target - Service class.
+ * @param {string} target.name - Service class name.
+ * @param {unknown} target.prototype - Service prototype.
+ * @param {EApiFunctionType} functionType - Disabled function.
+ * @param {unknown} entry - Entry of that function in the `functions` map.
+ * @returns {void}
+ * @throws {Error} When the entry sets a transaction or a persistence mode, or the class declares its own method of that name.
+ */
+function ApiServiceAssertDisabledFunction(target: { name: string; prototype: unknown }, functionType: EApiFunctionType, entry: unknown): void {
+	const record: Record<string, unknown> = entry as Record<string, unknown>;
+
+	if (record.transaction !== undefined || record.persistenceMode !== undefined) {
+		throw ErrorException(`Service "${target.name}" disables its ${functionType.replaceAll(/([A-Z])/g, "_$1").toUpperCase()} function with functions.${functionType}.generation.isEnabled: false, so that entry takes no transaction or persistenceMode. Remove them, or enable the function.`);
+	}
+
+	if (ApiServiceHasOwnMethod(target.prototype, functionType)) {
+		throw ErrorException(ApiServiceDescribeDisabledOwnFunction(target.name, functionType));
+	}
+}
+
+/**
+ * Describes a service that disables a function and also declares its own function of that name.
+ * @param {string} serviceName - Service class name.
+ * @param {EApiFunctionType} functionType - Disabled function.
+ * @returns {string} Error message.
+ */
+function ApiServiceDescribeDisabledOwnFunction(serviceName: string, functionType: EApiFunctionType): string {
+	return `Service "${serviceName}" declares its own ${functionType} method and also disables the ${functionType.replaceAll(/([A-Z])/g, "_$1").toUpperCase()} function with functions.${functionType}.generation.isEnabled: false. Remove the method, or remove that entry: @ApiService neither generates nor replaces a function the class declares.`;
+}
+
+/**
+ * Checks whether a service class declares a method of a generated function's name, the ApiServiceBase stub aside.
+ * @param {unknown} prototype - Original service prototype.
+ * @param {EApiFunctionType} functionName - Generated function name.
+ * @returns {boolean} True when the class or a parent other than ApiServiceBase declares the method.
+ */
+function ApiServiceHasOwnMethod(prototype: unknown, functionName: EApiFunctionType): boolean {
+	let currentPrototype: null | object = typeof prototype === "object" && prototype !== null ? prototype : null;
+
+	while (currentPrototype && currentPrototype !== Object.prototype) {
+		if (Object.prototype.hasOwnProperty.call(currentPrototype, functionName)) {
+			return currentPrototype !== ApiServiceBase.prototype;
+		}
+
+		currentPrototype = Object.getPrototypeOf(currentPrototype) as null | object;
+	}
+
+	return false;
+}
+
+/**
  * Checks whether ApiService should define a generated function on the instance.
  * @param {unknown} instance - Service instance after constructor field initializers ran.
  * @param {unknown} prototype - Original service prototype.
@@ -316,15 +387,5 @@ function ApiServiceShouldDefineFunction(instance: unknown, prototype: unknown, f
 		return false;
 	}
 
-	let currentPrototype: null | object = typeof prototype === "object" && prototype !== null ? prototype : null;
-
-	while (currentPrototype && currentPrototype !== Object.prototype) {
-		if (Object.prototype.hasOwnProperty.call(currentPrototype, functionName)) {
-			return currentPrototype === ApiServiceBase.prototype;
-		}
-
-		currentPrototype = Object.getPrototypeOf(currentPrototype) as null | object;
-	}
-
-	return true;
+	return !ApiServiceHasOwnMethod(prototype, functionName);
 }

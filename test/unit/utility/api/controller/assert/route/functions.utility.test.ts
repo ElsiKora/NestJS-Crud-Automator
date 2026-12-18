@@ -1,10 +1,11 @@
 import type { IApiControllerProperties, IApiFunctionProperties } from "@interface/decorator/api";
 
+import { ApiControllerGeneratedDisabledFunction } from "@class/api/controller/generated/disabled-function.class";
 import { ApiFunctionCreate } from "@decorator/api/function/create.decorator";
 import { ApiFunctionDelete } from "@decorator/api/function/delete.decorator";
 import { ApiFunctionGet } from "@decorator/api/function/get/decorator";
 import { ApiFunctionUpdate } from "@decorator/api/function/update.decorator";
-import { EApiFunctionTransactionMode, EApiFunctionType, EApiRouteType } from "@enum/decorator/api";
+import { EApiControllerGetListQueryPaginationMode, EApiControllerRequestTarget, EApiFunctionTransactionMode, EApiFunctionType, EApiRouteType } from "@enum/decorator/api";
 import { ApiControllerAssertRouteFunctions } from "@utility/api/controller/assert";
 import { describe, expect, it } from "vitest";
 
@@ -121,6 +122,63 @@ describe("ApiControllerAssertRouteFunctions", () => {
 		const name: string = functionType.toUpperCase();
 
 		expect(() => ApiControllerAssertRouteFunctions(createProperties(routeType), createService(modes, functionType), "ItemController")).toThrow(`Controller "ItemController" route "${routeType}" ${purpose} the ${name} function of service "AssertFunctionsService", but that service has no ${name} function protected by its built-in decorator. Let @ApiService define it, or decorate a method with`);
+	});
+
+	describe("a function @ApiService disables", () => {
+		/**
+		 * Builds a service whose functions run in SUPPORTS, with the given functions disabled.
+		 * @param {ReadonlyArray<EApiFunctionType>} functionTypes - Functions the service disables.
+		 * @returns {object} Service instance.
+		 */
+		function createDisabledService(functionTypes: ReadonlyArray<EApiFunctionType>): object {
+			const service: object = createService(ALL_SUPPORTS);
+
+			for (const functionType of functionTypes) {
+				ApiControllerGeneratedDisabledFunction.define(service, functionType);
+			}
+
+			return service;
+		}
+
+		it.each<[EApiRouteType, EApiFunctionType, string, string]>([
+			[EApiRouteType.CREATE, EApiFunctionType.CREATE, "CREATE", "writes through"],
+			[EApiRouteType.CREATE, EApiFunctionType.GET, "GET", "reads its response through"],
+			[EApiRouteType.DELETE, EApiFunctionType.DELETE, "DELETE", "writes through"],
+			[EApiRouteType.GET, EApiFunctionType.GET, "GET", "reads its response through"],
+			[EApiRouteType.GET_LIST, EApiFunctionType.GET_LIST, "GET_LIST", "reads through"],
+			[EApiRouteType.PARTIAL_UPDATE, EApiFunctionType.UPDATE, "UPDATE", "writes through"],
+			[EApiRouteType.PARTIAL_UPDATE, EApiFunctionType.GET, "GET", "reads its response through"],
+			[EApiRouteType.UPDATE, EApiFunctionType.UPDATE, "UPDATE", "writes through"],
+			[EApiRouteType.UPDATE, EApiFunctionType.GET, "GET", "reads its response through"],
+		])("refuses route %s when its %s function is disabled, naming the route and the service", (routeType: EApiRouteType, functionType: EApiFunctionType, name: string, purpose: string) => {
+			expect(() => ApiControllerAssertRouteFunctions(createProperties(routeType), createDisabledService([functionType]), "ItemController")).toThrow(`Controller "ItemController" route "${routeType}" ${purpose} the ${name} function of service "AssertFunctionsService", but @ApiService disables that function with functions.${functionType}.generation.isEnabled: false. Disable the route with routes.${routeType}.generation.isEnabled: false, or enable the function.`);
+		});
+
+		it("refuses a CURSOR getList route when the GET_MANY function is disabled, and starts it when only GET_LIST is", () => {
+			const properties: IApiControllerProperties<RuntimeRouteEntity> = createProperties(EApiRouteType.GET_LIST);
+			(properties.routes as Record<string, object>)[EApiRouteType.GET_LIST] = { request: { [EApiControllerRequestTarget.QUERY]: { pagination: { mode: EApiControllerGetListQueryPaginationMode.CURSOR } } } };
+
+			expect(() => ApiControllerAssertRouteFunctions(properties, createDisabledService([EApiFunctionType.GET_MANY]), "ItemController")).toThrow('Controller "ItemController" route "getList" reads through the GET_MANY function of service "AssertFunctionsService", but @ApiService disables that function with functions.getMany.generation.isEnabled: false.');
+			expect(() => ApiControllerAssertRouteFunctions(properties, createDisabledService([EApiFunctionType.GET_LIST]), "ItemController")).not.toThrow();
+		});
+
+		it("starts a PAGE getList route when only the GET_MANY function is disabled", () => {
+			expect(() => ApiControllerAssertRouteFunctions(createProperties(EApiRouteType.GET_LIST), createDisabledService([EApiFunctionType.GET_MANY]), "ItemController")).not.toThrow();
+		});
+
+		it("starts read routes on a service that disables every write function", () => {
+			const service: object = createDisabledService([EApiFunctionType.CREATE, EApiFunctionType.DELETE, EApiFunctionType.UPDATE]);
+
+			for (const routeType of [EApiRouteType.GET, EApiRouteType.GET_LIST]) {
+				expect(() => ApiControllerAssertRouteFunctions(createProperties(routeType), service, "ItemController")).not.toThrow();
+			}
+		});
+
+		it("does not check a disabled route", () => {
+			const service: object = createDisabledService(Object.values(EApiFunctionType).filter((functionType: EApiFunctionType): boolean => functionType !== EApiFunctionType.CUSTOM));
+
+			expect(() => ApiControllerAssertRouteFunctions({ entity: RuntimeRouteEntity, routes: Object.fromEntries(Object.values(EApiRouteType).map((routeType: EApiRouteType): [string, object] => [routeType, DISABLED])) } as unknown as IApiControllerProperties<RuntimeRouteEntity>, service, "ItemController")).not.toThrow();
+		});
 	});
 
 	it("does not check route getList", () => {

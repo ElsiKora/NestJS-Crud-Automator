@@ -4,8 +4,9 @@ import type { IApiBaseEntity } from "@interface/api-base-entity.interface";
 import type { IApiControllerPropertiesRouteBaseRelationsRequest } from "@interface/decorator/api";
 
 import { ApiServiceBase } from "@class/api";
+import { ApiControllerGeneratedDisabledFunction } from "@class/api/controller/generated/disabled-function.class";
 import { ApiControllerRequestRelationsValidator } from "@class/api/controller/request-relations-validator.class";
-import { EApiControllerRelationReferenceShape, EApiRouteType } from "@enum/decorator/api";
+import { EApiControllerRelationReferenceShape, EApiFunctionType, EApiRouteType } from "@enum/decorator/api";
 import { Column, DataSource, Entity, ManyToOne, PrimaryGeneratedColumn, Repository } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -167,6 +168,17 @@ describe("ApiControllerRequestRelationsValidator", () => {
 		it("rejects a missing service and one that is not an ApiServiceBase", () => {
 			expect(() => ApiControllerRequestRelationsValidator.assertLoaded({}, OWNER, config({ include: { owner: true } }))).toThrow('Route relations.request key "owner" needs the service ownerService on the controller');
 			expect(() => ApiControllerRequestRelationsValidator.assertLoaded({ ownerService: {} }, OWNER, config({ include: { owner: true } }))).toThrow('Route relations.request key "owner" needs ownerService to be an instance of ApiServiceBase');
+		});
+
+		it("rejects a service whose GET function @ApiService disables, and accepts one that disables only its writes", () => {
+			const readless: ValidatorOwnerService = new ValidatorOwnerService(undefined);
+			const readOnly: ValidatorOwnerService = new ValidatorOwnerService(undefined);
+
+			ApiControllerGeneratedDisabledFunction.define(readless, EApiFunctionType.GET);
+			ApiControllerGeneratedDisabledFunction.define(readOnly, EApiFunctionType.CREATE);
+
+			expect(() => ApiControllerRequestRelationsValidator.assertLoaded({ ownerService: readless }, OWNER, config({ include: { owner: true } }))).toThrow('Route relations.request key "owner" reads the related row through the GET function of ownerService (service "ValidatorOwnerService"), but @ApiService disables that function with functions.get.generation.isEnabled: false. Enable the function, or leave "owner" out of relations.request.load.include.');
+			expect(() => ApiControllerRequestRelationsValidator.assertLoaded({ ownerService: readOnly }, OWNER, config({ include: { owner: true } }))).not.toThrow();
 		});
 
 		it("leaves nested keys to request time for a service without a repository", () => {

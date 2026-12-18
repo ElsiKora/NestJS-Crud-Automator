@@ -16,6 +16,10 @@ Do not pass a raw object when the intended scope value is an object-valued scala
 
 Do not expect a generated route to invoke an arbitrary `create`, `get`, `getList`, `getMany`, `update`, or `delete` override. The capability boundary accepts only the exact same-entity/type function installed by `@ApiService` or the matching built-in `@ApiFunction*` decorator, and rejects other functions before the Automator-managed route transaction or repository I/O. Such an override may still be called directly. Generated CREATE accepts only such a `create` and `get`: a controller with another one fails at startup, a request-scoped controller answers `500` before the write, and UPDATE preflights a protected reload GET when configured. For generated-route customization, use subscribers; for distinct business behavior, use `@ApiFunctionCustom` or a custom route. A matching built-in decorator owns the resulting CRUD implementation, so the original override body is not an extension hook.
 
+## Read-Only Service Through `ApiServiceBase` Stubs
+
+Do not make a service read-only by overriding the write methods with no-ops or by relying on the `ApiServiceBase` methods: the base `create` and `update` resolve `{}` as if they wrote. Disable each write function with `functions[EApiFunctionType.CREATE | UPDATE | DELETE].generation.isEnabled: false`; a call then rejects with `Function "<Service>.<function>" is disabled`. Do not also declare a method of that name (fails at decoration), give the disabled entry a `transaction` or `persistenceMode`, or leave a generated write route enabled on a controller over that service (fails at startup). The class type still lists `create`: narrow it at injection with `Pick<Service, "get" | "getList" | "getMany">`.
+
 ## Old Route Config Shape
 
 Avoid stale flat fields:
