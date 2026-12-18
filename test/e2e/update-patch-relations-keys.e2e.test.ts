@@ -186,6 +186,8 @@ const LINE_SCOPES: Record<string, FindOptionsWhere<PatchMinorsLineEntity>> = {
 	"key-other": { code: Equal(LINE_CODE), position: Equal(String(LINE_POSITION + 1)) as never },
 };
 
+// What the article's AFTER_ERROR subscriber read of the patch it received.
+const afterErrorPatches: Array<{ keys?: Array<string>; properties: unknown }> = [];
 // The error each article AFTER_ERROR subscriber received, by function.
 const afterErrors: Array<{ function: string; message: string; status?: number }> = [];
 // What the article's GET subscriber does to the read: narrow it to no key, to another key, or order it through the eager owner.
@@ -199,13 +201,16 @@ const getChange: { name?: string } = {};
 @Injectable()
 @ApiFunctionSubscriber({ entity: PatchMinorsArticleEntity })
 class PatchMinorsArticleSubscriber extends ApiFunctionSubscriberBase<PatchMinorsArticleEntity> {
+	// Reads the patch it receives, as a subscriber that logs or audits it does.
 	public async onAfterErrorGet(_context: unknown, error: Error): Promise<void> {
 		afterErrors.push({ function: "get", message: error.message, status: (error as { status?: number }).status });
 
 		return Promise.resolve();
 	}
 
-	public async onAfterErrorUpdate(_context: IApiSubscriberFunctionErrorExecutionContext<PatchMinorsArticleEntity, IApiSubscriberFunctionExecutionContextData<PatchMinorsArticleEntity>>, error: Error): Promise<void> {
+	public async onAfterErrorUpdate(context: IApiSubscriberFunctionErrorExecutionContext<PatchMinorsArticleEntity, IApiSubscriberFunctionExecutionContextData<PatchMinorsArticleEntity>>, error: Error): Promise<void> {
+		const properties: unknown = context.DATA.properties;
+		afterErrorPatches.push({ keys: properties ? Object.keys(properties) : undefined, properties });
 		afterErrors.push({ function: "update", message: error.message, status: (error as { status?: number }).status });
 
 		return Promise.resolve();
@@ -432,11 +437,12 @@ describe.each(DATABASES)("PATCH persistence with eager relations and typed keys 
 	}, 180_000);
 
 	beforeEach(async () => {
-		afterErrors.length = 0;
-		getChange.name = undefined;
 		await comments.createQueryBuilder().delete().execute();
 		await articles.createQueryBuilder().delete().execute();
 		await articles.save({ id: ARTICLE_ID, name: "Original", ownerId: OPERATOR_ID, tenant: TENANT_IN });
+		afterErrorPatches.length = 0;
+		afterErrors.length = 0;
+		getChange.name = undefined;
 		await comments.save([
 			{ articleId: ARTICLE_ID, id: "comment-1", text: "First" },
 			{ articleId: ARTICLE_ID, id: "comment-2", text: "Second" },
@@ -574,4 +580,30 @@ describe.each(DATABASES)("PATCH persistence with eager relations and typed keys 
 			TEST_TIMEOUT,
 		);
 	});
+
+	it(
+		"answers a direct PATCH update whose body is a revoked proxy with the refusal, and hands the AFTER_ERROR subscriber no patch",
+		async () => {
+			const { proxy, revoke } = Proxy.revocable({ name: "Changed" }, {});
+			revoke();
+
+			await expect(app.get(ArticlePatchService).update({ id: ARTICLE_ID }, proxy as never)).rejects.toMatchObject({ status: 400 });
+			expect(afterErrorPatches).toEqual([{ keys: undefined, properties: undefined }]);
+			expect(await readStoredArticleName()).toBe("Original");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"hands the AFTER_ERROR subscriber a plain copy of a refused direct PATCH body",
+		async () => {
+			const body: Record<string, unknown> = { name: "Changed", unknownMember: "value" };
+
+			await expect(app.get(ArticlePatchService).update({ id: ARTICLE_ID }, body as never)).rejects.toMatchObject({ status: 400 });
+			expect(afterErrorPatches).toEqual([{ keys: ["name", "unknownMember"], properties: body }]);
+			expect(afterErrorPatches[0]?.properties).not.toBe(body);
+			expect(await readStoredArticleName()).toBe("Original");
+		},
+		TEST_TIMEOUT,
+	);
 });

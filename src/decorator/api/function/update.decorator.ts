@@ -73,6 +73,9 @@ export function ApiFunctionUpdate<E extends IApiBaseEntity>(properties: IApiFunc
 		descriptor.value = async function (this: { repository: Repository<E> }, criteria: TApiFunctionUpdateCriteria<E>, updateProperties: TApiFunctionUpdateProperties<E>): Promise<E> {
 			const mandatoryWhere: TApiAuthorizationScopeWhere<E> | undefined = ApiControllerGeneratedReadScopeStorage.claim(EApiFunctionType.UPDATE, criteria);
 			const normalizedUpdateProperties: TApiFunctionUpdateProperties<E> = normalizeUpdateProperties(updateProperties);
+			// PATCH refuses criteria and a patch that are no plain data without reading them, so its error subscribers receive them only as plain data: a proxy or a getter there would run, or throw when revoked, and replace the refusal.
+			const errorCriteria: TApiFunctionUpdateCriteria<E> | undefined = persistenceMode === EApiFunctionUpdatePersistenceMode.PATCH ? readPatchErrorCriteria(criteria) : criteria;
+			const errorProperties: TApiFunctionUpdateProperties<E> | undefined = persistenceMode === EApiFunctionUpdatePersistenceMode.PATCH ? readPatchErrorProperties(normalizedUpdateProperties) : normalizedUpdateProperties;
 
 			return await ApiFunctionExecuteWithTransaction({
 				callback: async (eventManager: EntityManager | undefined): Promise<E> => {
@@ -81,7 +84,7 @@ export function ApiFunctionUpdate<E extends IApiBaseEntity>(properties: IApiFunc
 
 					if (!repository) {
 						const errorExecutionContext: IApiSubscriberFunctionErrorExecutionContext<E, IApiSubscriberFunctionExecutionContextData<E>> = {
-							DATA: { criteria, eventManager, principal: ApiFunctionPrincipalStorage.get(), repository },
+							DATA: { criteria: errorCriteria, eventManager, principal: ApiFunctionPrincipalStorage.get(), repository },
 							ENTITY: entityInstance,
 							FUNCTION_TYPE: EApiFunctionType.UPDATE,
 						};
@@ -129,7 +132,7 @@ export function ApiFunctionUpdate<E extends IApiBaseEntity>(properties: IApiFunc
 							EApiFunctionType.UPDATE,
 							EApiSubscriberOnType.BEFORE_ERROR,
 							{
-								DATA: { criteria, eventManager, principal: ApiFunctionPrincipalStorage.get(), repository },
+								DATA: { criteria: errorCriteria, eventManager, principal: ApiFunctionPrincipalStorage.get(), repository },
 								ENTITY: entityInstance,
 								FUNCTION_TYPE: EApiFunctionType.UPDATE,
 							},
@@ -152,7 +155,7 @@ export function ApiFunctionUpdate<E extends IApiBaseEntity>(properties: IApiFunc
 						if (patch) assertPatchRecord(normalizedUpdateProperties);
 					} catch (caughtError) {
 						const errorExecutionContext: IApiSubscriberFunctionErrorExecutionContext<E, IApiSubscriberFunctionExecutionContextData<E>> = {
-							DATA: { criteria, eventManager, principal: ApiFunctionPrincipalStorage.get(), properties: normalizedUpdateProperties, repository },
+							DATA: { criteria: errorCriteria, eventManager, principal: ApiFunctionPrincipalStorage.get(), properties: errorProperties, repository },
 							ENTITY: entityInstance,
 							FUNCTION_TYPE: EApiFunctionType.UPDATE,
 						};
@@ -197,7 +200,7 @@ export function ApiFunctionUpdate<E extends IApiBaseEntity>(properties: IApiFunc
 					const repository: Repository<E> = eventManager ? eventManager.getRepository<E>(entity) : this.repository;
 
 					const errorExecutionContext: IApiSubscriberFunctionErrorExecutionContext<E, IApiSubscriberFunctionExecutionContextData<E>> = {
-						DATA: { criteria, eventManager, principal: ApiFunctionPrincipalStorage.get(), repository },
+						DATA: { criteria: errorCriteria, eventManager, principal: ApiFunctionPrincipalStorage.get(), repository },
 						ENTITY: entityInstance,
 						FUNCTION_TYPE: EApiFunctionType.UPDATE,
 					};
@@ -254,7 +257,8 @@ function assertPatchDataGraph(value: unknown, isCriteria: boolean = false, visit
  * @throws {BadRequestException} When the patch is no data record, or a member breaks the shape at any depth: a symbol key, an accessor, a non-enumerable property, a function, a proxy or another container.
  */
 function assertPatchRecord(properties: unknown): void {
-	if (!properties || typeof properties !== "object" || Array.isArray(properties) || utilityTypes.isProxy(properties)) throw new BadRequestException("PATCH must be a data record");
+	// A proxy is told apart first: `Array.isArray` reads through it and throws on a revoked one.
+	if (!properties || typeof properties !== "object" || utilityTypes.isProxy(properties) || Array.isArray(properties)) throw new BadRequestException("PATCH must be a data record");
 
 	for (const key of Reflect.ownKeys(properties)) {
 		const descriptor: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(properties, key);
@@ -418,7 +422,8 @@ async function executor<E extends IApiBaseEntity>(options: IApiFunctionUpdateExe
 		const entityInstance: E = new entity();
 
 		const errorExecutionContext: IApiSubscriberFunctionErrorExecutionContext<E, IApiSubscriberFunctionExecutionContextData<E>> = {
-			DATA: { criteria, eventManager, principal: ApiFunctionPrincipalStorage.get(), properties, repository },
+			// The patch a BEFORE subscriber returned may be no plain data, which PATCH refuses without reading it.
+			DATA: { criteria, eventManager, principal: ApiFunctionPrincipalStorage.get(), properties: patch ? readPatchErrorProperties(properties) : properties, repository },
 			ENTITY: entityInstance,
 			FUNCTION_TYPE: EApiFunctionType.UPDATE,
 		};
@@ -520,6 +525,23 @@ function isPatchCriteriaMatchingNothing<E extends IApiBaseEntity>(repository: Re
 	const branches: Array<unknown> = Array.isArray(normalized) ? normalized : [normalized];
 
 	return branches.every((branch: unknown): boolean => isPatchBranchMatchingNothing(repository, branch));
+}
+
+/**
+ * Tells whether criteria or a patch are plain data, without running a getter or a proxy trap.
+ * @param {unknown} value - Criteria or patch.
+ * @param {boolean} isCriteria - Whether the value is criteria, whose native WHERE operators count as data.
+ * @returns {boolean} Whether the value is plain data.
+ */
+function isPatchData(value: unknown, isCriteria: boolean): boolean {
+	try {
+		if (isCriteria) assertPatchDataGraph(value, true);
+		else assertPatchRecord(value);
+
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 /**
@@ -766,6 +788,26 @@ function readPatchEquality(column: TTypeOrmColumnMetadata, value: unknown): unkn
 	}
 
 	return readPatchLiteral(value);
+}
+
+/**
+ * Reads the criteria the error subscribers of a PATCH receive: the criteria when they are plain data, none otherwise.
+ * @template E Entity type.
+ * @param {TApiFunctionUpdateCriteria<E>} criteria - Criteria of the caller.
+ * @returns {TApiFunctionUpdateCriteria<E> | undefined} The criteria, or undefined when they hold a proxy, a getter or another value PATCH refuses without reading.
+ */
+function readPatchErrorCriteria<E extends IApiBaseEntity>(criteria: TApiFunctionUpdateCriteria<E>): TApiFunctionUpdateCriteria<E> | undefined {
+	return isPatchData(criteria, true) ? criteria : undefined;
+}
+
+/**
+ * Reads the patch the error subscribers of a PATCH receive: a detached plain copy of the patch, so no subscriber reads the caller's live object.
+ * @template E Entity type.
+ * @param {TApiFunctionUpdateProperties<E>} properties - Patch of the caller or of the BEFORE subscribers.
+ * @returns {TApiFunctionUpdateProperties<E> | undefined} The copy, or undefined when the patch is no data record of plain data: a proxy, a getter or another value PATCH refuses without reading.
+ */
+function readPatchErrorProperties<E extends IApiBaseEntity>(properties: TApiFunctionUpdateProperties<E>): TApiFunctionUpdateProperties<E> | undefined {
+	return isPatchData(properties, false) ? ApiControllerGeneratedSecuritySnapshot.detach(properties) : undefined;
 }
 
 /**

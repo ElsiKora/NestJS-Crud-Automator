@@ -849,6 +849,49 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 		expect(fixture.execute).not.toHaveBeenCalled();
 	});
 
+	it("hands the AFTER_ERROR subscribers no patch for a revoked proxy body, so the refusal is what the caller receives", async () => {
+		const fixture = createPatchFixture();
+		const { proxy, revoke } = Proxy.revocable({ name: "new" }, {});
+		revoke();
+		const seen: Array<unknown> = [];
+		fixture.error.mockImplementation(async (_constructor, _entity, _functionType, _onType, context) => {
+			const properties: unknown = (context.DATA as { properties?: object }).properties;
+			seen.push(properties);
+			// A subscriber that reads the patch it receives must not run into the live proxy.
+			if (properties) Object.keys(properties);
+		});
+		await expect(fixture.service.update({ id: "id-1" }, proxy as never)).rejects.toMatchObject({ status: 400 });
+		expect(fixture.error.mock.calls.map((call) => call[3])).toEqual([EApiSubscriberOnType.AFTER_ERROR]);
+		expect(seen).toEqual([undefined]);
+		expect(fixture.execute).not.toHaveBeenCalled();
+	});
+
+	it("hands the AFTER_ERROR subscribers no patch for a proxy a BEFORE subscriber returns", async () => {
+		const fixture = createPatchFixture();
+		fixture.before.mockImplementation(async (_constructor, _entity, functionType) => (functionType === EApiFunctionType.UPDATE ? (new Proxy({ name: "new" }, { get: (_target: object, key: PropertyKey): unknown => (key === "then" ? undefined : "trap") }) as never) : undefined));
+		await expect(fixture.service.update({ id: "id-1" }, { name: "incoming" })).rejects.toMatchObject({ status: 400 });
+		expect((fixture.error.mock.calls[0]?.[4] as { DATA: { properties?: unknown } }).DATA.properties).toBeUndefined();
+	});
+
+	it("hands the AFTER_ERROR subscribers a plain copy of a refused patch", async () => {
+		const fixture = createPatchFixture();
+		const patch: Record<string, unknown> = { name: "new", unknownMember: { label: "value" } };
+		await expect(fixture.service.update({ id: "id-1" }, patch as never)).rejects.toMatchObject({ status: 400 });
+		const properties: unknown = (fixture.error.mock.calls[0]?.[4] as { DATA: { properties?: unknown } }).DATA.properties;
+		expect(properties).toEqual(patch);
+		expect(properties).not.toBe(patch);
+		expect((properties as { unknownMember: object }).unknownMember).not.toBe(patch.unknownMember);
+	});
+
+	it("hands the BEFORE_ERROR subscribers no criteria for revoked proxy criteria", async () => {
+		const fixture = createPatchFixture();
+		const { proxy, revoke } = Proxy.revocable({ id: "id-1" }, {});
+		revoke();
+		await expect(fixture.service.update(proxy as never, { name: "new" })).rejects.toMatchObject({ status: 400 });
+		expect(fixture.error.mock.calls.map((call) => call[3])).toEqual([EApiSubscriberOnType.BEFORE_ERROR]);
+		expect((fixture.error.mock.calls[0]?.[4] as { DATA: { criteria?: unknown } }).DATA.criteria).toBeUndefined();
+	});
+
 	it("requires and retains every composite primary equality", async () => {
 		const fixture = createPatchFixture();
 		const tenant = fixture.columns.find((column) => column.propertyName === "tenantId")!;
