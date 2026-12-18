@@ -5,14 +5,14 @@ import type { IAuthGuard } from "@nestjs/passport";
 import type { TypeOrmModuleOptions } from "@nestjs/typeorm";
 import type { StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FindOptionsWhere, Relation, Repository } from "typeorm";
-import type { IApiAuthorizationPolicySubscriberContext, IApiSubscriberFunctionExecutionContext, IApiSubscriberFunctionExecutionContextData, TApiFunctionGetProperties } from "../../src/index";
+import type { IApiAuthorizationPolicySubscriberContext, IApiSubscriberFunctionErrorExecutionContext, IApiSubscriberFunctionExecutionContext, IApiSubscriberFunctionExecutionContextData, TApiFunctionGetProperties } from "../../src/index";
 
 import { Inject, Injectable, Module } from "@nestjs/common";
 import { FastifyAdapter } from "@nestjs/platform-fastify";
 import { Test } from "@nestjs/testing";
 import { getRepositoryToken, InjectRepository, TypeOrmModule } from "@nestjs/typeorm";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
-import { Column, Entity, JoinColumn, ManyToOne, OneToMany, PrimaryColumn } from "typeorm";
+import { Column, Entity, Equal, In, JoinColumn, ManyToOne, OneToMany, PrimaryColumn } from "typeorm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import {
@@ -41,6 +41,9 @@ import {
 } from "../../src/index";
 
 const ARTICLE_ID: number = 7;
+const DOCUMENT_ID: string = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+const LINE_CODE: string = "line-a";
+const LINE_POSITION: number = 2;
 const OPERATOR_ID: string = "operator-1";
 const POLICY_NAMESPACE: string = "patch-minors";
 // The request names the scope the policy adds, so one route answers both inside and outside a scope.
@@ -113,6 +116,32 @@ class PatchMinorsCommentEntity {
 	public articleId!: number;
 }
 
+@Entity("patch_minors_documents")
+class PatchMinorsDocumentEntity {
+	@PrimaryColumn({ type: "uuid" })
+	@ApiPropertyDescribe({ description: "id", type: EApiPropertyDescribeType.UUID })
+	public id!: string;
+
+	@Column({ length: 64, type: "varchar" })
+	@describeText
+	public name!: string;
+}
+
+@Entity("patch_minors_lines")
+class PatchMinorsLineEntity {
+	@PrimaryColumn({ length: 64, type: "varchar" })
+	@describeText
+	public code!: string;
+
+	@PrimaryColumn({ type: "integer" })
+	@describeInteger
+	public position!: number;
+
+	@Column({ length: 64, type: "varchar" })
+	@describeText
+	public name!: string;
+}
+
 /**
  * Builds the service of an entity in one persistence mode.
  * @template E Entity type.
@@ -136,15 +165,33 @@ function createService<E extends object>(entity: new () => E, persistenceMode: E
 
 const ArticlePatchService: Type<ApiServiceBase<PatchMinorsArticleEntity>> = createService(PatchMinorsArticleEntity, EApiFunctionUpdatePersistenceMode.PATCH);
 const ArticleSaveService: Type<ApiServiceBase<PatchMinorsArticleEntity>> = createService(PatchMinorsArticleEntity, EApiFunctionUpdatePersistenceMode.SAVE);
+const DocumentPatchService: Type<ApiServiceBase<PatchMinorsDocumentEntity>> = createService(PatchMinorsDocumentEntity, EApiFunctionUpdatePersistenceMode.PATCH);
+const DocumentSaveService: Type<ApiServiceBase<PatchMinorsDocumentEntity>> = createService(PatchMinorsDocumentEntity, EApiFunctionUpdatePersistenceMode.SAVE);
+const LinePatchService: Type<ApiServiceBase<PatchMinorsLineEntity>> = createService(PatchMinorsLineEntity, EApiFunctionUpdatePersistenceMode.PATCH);
+const LineSaveService: Type<ApiServiceBase<PatchMinorsLineEntity>> = createService(PatchMinorsLineEntity, EApiFunctionUpdatePersistenceMode.SAVE);
 
-// The scopes a request can name, by entity.
+// The scopes a request can name, by entity. A "key" scope names the key of the row in another spelling of its type, which the scope merge pairs with the path value.
 const ARTICLE_SCOPES: Record<string, FindOptionsWhere<PatchMinorsArticleEntity>> = {
 	in: { tenant: TENANT_IN },
+	key: { id: Equal(String(ARTICLE_ID)) as never },
+	"key-padded": { id: Equal(`00${ARTICLE_ID}`) as never },
 	out: { tenant: TENANT_OUT },
 };
+const DOCUMENT_SCOPES: Record<string, FindOptionsWhere<PatchMinorsDocumentEntity>> = {
+	key: { id: Equal(DOCUMENT_ID.toUpperCase()) },
+	"key-mixed": { id: Equal(`${DOCUMENT_ID.slice(0, 9).toUpperCase()}${DOCUMENT_ID.slice(9)}`) },
+};
+const LINE_SCOPES: Record<string, FindOptionsWhere<PatchMinorsLineEntity>> = {
+	key: { code: Equal(LINE_CODE), position: Equal(String(LINE_POSITION)) as never },
+	"key-other": { code: Equal(LINE_CODE), position: Equal(String(LINE_POSITION + 1)) as never },
+};
 
-// What the article's GET subscriber does to the read: order it through the eager owner.
+// The error each article AFTER_ERROR subscriber received, by function.
+const afterErrors: Array<{ function: string; message: string; status?: number }> = [];
+// What the article's GET subscriber does to the read: narrow it to no key, to another key, or order it through the eager owner.
 const GET_CHANGES: Record<string, TApiFunctionGetProperties<PatchMinorsArticleEntity>> = {
+	"empty-keys": { where: { id: In([]) } },
+	"other-key": { where: { id: ARTICLE_ID + 1 } },
 	"owner-order": { order: { owner: { name: "ASC" } } },
 };
 const getChange: { name?: string } = {};
@@ -152,6 +199,18 @@ const getChange: { name?: string } = {};
 @Injectable()
 @ApiFunctionSubscriber({ entity: PatchMinorsArticleEntity })
 class PatchMinorsArticleSubscriber extends ApiFunctionSubscriberBase<PatchMinorsArticleEntity> {
+	public async onAfterErrorGet(_context: unknown, error: Error): Promise<void> {
+		afterErrors.push({ function: "get", message: error.message, status: (error as { status?: number }).status });
+
+		return Promise.resolve();
+	}
+
+	public async onAfterErrorUpdate(_context: IApiSubscriberFunctionErrorExecutionContext<PatchMinorsArticleEntity, IApiSubscriberFunctionExecutionContextData<PatchMinorsArticleEntity>>, error: Error): Promise<void> {
+		afterErrors.push({ function: "update", message: error.message, status: (error as { status?: number }).status });
+
+		return Promise.resolve();
+	}
+
 	public async onBeforeGet(context: IApiSubscriberFunctionExecutionContext<PatchMinorsArticleEntity, TApiFunctionGetProperties<PatchMinorsArticleEntity>, IApiSubscriberFunctionExecutionContextData<PatchMinorsArticleEntity>>): Promise<TApiFunctionGetProperties<PatchMinorsArticleEntity> | undefined> {
 		const change: TApiFunctionGetProperties<PatchMinorsArticleEntity> | undefined = getChange.name ? GET_CHANGES[getChange.name] : undefined;
 
@@ -208,6 +267,30 @@ class PatchMinorsArticlePolicy extends ApiAuthorizationPolicyBase<PatchMinorsArt
 	}
 }
 
+@Injectable()
+@ApiAuthorizationPolicy({ entity: PatchMinorsDocumentEntity })
+class PatchMinorsDocumentPolicy extends ApiAuthorizationPolicyBase<PatchMinorsDocumentEntity> {
+	public onBeforePartialUpdate(context: IApiAuthorizationPolicySubscriberContext<PatchMinorsDocumentEntity>) {
+		return this.allow(readAllowOptions(DOCUMENT_SCOPES, context.headers?.[SCOPE_HEADER]) as never);
+	}
+
+	public onBeforeUpdate(context: IApiAuthorizationPolicySubscriberContext<PatchMinorsDocumentEntity>) {
+		return this.allow(readAllowOptions(DOCUMENT_SCOPES, context.headers?.[SCOPE_HEADER]) as never);
+	}
+}
+
+@Injectable()
+@ApiAuthorizationPolicy({ entity: PatchMinorsLineEntity })
+class PatchMinorsLinePolicy extends ApiAuthorizationPolicyBase<PatchMinorsLineEntity> {
+	public onBeforePartialUpdate(context: IApiAuthorizationPolicySubscriberContext<PatchMinorsLineEntity>) {
+		return this.allow(readAllowOptions(LINE_SCOPES, context.headers?.[SCOPE_HEADER]) as never);
+	}
+
+	public onBeforeUpdate(context: IApiAuthorizationPolicySubscriberContext<PatchMinorsLineEntity>) {
+		return this.allow(readAllowOptions(LINE_SCOPES, context.headers?.[SCOPE_HEADER]) as never);
+	}
+}
+
 /**
  * Builds a securable controller whose generated PATCH and PUT routes run in HOOKS mode over one service.
  * @template E Entity type.
@@ -251,6 +334,52 @@ const ARTICLE_ROUTES: Array<{ path: string; persistence: EApiFunctionUpdatePersi
 	{ path: "patch-minors-articles-save", persistence: EApiFunctionUpdatePersistenceMode.SAVE },
 ];
 
+interface IKeyCase {
+	// Status both modes answer, by database.
+	expected: Record<TDatabase, number>;
+	label: string;
+	read: (app: INestApplication) => Promise<string | undefined>;
+	scope: string;
+	url: (persistence: string) => string;
+}
+
+// A key scope in another spelling of the key's type: PATCH answers what SAVE answers. A UUID in another letter case names the row where the column holds a UUID (PostgreSQL), not where it holds text (SQLite), under both modes.
+const KEY_CASES: Array<IKeyCase> = [
+	{ expected: { postgres: 200, sqlite: 200 }, label: "an integer key named as text", read: readArticleName, scope: "key", url: (persistence: string) => `/patch-minors-articles-${persistence}/${ARTICLE_ID}` },
+	{ expected: { postgres: 200, sqlite: 200 }, label: "an integer key named as text with leading zeros", read: readArticleName, scope: "key-padded", url: (persistence: string) => `/patch-minors-articles-${persistence}/${ARTICLE_ID}` },
+	{ expected: { postgres: 200, sqlite: 404 }, label: "a UUID key named in upper case", read: readDocumentName, scope: "key", url: (persistence: string) => `/patch-minors-documents-${persistence}/${DOCUMENT_ID}` },
+	{ expected: { postgres: 200, sqlite: 404 }, label: "a UUID key named in mixed case", read: readDocumentName, scope: "key-mixed", url: (persistence: string) => `/patch-minors-documents-${persistence}/${DOCUMENT_ID}` },
+	{ expected: { postgres: 200, sqlite: 200 }, label: "a composite key whose integer part is named as text", read: readLineName, scope: "key", url: (persistence: string) => `/patch-minors-lines-${persistence}/${LINE_CODE}/${LINE_POSITION}` },
+	{ expected: { postgres: 404, sqlite: 404 }, label: "a composite key whose integer part names another row", read: readLineName, scope: "key-other", url: (persistence: string) => `/patch-minors-lines-${persistence}/${LINE_CODE}/${LINE_POSITION}` },
+];
+
+/**
+ * Reads the stored name of the article.
+ * @param {INestApplication} app - Application.
+ * @returns {Promise<string | undefined>} The name.
+ */
+async function readArticleName(app: INestApplication): Promise<string | undefined> {
+	return (await app.get<Repository<PatchMinorsArticleEntity>>(getRepositoryToken(PatchMinorsArticleEntity)).findOne({ loadEagerRelations: false, where: { id: ARTICLE_ID } }))?.name;
+}
+
+/**
+ * Reads the stored name of the document.
+ * @param {INestApplication} app - Application.
+ * @returns {Promise<string | undefined>} The name.
+ */
+async function readDocumentName(app: INestApplication): Promise<string | undefined> {
+	return (await app.get<Repository<PatchMinorsDocumentEntity>>(getRepositoryToken(PatchMinorsDocumentEntity)).findOneBy({ id: DOCUMENT_ID }))?.name;
+}
+
+/**
+ * Reads the stored name of the line.
+ * @param {INestApplication} app - Application.
+ * @returns {Promise<string | undefined>} The name.
+ */
+async function readLineName(app: INestApplication): Promise<string | undefined> {
+	return (await app.get<Repository<PatchMinorsLineEntity>>(getRepositoryToken(PatchMinorsLineEntity)).findOneBy({ code: LINE_CODE, position: LINE_POSITION }))?.name;
+}
+
 /**
  * Starts the database a describe block runs on.
  * @param {TDatabase} database - Database kind.
@@ -276,12 +405,19 @@ describe.each(DATABASES)("PATCH persistence with eager relations and typed keys 
 	beforeAll(async () => {
 		const started: { options: TypeOrmModuleOptions; stop: () => Promise<void> } = await startDatabase(database);
 		stop = started.stop;
-		const entities: Array<new () => object> = [PatchMinorsOperatorEntity, PatchMinorsArticleEntity, PatchMinorsCommentEntity];
+		const entities: Array<new () => object> = [PatchMinorsOperatorEntity, PatchMinorsArticleEntity, PatchMinorsCommentEntity, PatchMinorsDocumentEntity, PatchMinorsLineEntity];
 
 		@Module({
-			controllers: [createController(PatchMinorsArticleEntity, ARTICLE_ROUTES[0]!.path, ArticlePatchService), createController(PatchMinorsArticleEntity, ARTICLE_ROUTES[1]!.path, ArticleSaveService)],
+			controllers: [
+				createController(PatchMinorsArticleEntity, ARTICLE_ROUTES[0]!.path, ArticlePatchService),
+				createController(PatchMinorsArticleEntity, ARTICLE_ROUTES[1]!.path, ArticleSaveService),
+				createController(PatchMinorsDocumentEntity, "patch-minors-documents-patch", DocumentPatchService),
+				createController(PatchMinorsDocumentEntity, "patch-minors-documents-save", DocumentSaveService),
+				createController(PatchMinorsLineEntity, "patch-minors-lines-patch", LinePatchService),
+				createController(PatchMinorsLineEntity, "patch-minors-lines-save", LineSaveService),
+			],
 			imports: [TypeOrmModule.forRoot({ ...started.options, dropSchema: true, entities, logging: false, synchronize: true } as TypeOrmModuleOptions), TypeOrmModule.forFeature(entities), ApiAuthorizationModule.forRoot({ principalResolver: { resolve: (user: unknown) => AuthorizationResolveDefaultPrincipal(user) } }), ApiSubscriberModule],
-			providers: [PatchMinorsAuthGuard, PatchMinorsArticlePolicy, PatchMinorsArticleSubscriber, ArticlePatchService, ArticleSaveService],
+			providers: [PatchMinorsAuthGuard, PatchMinorsArticlePolicy, PatchMinorsArticleSubscriber, PatchMinorsDocumentPolicy, PatchMinorsLinePolicy, ArticlePatchService, ArticleSaveService, DocumentPatchService, DocumentSaveService, LinePatchService, LineSaveService],
 		})
 		class PatchMinorsAppModule {}
 
@@ -296,6 +432,7 @@ describe.each(DATABASES)("PATCH persistence with eager relations and typed keys 
 	}, 180_000);
 
 	beforeEach(async () => {
+		afterErrors.length = 0;
 		getChange.name = undefined;
 		await comments.createQueryBuilder().delete().execute();
 		await articles.createQueryBuilder().delete().execute();
@@ -304,6 +441,15 @@ describe.each(DATABASES)("PATCH persistence with eager relations and typed keys 
 			{ articleId: ARTICLE_ID, id: "comment-1", text: "First" },
 			{ articleId: ARTICLE_ID, id: "comment-2", text: "Second" },
 		]);
+		const documents: Repository<PatchMinorsDocumentEntity> = app.get(getRepositoryToken(PatchMinorsDocumentEntity));
+		const lines: Repository<PatchMinorsLineEntity> = app.get(getRepositoryToken(PatchMinorsLineEntity));
+		await documents.createQueryBuilder().delete().execute();
+		await lines.createQueryBuilder().delete().execute();
+		await documents.save({ id: DOCUMENT_ID, name: "Original" });
+		await lines.save([
+			{ code: LINE_CODE, name: "Original", position: LINE_POSITION },
+			{ code: LINE_CODE, name: "Original", position: LINE_POSITION + 1 },
+		]);
 	}, TEST_TIMEOUT);
 
 	afterAll(async () => {
@@ -311,7 +457,7 @@ describe.each(DATABASES)("PATCH persistence with eager relations and typed keys 
 		await stop();
 	}, 120_000);
 
-	async function readArticleName(): Promise<string | undefined> {
+	async function readStoredArticleName(): Promise<string | undefined> {
 		return (await articles.findOne({ loadEagerRelations: false, where: { id: ARTICLE_ID } }))?.name;
 	}
 
@@ -323,7 +469,7 @@ describe.each(DATABASES)("PATCH persistence with eager relations and typed keys 
 
 				expect(response.statusCode).toBe(200);
 				expect(response.json()).toEqual(expect.objectContaining({ id: ARTICLE_ID, name: "Changed" }));
-				expect(await readArticleName()).toBe("Changed");
+				expect(await readStoredArticleName()).toBe("Changed");
 			},
 			TEST_TIMEOUT,
 		);
@@ -334,7 +480,7 @@ describe.each(DATABASES)("PATCH persistence with eager relations and typed keys 
 				const response = await fastify.inject({ method, payload: { name: "Changed" }, url: `/${path}/${ARTICLE_ID}` });
 
 				expect(response.statusCode).toBe(200);
-				expect(await readArticleName()).toBe("Changed");
+				expect(await readStoredArticleName()).toBe("Changed");
 			},
 			TEST_TIMEOUT,
 		);
@@ -346,13 +492,38 @@ describe.each(DATABASES)("PATCH persistence with eager relations and typed keys 
 
 				expect(response.statusCode).toBe(404);
 				expect(response.json()).toEqual(expect.objectContaining({ message: "PATCHMINORSARTICLEENTITY_NOT_FOUND", statusCode: 404 }));
-				expect(await readArticleName()).toBe("Original");
+				expect(await readStoredArticleName()).toBe("Original");
 			},
 			TEST_TIMEOUT,
 		);
 	});
 
-	describe.each(ARTICLE_ROUTES)("a GET subscriber that changes the read in $persistence persistence", ({ path }: { path: string; persistence: EApiFunctionUpdatePersistenceMode }) => {
+	describe.each(ARTICLE_ROUTES)("a GET subscriber that changes the read in $persistence persistence", ({ path, persistence }: { path: string; persistence: EApiFunctionUpdatePersistenceMode }) => {
+		it.each([["empty-keys"], ["other-key"]])(
+			"answers not found when it narrows the read to %s, through the GET and UPDATE error subscribers",
+			async (change: string) => {
+				getChange.name = change;
+				const response = await fastify.inject({ method: "PATCH", payload: { name: "Changed" }, url: `/${path}/${ARTICLE_ID}` });
+
+				expect(response.statusCode).toBe(404);
+				expect(response.json()).toEqual(expect.objectContaining({ message: "PATCHMINORSARTICLEENTITY_NOT_FOUND", statusCode: 404 }));
+				expect(afterErrors).toEqual([
+					{ function: "get", message: "PATCHMINORSARTICLEENTITY_NOT_FOUND", status: 404 },
+					{ function: "update", message: "PATCHMINORSARTICLEENTITY_NOT_FOUND", status: 404 },
+				]);
+				afterErrors.length = 0;
+
+				const service: { update: (criteria: object, properties: object) => Promise<unknown> } = persistence === EApiFunctionUpdatePersistenceMode.PATCH ? app.get(ArticlePatchService) : app.get(ArticleSaveService);
+				await expect(service.update({ id: ARTICLE_ID }, { name: "Changed" })).rejects.toMatchObject({ message: "PATCHMINORSARTICLEENTITY_NOT_FOUND", status: 404 });
+				expect(afterErrors.map((entry: { function: string; status?: number }) => [entry.function, entry.status])).toEqual([
+					["get", 404],
+					["update", 404],
+				]);
+				expect(await readStoredArticleName()).toBe("Original");
+			},
+			TEST_TIMEOUT,
+		);
+
 		it(
 			"updates a row whose read it orders through the eager owner",
 			async () => {
@@ -361,7 +532,7 @@ describe.each(DATABASES)("PATCH persistence with eager relations and typed keys 
 
 				expect(response.statusCode).toBe(200);
 				expect(response.json()).toEqual(expect.objectContaining({ id: ARTICLE_ID, name: "Changed" }));
-				expect(await readArticleName()).toBe("Changed");
+				expect(await readStoredArticleName()).toBe("Changed");
 			},
 			TEST_TIMEOUT,
 		);
@@ -384,4 +555,23 @@ describe.each(DATABASES)("PATCH persistence with eager relations and typed keys 
 		},
 		TEST_TIMEOUT,
 	);
+
+	describe.each(KEY_CASES)("a scope that names $label", ({ expected, read, scope, url }: IKeyCase) => {
+		it.each([["PATCH"], ["PUT"]])(
+			"answers through %s under PATCH persistence what it answers under SAVE",
+			async (method: string) => {
+				const answers: Array<number> = [];
+
+				for (const persistence of ["patch", "save"]) {
+					const response = await fastify.inject({ headers: { [SCOPE_HEADER]: scope }, method, payload: { name: `Changed-${persistence}` }, url: url(persistence) });
+
+					answers.push(response.statusCode);
+					expect(await read(app)).toBe(response.statusCode === 200 ? `Changed-${persistence}` : "Original");
+				}
+
+				expect(answers).toEqual([expected[database], expected[database]]);
+			},
+			TEST_TIMEOUT,
+		);
+	});
 });

@@ -7,7 +7,7 @@ import { ApiSubscriberExecutor } from "@class/api/subscriber/executor.class";
 import { ApiFunctionUpdate } from "@decorator/api/function/update.decorator";
 import { EApiFunctionTransactionMode, EApiFunctionType, EApiSubscriberOnType } from "@enum/decorator/api";
 import { EApiFunctionUpdatePersistenceMode } from "@enum/decorator/api/function/update-persistence-mode.enum";
-import { ConflictException, HttpException, HttpStatus } from "@nestjs/common";
+import { ConflictException, HttpException, HttpStatus, NotFoundException } from "@nestjs/common";
 import { createTransactionFixture } from "@test/unit/fixture";
 import { LoggerUtility } from "@utility/logger.utility";
 import { And, Equal, In, IsNull } from "typeorm";
@@ -682,6 +682,44 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 		expect(fixture.error.mock.calls[0]?.[3]).toBe(EApiSubscriberOnType.AFTER_ERROR);
 	});
 
+	it.each([
+		["integer", 7, [7, "7", "07", "+7", 7n]],
+		["int", 7, ["7"]],
+		["decimal", 1.5, ["1.50", "1.5e0", 1.5]],
+		["uuid", "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", ["0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D", "0a1B2c3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D"]],
+	])("reads literals of one %s key through its type, so they name one row, in a conjunction and across branches", async (type: string, pathValue: unknown, scopeValues: Array<unknown>) => {
+		for (const scopeValue of scopeValues) {
+			const fixture = createPatchFixture();
+			Object.assign(fixture.metadata.primaryColumns[0]!, { type });
+			await fixture.service.update({ id: And(Equal(pathValue), Equal(scopeValue)) } as never, { name: "new" });
+			await fixture.service.update([{ id: pathValue }, { id: scopeValue }] as never, { name: "new" });
+			expect(fixture.builder.set).toHaveBeenCalledTimes(2);
+			// The database still compares both literals: the write keeps the WHERE it was given.
+			expect(JSON.stringify(fixture.builder.where.mock.calls[0]?.[0], (_key: string, item: unknown) => (typeof item === "bigint" ? `${item}n` : item))).toContain(JSON.stringify(typeof scopeValue === "bigint" ? `${scopeValue}n` : scopeValue));
+			expect(fixture.reread.mock.calls[0]?.[0].where).toEqual({ id: pathValue });
+		}
+	});
+
+	it("reads the key of a generated uuid column through its type", async () => {
+		const fixture = createPatchFixture();
+		Object.assign(fixture.metadata.primaryColumns[0]!, { generationStrategy: "uuid" });
+		await fixture.service.update({ id: And(Equal("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"), Equal("0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D")) } as never, { name: "new" });
+		expect(fixture.builder.set).toHaveBeenCalledOnce();
+	});
+
+	it.each([
+		["integer", 7, "8"],
+		["integer", 7, "7.0"],
+		["decimal", 1.5, "1.51"],
+		["uuid", "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "1A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D"],
+		["varchar", "Code", "code"],
+	])("still answers the not found of an emptied scope for literals of different %s keys: %j and %j", async (type: string, pathValue: unknown, scopeValue: unknown) => {
+		const fixture = createPatchFixture();
+		Object.assign(fixture.metadata.primaryColumns[0]!, { type });
+		await expect(fixture.service.update({ id: And(Equal(pathValue), Equal(scopeValue)) } as never, { name: "new" })).rejects.toMatchObject({ status: 404 });
+		expect(fixture.repository.findOne).not.toHaveBeenCalled();
+	});
+
 	it.each([{ tenantId: In([]) }, [{ id: In([]) }, { tenantId: "a" }]])("still rejects criteria without a primary equality beside an emptied one: %j", async (criteria) => {
 		const fixture = createPatchFixture();
 		await expect(fixture.service.update(criteria as never, { name: "new" })).rejects.toMatchObject({ message: "PATCH requires a complete primary equality in every branch", status: 400 });
@@ -864,6 +902,25 @@ describe("ApiFunctionUpdate explicit PATCH persistence", () => {
 		expect(hydration.loadEagerRelations).toBe(false);
 		for (const key of ["join", "loadRelationIds", "order", "relationLoadStrategy", "relations"]) expect(hydration).not.toHaveProperty(key);
 		expect(fixture.reread.mock.calls[0]?.[0]).toMatchObject({ ...loads, cache: false, where: { id: "id-1" } });
+	});
+
+	it.each([
+		["an empty key set", { id: In([]) }],
+		["another key", { id: "id-2" }],
+	])("answers the GET's 404 when a GET subscriber narrows the read to %s, as SAVE does", async (_label, where) => {
+		const fixture = createPatchFixture();
+		fixture.before.mockImplementation(async (_constructor, _entity, functionType) => (functionType === EApiFunctionType.GET ? ({ where } as never) : undefined));
+		fixture.hydrate.mockResolvedValue(null);
+		const error: unknown = await fixture.service.update({ id: "id-1" }, { name: "new" }).catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(NotFoundException);
+		expect(error).toMatchObject({ message: "UPDATEENTITY_NOT_FOUND", status: 404 });
+		expect(fixture.hydrate).toHaveBeenCalledOnce();
+		expect(fixture.execute).not.toHaveBeenCalled();
+		const errors = fixture.error.mock.calls.map(([, , functionType, onType, , caught]) => [functionType, onType, caught]);
+		expect(errors).toEqual([
+			[EApiFunctionType.GET, EApiSubscriberOnType.AFTER_ERROR, error],
+			[EApiFunctionType.UPDATE, EApiSubscriberOnType.AFTER_ERROR, error],
+		]);
 	});
 
 	it("still refuses an initial row lock a GET subscriber asks for, without a read", async () => {

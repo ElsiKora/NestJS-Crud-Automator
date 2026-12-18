@@ -25,6 +25,7 @@ import { EApiFunctionTransactionMode, EApiFunctionType, EApiSubscriberOnType } f
 import { EApiFunctionUpdatePersistenceMode } from "@enum/decorator/api/function/update-persistence-mode.enum";
 import { EErrorStringAction } from "@enum/utility";
 import { BadRequestException, HttpException, InternalServerErrorException, NotFoundException } from "@nestjs/common";
+import { ApiControllerParametersIsDecimalColumn, ApiControllerParametersIsIntegerColumn } from "@utility/api/controller/parameters/column/numeric-type.utility";
 import { ApiFunctionExecuteWithTransaction } from "@utility/api/function-transaction.utility";
 import { ApiFunctionAssertUpdatePersistence } from "@utility/api/function/assert-update-persistence.utility";
 import { AuthorizationScopeMergeWhere } from "@utility/authorization/scope-merge-where.utility";
@@ -44,6 +45,9 @@ import { LoggerUtility } from "@utility/logger.utility";
 import { InstanceChecker, IsNull } from "typeorm";
 
 const PATCH_RELATION_COMPOSITE_CLEAR_REJECTION_REASON: string = "a relation over several join columns cannot be cleared by PATCH";
+// Numeric text a database reads as the integer or decimal it spells, signed or padded with zeros.
+const PATCH_INTEGER_KEY_PATTERN: RegExp = /^[+-]?\d+$/u;
+const PATCH_DECIMAL_KEY_PATTERN: RegExp = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/iu;
 // The find options that load relations or order rows through them. PATCH's own read finds one row by its key, so it leaves them out, and the reread after the write keeps them.
 const PATCH_KEY_READ_OMITTED_OPTIONS: ReadonlySet<string> = new Set<string>(["join", "loadRelationIds", "order", "relationLoadStrategy", "relations"]);
 const PATCH_RELATION_CONFLICT_REJECTION_REASON: string = "relation must name the same value as the entity's own column";
@@ -275,6 +279,7 @@ function createPatchParameterException(propertyName: string, reason: string): Ba
 /**
  * Captures the one protected GET selection used by a PATCH executor, and answers the options PATCH's own read of the row runs with: the effective ones without a relation load and without an order.
  * The read only finds one row by its key and reads its columns, so it loads no eager relation, no requested relation, no relation id and no join, and orders nothing; the reread after the write keeps the captured options, relation loads and order included.
+ * A read scope that addresses no row, such as a GET subscriber's `In([])` or another key ANDed with the route's, names no identity: the read finds no row and the GET answers its `404`, as under SAVE.
  * @template E Entity type.
  * @param {Repository<E>} repository - Native metadata owner.
  * @param {TApiFunctionUpdateCriteria<E>} identity - Immutable original primary tuple.
@@ -286,7 +291,7 @@ function createPatchReadCapture<E extends IApiBaseEntity>(repository: Repository
 		if (captures.length > 0) throw new BadRequestException("PATCH read properties must be captured exactly once");
 		const selectedColumns: ReadonlySet<string> = readPatchSelectedColumns(repository, properties);
 
-		if (!isDeepStrictEqual(readPatchIdentity(repository, properties.where), identity)) throw new BadRequestException("PATCH read scope changed its primary identity");
+		if (!isPatchCriteriaMatchingNothing(repository, properties.where) && !isPatchIdentityEqual(repository, readPatchIdentity(repository, properties.where), identity)) throw new BadRequestException("PATCH read scope changed its primary identity");
 		captures.push({ identity, readProperties: ApiControllerGeneratedSecuritySnapshot.detach(properties), selectedColumns });
 		const flatEntries: Array<[string, unknown]> = Object.entries(properties).filter(([key]: [string, unknown]): boolean => !PATCH_KEY_READ_OMITTED_OPTIONS.has(key));
 
@@ -499,7 +504,7 @@ function isPatchBranchMatchingNothing<E extends IApiBaseEntity>(repository: Repo
 	return repository.metadata.primaryColumns.some((column: TTypeOrmColumnMetadata): boolean => {
 		const descriptor: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(branch, column.propertyName);
 
-		return descriptor !== undefined && "value" in descriptor && isPatchMatchNothingPredicate(descriptor.value);
+		return descriptor !== undefined && "value" in descriptor && isPatchMatchNothingPredicate(column, descriptor.value);
 	});
 }
 
@@ -515,6 +520,18 @@ function isPatchCriteriaMatchingNothing<E extends IApiBaseEntity>(repository: Re
 	const branches: Array<unknown> = Array.isArray(normalized) ? normalized : [normalized];
 
 	return branches.every((branch: unknown): boolean => isPatchBranchMatchingNothing(repository, branch));
+}
+
+/**
+ * Tells whether two primary tuples name the same row, each column compared through its type.
+ * @template E Entity type.
+ * @param {Repository<E>} repository - Native metadata owner.
+ * @param {object} left - One tuple.
+ * @param {object} right - The other tuple.
+ * @returns {boolean} Whether both name the same row.
+ */
+function isPatchIdentityEqual<E extends IApiBaseEntity>(repository: Repository<E>, left: object, right: object): boolean {
+	return repository.metadata.primaryColumns.every((column: TTypeOrmColumnMetadata): boolean => isPatchKeyEqual(column, Reflect.get(left, column.propertyName), Reflect.get(right, column.propertyName)));
 }
 
 /**
@@ -536,11 +553,23 @@ function isPatchJoinCondition(metadata: EntityMetadata, propertyPath: string, va
 }
 
 /**
- * Tells whether a predicate matches no value: an empty `In`, or a conjunction, nested ones included, that holds one or names two different literal equalities, as the scope merge reads two different values of one column.
+ * Tells whether two literals of a primary column name the same key, compared through the column type as the database compares them.
+ * @param {TTypeOrmColumnMetadata} column - Primary column.
+ * @param {unknown} left - One literal.
+ * @param {unknown} right - The other literal.
+ * @returns {boolean} Whether both name the same key.
+ */
+function isPatchKeyEqual(column: TTypeOrmColumnMetadata, left: unknown, right: unknown): boolean {
+	return isDeepStrictEqual(readPatchKeyValue(column, left), readPatchKeyValue(column, right));
+}
+
+/**
+ * Tells whether a predicate matches no value: an empty `In`, or a conjunction, nested ones included, that holds one or names two literal equalities of different keys, as the scope merge reads two different values of one column.
+ * @param {TTypeOrmColumnMetadata} column - Primary column the predicate compares.
  * @param {unknown} value - Native literal or WHERE operator.
  * @returns {boolean} Whether no value satisfies the predicate.
  */
-function isPatchMatchNothingPredicate(value: unknown): boolean {
+function isPatchMatchNothingPredicate(column: TTypeOrmColumnMetadata, value: unknown): boolean {
 	if (!InstanceChecker.isFindOperator(value) || !Array.isArray(value.value)) return false;
 
 	if (value.type === "in") return value.value.length === 0;
@@ -548,7 +577,7 @@ function isPatchMatchNothingPredicate(value: unknown): boolean {
 	if (value.type !== "and") return false;
 	const equalities: Array<unknown> = readPatchConjunctionEqualities(value);
 
-	return (value.value as Array<unknown>).some((item: unknown): boolean => isPatchMatchNothingPredicate(item)) || equalities.some((item: unknown): boolean => !isDeepStrictEqual(item, equalities[0]));
+	return (value.value as Array<unknown>).some((item: unknown): boolean => isPatchMatchNothingPredicate(column, item)) || equalities.some((item: unknown): boolean => !isPatchKeyEqual(column, item, equalities[0]));
 }
 
 /**
@@ -720,17 +749,18 @@ function readPatchConjunctionEqualities(value: unknown): Array<unknown> {
 
 /**
  * Extracts a literal equality implied by a primary-column predicate.
+ * @param {TTypeOrmColumnMetadata} column - Primary column the predicate compares.
  * @param {unknown} value - Native literal or WHERE operator.
- * @returns {unknown} Exact equality value, or undefined when no equality is proven.
+ * @returns {unknown} The first literal of the equality, or undefined when no equality is proven.
  */
-function readPatchEquality(value: unknown): unknown {
+function readPatchEquality(column: TTypeOrmColumnMetadata, value: unknown): unknown {
 	if (InstanceChecker.isFindOperator(value)) {
-		if (value.type === "equal") return readPatchEquality(value.value);
+		if (value.type === "equal") return readPatchEquality(column, value.value);
 
 		if (value.type !== "and" || !Array.isArray(value.value)) return undefined;
-		const equalities: Array<unknown> = (value.value as Array<unknown>).map((item: unknown): unknown => readPatchEquality(item)).filter((item: unknown): boolean => item !== undefined);
+		const equalities: Array<unknown> = (value.value as Array<unknown>).map((item: unknown): unknown => readPatchEquality(column, item)).filter((item: unknown): boolean => item !== undefined);
 
-		if (equalities.some((item: unknown): boolean => !isDeepStrictEqual(item, equalities[0]))) throw new BadRequestException("PATCH primary equality is ambiguous");
+		if (equalities.some((item: unknown): boolean => !isPatchKeyEqual(column, item, equalities[0]))) throw new BadRequestException("PATCH primary equality is ambiguous");
 
 		return equalities[0];
 	}
@@ -763,7 +793,7 @@ function readPatchIdentity<E extends IApiBaseEntity>(repository: Repository<E>, 
 
 		for (const column of columns) {
 			const descriptor: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(branch, column.propertyName);
-			const value: unknown = descriptor && "value" in descriptor ? readPatchEquality(descriptor.value) : undefined;
+			const value: unknown = descriptor && "value" in descriptor ? readPatchEquality(column, descriptor.value) : undefined;
 
 			if (value === undefined) throw new BadRequestException("PATCH requires a complete primary equality in every branch");
 			tupleEntries.push([column.propertyName, value]);
@@ -771,11 +801,36 @@ function readPatchIdentity<E extends IApiBaseEntity>(repository: Repository<E>, 
 
 		const tuple: Record<string, unknown> = Object.fromEntries(tupleEntries);
 
-		if (identity && !isDeepStrictEqual(identity, tuple)) throw new BadRequestException("PATCH primary identity differs between branches");
+		if (identity && !isPatchIdentityEqual(repository, identity, tuple)) throw new BadRequestException("PATCH primary identity differs between branches");
 		identity = tuple;
 	}
 
 	return ApiControllerGeneratedSecuritySnapshot.detach(identity) as TApiFunctionUpdateCriteria<E>;
+}
+
+/**
+ * Reads the key a literal of a primary column names, as the database reads it through the column type: an integer or decimal column reads the number a numeric text, number or bigint spells, so `1`, `"1"` and `"01"` name one key, and a UUID column reads either letter case as one key. A literal of any other column names itself.
+ * Only the checks of PATCH that tell two literals apart read it: the database still compares the literals of the WHERE itself, so a value read as equal here that the database tells apart finds no row.
+ * @param {TTypeOrmColumnMetadata} column - Primary column.
+ * @param {unknown} value - Literal of the column.
+ * @returns {unknown} The key the literal names.
+ */
+function readPatchKeyValue(column: TTypeOrmColumnMetadata, value: unknown): unknown {
+	if (ApiControllerParametersIsIntegerColumn(column.type)) {
+		if (typeof value === "bigint" || (typeof value === "number" && Number.isInteger(value))) return BigInt(value).toString();
+
+		if (typeof value === "string" && PATCH_INTEGER_KEY_PATTERN.test(value)) return BigInt(value).toString();
+	}
+
+	if (ApiControllerParametersIsDecimalColumn(column.type)) {
+		if (typeof value === "number" && Number.isFinite(value)) return String(value);
+
+		if (typeof value === "string" && PATCH_DECIMAL_KEY_PATTERN.test(value)) return String(Number(value));
+	}
+
+	if ((column.type === "uuid" || column.generationStrategy === "uuid") && typeof value === "string") return value.toLowerCase();
+
+	return value;
 }
 
 /**
