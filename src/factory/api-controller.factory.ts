@@ -41,6 +41,7 @@ import { ApiControllerGetSchemaPrefix } from "@utility/api/controller/get/schema
 import { ApiControllerIdentityPlanSet } from "@utility/api/controller/identity";
 import { ApiControllerPathPlanGet, ApiControllerPathPlanSet } from "@utility/api/controller/path";
 import { ApiControllerWriteDtoSwaggerWithPathPlan } from "@utility/api/controller/write/dto-swagger.utility";
+import { ApiRouteOwnerSet } from "@utility/api/route/owner";
 import { ApiRouteRebindInheritedCustom } from "@utility/api/route/rebind-inherited-custom.utility";
 import { DatabaseTypeOrmAssertBackslashEscapes } from "@utility/database/typeorm/assert/backslash-escapes.utility";
 import { DatabaseTypeOrmAssertServiceRepository } from "@utility/database/typeorm/assert/service-repository.utility";
@@ -196,6 +197,7 @@ export class ApiControllerFactory<E extends IApiBaseEntity, M extends EApiContro
 			ApiControllerApplyMetadataWithPathPlan(this.target, this.targetPrototype, this.ENTITY, this.properties, method, methodName, routeConfig, queryPlan, pathPlan, identityPlan);
 
 			if (this.properties.routes[method]?.generation?.shouldWriteToController !== false) {
+				ApiRouteOwnerSet(targetMethod, this.target);
 				ApiControllerApplyDecoratorsWithIdentityPlan(targetMethod, this.ENTITY, this.properties, method, methodName, routeConfig, routeDecorators, this.schemaPrefix, queryPlan, identityPlan, pathPlan);
 			}
 

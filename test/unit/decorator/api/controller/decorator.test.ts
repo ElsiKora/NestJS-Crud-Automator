@@ -412,6 +412,17 @@ describe("ApiController", () => {
 			expect(() => ApiControllerAssertSchemaNames([{ controller: AdminController }, { controller: PublicController }])).toThrow('Controllers SchemaNameDuplicateController (path "admin/schema-name-duplicates") and SchemaNameDuplicateController (path "schema-name-duplicates") have the same schema prefix "SchemaNameDuplicate" in one application');
 		});
 
+		it("names the controller and the method of a generated route that documents a 2xx response with a standardSchema under its media types", () => {
+			class StandardSchemaReportController {
+				public service: FactoryService = new FactoryService();
+			}
+
+			const standardSchema: never = { "~standard": { validate: (): object => ({}), vendor: "test", version: 1 } } as never;
+			const routes = { ...getOnlyRoutes, [EApiRouteType.GET]: { documentation: { response: { mediaTypes: ["text/csv"], statuses: [{ description: "Accepted", standardSchema, status: 202 }] } } } };
+
+			expect(() => ApiController<IApiBaseEntity>({ entity: FactoryEntity, path: "standard-schema-reports", routes } as never)(StandardSchemaReportController)).toThrow("ApiMethod error: Route StandardSchemaReportController.get documents a 202 response with a standardSchema, which Swagger documents only as application/json, while documentation.response.mediaTypes sets text/csv");
+		});
+
 		it("fails startup for an anonymous controller class", () => {
 			const anonymousController: { new (): { service: FactoryService } } = (() =>
 				class {

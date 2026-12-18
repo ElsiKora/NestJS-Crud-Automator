@@ -19,6 +19,7 @@ import { ApiConsumes, ApiExtraModels, ApiHeaders, ApiOperation, ApiResponse, Api
 import { Throttle } from "@nestjs/throttler";
 import { ApiRouteBuildDiscriminatedDtoOpenApiSchema } from "@utility/api/route/discriminator";
 import { ApiRouteCollectDtoWithRegisteredChildren } from "@utility/api/route/dto-collect-with-registered-children.utility";
+import { ApiRouteOwnerGetName } from "@utility/api/route/owner";
 import { ApiRouteBuildDocumentedSuccessResponse, ApiRouteBuildTypeResponseOpenApiSchema } from "@utility/api/route/response";
 import { DtoGenerateRouteException } from "@utility/dto/generate/route-exception.utility";
 import { ErrorException } from "@utility/error/exception.utility";
@@ -313,7 +314,7 @@ export function ApiMethod<E extends IApiBaseEntity>(options: IApiMethodPropertie
 		// Every other 2xx response the route documents shares the media types of the success response; `ApiRouteBuildDocumentedSuccessResponse` leaves a 204, a response with its own content, and the error responses as declared.
 		// They join after the success response, so a status the success response also declares merges into it; the error responses skip documented statuses.
 		for (const response of metadata.documentation?.response?.statuses ?? []) {
-			const documentedResponse: IApiRouteResponseDocumentedSuccess = ApiRouteBuildDocumentedSuccessResponse(response, successMediaTypes, `${target.constructor.name}.${String(propertyKey)}`);
+			const documentedResponse: IApiRouteResponseDocumentedSuccess = ApiRouteBuildDocumentedSuccessResponse(response, successMediaTypes, ApiRouteOwnerGetName(target, propertyKey));
 
 			if (documentedResponse.models.length > 0) {
 				routeDecorators.push(ApiExtraModels(...documentedResponse.models));

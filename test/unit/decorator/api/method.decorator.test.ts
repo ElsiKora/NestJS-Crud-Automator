@@ -17,6 +17,7 @@ import { GUARDS_METADATA, INTERCEPTORS_METADATA } from "@nestjs/common/internal"
 import { HttpStatus, RequestMethod } from "@nestjs/common";
 import { AuthGuard } from "@nestjs/passport";
 import { SWAGGER_TEST_METADATA_CONSTANT } from "@test/unit/fixture";
+import { ApiRouteOwnerSet } from "@utility/api/route/owner";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { MethodController, MethodEmailPayloadDto, MethodEmailResponseDto, MethodEntity, MethodPhonePayloadDto, MethodPhoneResponseDto } from "./method/fixture";
@@ -345,6 +346,23 @@ describe("ApiMethod", () => {
 				}),
 			);
 		}).toThrow("ApiMethod error: Route MethodController.handler documents a 202 response with a standardSchema");
+	});
+
+	it("names the controller of a generated route, which decorates its handler function, when a documented 2xx response declares a standardSchema", () => {
+		class MethodGeneratedController {}
+
+		const handler: () => void = (): void => {};
+
+		ApiRouteOwnerSet(handler, MethodGeneratedController);
+
+		expect(() => {
+			ApiMethod({
+				metadata: createMetadata({
+					documentation: { response: { mediaTypes: ["text/csv"], statuses: [{ description: "Accepted", standardSchema: { "~standard": { validate: (): object => ({}), vendor: "test", version: 1 } } as never, status: HttpStatus.ACCEPTED }] } },
+					response: { status: HttpStatus.OK, type: MethodEmailResponseDto },
+				}),
+			})(handler, "create", { value: handler });
+		}).toThrow("ApiMethod error: Route MethodGeneratedController.create documents a 202 response with a standardSchema");
 	});
 
 	it("keeps documented 2xx responses as declared on a route without configured media types", () => {
