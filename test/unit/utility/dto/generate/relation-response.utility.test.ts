@@ -35,6 +35,24 @@ describe("DtoGenerateRelationResponse", () => {
 		expect(metadata).toBeDefined();
 	});
 
+	it("decorates every key of several references, and no id", () => {
+		const decorated: Array<string> = [];
+		const createDecorator = (key: string) => (): PropertyDecorator => (): void => {
+			decorated.push(key);
+		};
+		const dto = DtoGenerateRelationResponse(entity, EApiRouteType.GET, EApiDtoType.RESPONSE, "owner", {
+			dtoNameBase: "CompositeOrderGetResponse",
+			references: [
+				{ createDecorator: createDecorator("region"), key: "region" },
+				{ createDecorator: createDecorator("code"), key: "code" },
+			],
+		});
+
+		expect(dto.name).toBe("CompositeOrderGetResponseOwnerDTO");
+		expect(decorated).toEqual(["region", "code"]);
+		expect(Reflect.getMetadata(SWAGGER_METADATA_CONSTANT.MODEL_PROPERTIES, dto.prototype, "id")).toBeUndefined();
+	});
+
 	it("uses relation-aware metadata for the id description", () => {
 		const dto = DtoGenerateRelationResponse(entity, EApiRouteType.GET, EApiDtoType.RESPONSE, "owner", {
 			dtoNameBase: "DescribedOrderGetResponse",

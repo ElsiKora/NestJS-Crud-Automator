@@ -52,11 +52,12 @@ export function DtoGetRelationResponseMetadata<E>(entity: ObjectLiteral, entityM
 	const isNullable: boolean = !isToMany && isToOneNullable(hierarchy, relation, column.relation?.target);
 	const properties: TApiPropertyDescribePropertiesBaseProperties = withResponseRequired(metadata.properties, method, isRequired);
 
+	const relationName: string = `${String(entityMetadata.name)}.${propertyName} in ${routeOrigin}`;
+
 	if (!responseRelations || !Object.keys(include).includes(propertyName)) {
-		return { ...metadata, isNullable, properties };
+		return getUnprojectedMetadata(entityMetadata, column, metadata, method, dtoNameBase, relationName, { isEager: relation.options.eager === true, isNullable, isToMany, properties });
 	}
 
-	const relationName: string = `${String(entityMetadata.name)}.${propertyName} in ${routeOrigin}`;
 	const reference: IApiControllerPropertiesRouteBaseRelationsResponse<E>["reference"] | undefined = responseRelations.reference;
 
 	if (!reference?.shape) {
@@ -72,6 +73,15 @@ export function DtoGetRelationResponseMetadata<E>(entity: ObjectLiteral, entityM
 	const array: Record<string, unknown> = isToMany ? { isArray: true, minItems: 0 } : { isArray: false };
 	const key: string = reference.key ?? DEFAULT_REFERENCE_KEY;
 	const isScalar: boolean = reference.shape === EApiControllerRelationReferenceShape.SCALAR;
+	const primaryColumnCount: number = getTargetColumns(column).filter((candidate: IApiEntityColumn<unknown>): boolean => candidate.isPrimary).length;
+
+	if (key === DEFAULT_REFERENCE_KEY && primaryColumnCount > 1) {
+		const targetEntity: TApiEntityReference | undefined = column.relation?.target;
+		const targetName: string = String(targetEntity?.name);
+
+		throw ErrorException(`Response relation reference key "${key}" of ${relationName} cannot identify a row of ${targetName}, because its primary key has ${String(primaryColumnCount)} columns. Set relations.response.reference.key to a described, unique scalar of ${targetName}`);
+	}
+
 	const keyMetadata: TApiPropertyDescribeProperties = getReferenceKeyMetadata(column, key, relationName);
 
 	if (key === DEFAULT_REFERENCE_KEY && keyMetadata.type === EApiPropertyDescribeType.UUID) {
@@ -97,22 +107,16 @@ export function DtoGetRelationResponseMetadata<E>(entity: ObjectLiteral, entityM
 /**
  * Returns the describe metadata of a reference key on the related entity, without its route settings and array options.
  * @param {IApiEntityColumn<E>} column - Relation column whose target owns the key.
- * @param {string} key - Configured reference key.
+ * @param {string} key - Reference key.
  * @param {string} relationName - Relation named in errors.
  * @returns {TApiPropertyDescribeProperties} Scalar describe metadata of the key.
- * @throws {Error} When the key is not a described, non-nullable scalar of the related entity, or is `id` on a target with a composite primary key
+ * @throws {Error} When the key is not a described, non-nullable scalar of the related entity
  * @template E - The entity type
  */
 function getReferenceKeyMetadata<E>(column: IApiEntityColumn<E>, key: string, relationName: string): TApiPropertyDescribeProperties {
-	const target: IApiEntityColumn<E>["relation"] = column.relation;
-	const targetEntity: TApiEntityReference | undefined = target?.target;
+	const targetEntity: TApiEntityReference | undefined = column.relation?.target;
 	const targetName: string = String(targetEntity?.name);
-	const targetColumns: Array<IApiEntityColumn<unknown>> = target ? GenerateEntityInformation<unknown>(target.target).columns : [];
-	const primaryColumnCount: number = targetColumns.filter((candidate: IApiEntityColumn<unknown>): boolean => candidate.isPrimary).length;
-
-	if (key === DEFAULT_REFERENCE_KEY && primaryColumnCount > 1) {
-		throw ErrorException(`Response relation reference key "${key}" of ${relationName} cannot identify a row of ${targetName}, because its primary key has ${String(primaryColumnCount)} columns. Set relations.response.reference.key to a described, unique scalar of ${targetName}`);
-	}
+	const targetColumns: Array<IApiEntityColumn<unknown>> = getTargetColumns(column);
 
 	const keyColumn: IApiEntityColumn<unknown> | undefined = targetColumns.find((candidate: IApiEntityColumn<unknown>): boolean => candidate.name === key);
 	const keyMetadata: TApiPropertyDescribeProperties | undefined = keyColumn?.metadata?.[PROPERTY_DESCRIBE_DECORATOR_API_CONSTANT.METADATA_KEY] as TApiPropertyDescribeProperties | undefined;
@@ -132,6 +136,65 @@ function getReferenceKeyMetadata<E>(column: IApiEntityColumn<E>, key: string, re
 	const { isArray, isAutoDtoEnabled, isNullable, isUniqueItems, maxItems, minItems, properties, ...scalarMetadata }: Record<string, unknown> = keyMetadata;
 
 	return scalarMetadata as TApiPropertyDescribeProperties;
+}
+
+/**
+ * Returns the columns of a relation's target.
+ * @param {IApiEntityColumn<E>} column - Relation column.
+ * @returns {Array<IApiEntityColumn<unknown>>} The target's columns, none when the target is unknown.
+ * @template E - The entity type
+ */
+function getTargetColumns<E>(column: IApiEntityColumn<E>): Array<IApiEntityColumn<unknown>> {
+	return column.relation ? GenerateEntityInformation<unknown>(column.relation.target).columns : [];
+}
+
+/**
+ * Describes a `RELATION` property the route does not project. An eager one outside `include` reaches the wire on every
+ * read, through its relation DTO, which holds `id`; so for a target with no `id` column, such as one keyed by a
+ * composite `(region, code)`, that DTO holds the primary key columns instead, which is what identifies its row.
+ * @param {IApiEntity<E>} entityMetadata - Metadata of the entity that owns the relation.
+ * @param {IApiEntityColumn<E>} column - Relation column of the property.
+ * @param {TApiPropertyDescribeProperties} metadata - Describe metadata of the property.
+ * @param {EApiRouteType} method - Route type of the generated DTO.
+ * @param {string} dtoNameBase - Name of the generated DTO without the `DTO` suffix.
+ * @param {string} relationName - Relation named in errors.
+ * @param {{ isEager: boolean; isNullable: boolean; isToMany: boolean; properties: TApiPropertyDescribePropertiesBaseProperties }} wire - Whether the relation is eager, nullable or to-many, and its route properties.
+ * @param {boolean} wire.isEager - Whether TypeORM loads it on every read.
+ * @param {boolean} wire.isNullable - Whether TypeORM can return null for it.
+ * @param {boolean} wire.isToMany - Whether it holds several rows.
+ * @param {TApiPropertyDescribePropertiesBaseProperties} wire.properties - Route properties with the response requirement.
+ * @returns {TApiPropertyDescribeProperties} Describe metadata that matches the wire value of the property.
+ * @throws {Error} When a primary key column of such a target is not a described, non-nullable scalar
+ * @template E - The entity type
+ */
+function getUnprojectedMetadata<E>(entityMetadata: IApiEntity<E>, column: IApiEntityColumn<E>, metadata: TApiPropertyDescribeProperties, method: EApiRouteType, dtoNameBase: string, relationName: string, wire: { isEager: boolean; isNullable: boolean; isToMany: boolean; properties: TApiPropertyDescribePropertiesBaseProperties }): TApiPropertyDescribeProperties {
+	if (!wire.isEager || metadata.type !== EApiPropertyDescribeType.RELATION) {
+		return { ...metadata, isNullable: wire.isNullable, properties: wire.properties };
+	}
+
+	const targetColumns: Array<IApiEntityColumn<unknown>> = getTargetColumns(column);
+	const primaryKeys: Array<string> = targetColumns.filter((candidate: IApiEntityColumn<unknown>): boolean => candidate.isPrimary).map((candidate: IApiEntityColumn<unknown>): string => String(candidate.name));
+
+	if (primaryKeys.length === 0 || targetColumns.some((candidate: IApiEntityColumn<unknown>): boolean => candidate.name === DEFAULT_REFERENCE_KEY)) {
+		return { ...metadata, isNullable: wire.isNullable, properties: wire.properties };
+	}
+
+	const keys: Array<{ key: string; metadata: TApiPropertyDescribeProperties }> = primaryKeys.map((key: string): { key: string; metadata: TApiPropertyDescribeProperties } => ({ key, metadata: getReferenceKeyMetadata(column, key, relationName) }));
+	const description: string = metadata.description?.trim() || String(column.name);
+
+	return {
+		description,
+		isAutoDtoEnabled: metadata.isAutoDtoEnabled,
+		isNullable: wire.isNullable,
+		properties: wire.properties,
+		...(wire.isToMany ? { isArray: true, minItems: 0 } : { isArray: false }),
+		dataType: DtoGenerateRelationResponse(entityMetadata, method, EApiDtoType.RESPONSE, String(column.name), {
+			dtoNameBase,
+			references: keys.map(({ key, metadata: keyMetadata }: { key: string; metadata: TApiPropertyDescribeProperties }) => ({ createDecorator: (identifierEntity: IApiEntity<E>): PropertyDecorator => DtoGenerateDecorator(keyMetadata, identifierEntity, { isRequired: true, isResponse: true }, method, EApiDtoType.RESPONSE, key), key })),
+			relationDescription: description,
+		}),
+		type: EApiPropertyDescribeType.OBJECT,
+	} as TApiPropertyDescribeProperties;
 }
 
 /**

@@ -252,6 +252,69 @@ class RelationReferenceUnitKindsEntity {
 	public lazyTarget?: Promise<null | RelationReferenceUnitAuthorEntity>;
 }
 
+@Entity("relation_reference_unit_eager_composite_targets")
+class RelationReferenceUnitEagerCompositeTargetEntity {
+	@PrimaryColumn({ type: "varchar" })
+	@ApiPropertyDescribe({ ...CODE_DESCRIBE, description: "region" })
+	public region!: string;
+
+	@PrimaryColumn({ type: "varchar" })
+	@ApiPropertyDescribe(CODE_DESCRIBE)
+	public code!: string;
+}
+
+@Entity("relation_reference_unit_eager")
+class RelationReferenceUnitEagerEntity {
+	@PrimaryGeneratedColumn("uuid")
+	@ApiPropertyDescribe({ description: "id", type: EApiPropertyDescribeType.UUID })
+	public id!: string;
+
+	@ManyToOne(() => RelationReferenceUnitEagerCompositeTargetEntity, { eager: true, nullable: false })
+	@JoinColumn([
+		{ name: "compositeRegion", referencedColumnName: "region" },
+		{ name: "compositeCode", referencedColumnName: "code" },
+	])
+	@ApiPropertyDescribe({ description: "composite target", type: EApiPropertyDescribeType.RELATION })
+	public compositeTarget!: RelationReferenceUnitEagerCompositeTargetEntity;
+
+	@ManyToOne(() => RelationReferenceUnitCompositeTargetEntity, { eager: true, nullable: false })
+	@JoinColumn([
+		{ name: "idCompositeId", referencedColumnName: "id" },
+		{ name: "idCompositeCode", referencedColumnName: "code" },
+	])
+	@ApiPropertyDescribe({ description: "id composite target", type: EApiPropertyDescribeType.RELATION })
+	public idCompositeTarget!: RelationReferenceUnitCompositeTargetEntity;
+
+	@ManyToOne(() => RelationReferenceUnitNoIdTargetEntity, { eager: true, nullable: false })
+	@ApiPropertyDescribe({ description: "no id target", type: EApiPropertyDescribeType.RELATION })
+	public noIdTarget!: RelationReferenceUnitNoIdTargetEntity;
+
+	@ManyToOne(() => RelationReferenceUnitAuthorEntity, { eager: true, nullable: false })
+	@ApiPropertyDescribe({ description: "author", type: EApiPropertyDescribeType.RELATION })
+	public author!: RelationReferenceUnitAuthorEntity;
+
+	@ManyToOne(() => RelationReferenceUnitUndescribedTargetEntity, { nullable: false })
+	@ApiPropertyDescribe({ description: "undescribed target", type: EApiPropertyDescribeType.RELATION })
+	public undescribedTarget!: RelationReferenceUnitUndescribedTargetEntity;
+}
+
+@Entity("relation_reference_unit_eager_undescribed_targets")
+class RelationReferenceUnitEagerUndescribedTargetEntity {
+	@PrimaryColumn({ type: "varchar" })
+	public code!: string;
+}
+
+@Entity("relation_reference_unit_eager_undescribed")
+class RelationReferenceUnitEagerUndescribedEntity {
+	@PrimaryGeneratedColumn("uuid")
+	@ApiPropertyDescribe({ description: "id", type: EApiPropertyDescribeType.UUID })
+	public id!: string;
+
+	@ManyToOne(() => RelationReferenceUnitEagerUndescribedTargetEntity, { eager: true, nullable: false })
+	@ApiPropertyDescribe({ description: "target", type: EApiPropertyDescribeType.RELATION })
+	public target!: RelationReferenceUnitEagerUndescribedTargetEntity;
+}
+
 interface ISwaggerProperty {
 	format?: string;
 	isArray?: boolean;
@@ -491,6 +554,45 @@ describe("DtoGetRelationResponseMetadata through DtoGenerate", () => {
 			const dto: Type<unknown> = generateKinds({}, EApiControllerRelationReferenceShape.SCALAR, "id", "RelationReferenceUnitCompositeJoin");
 
 			expect(property(dto, "compositeTarget").nullable).toBe(true);
+		});
+	});
+
+	describe("eager relations outside the include", () => {
+		const generateEager = (schemaPrefix: string): Type<unknown> => DtoGenerate(RelationReferenceUnitEagerEntity, GenerateEntityInformation<RelationReferenceUnitEagerEntity>(RelationReferenceUnitEagerEntity), EApiRouteType.GET, EApiDtoType.RESPONSE, schemaPrefix) as Type<unknown>;
+		const nestedKeys = (dto: Type<unknown>, name: string): Array<string> => {
+			const nested: Type<unknown> = property(dto, name).type as unknown as Type<unknown>;
+
+			return (Reflect.getMetadata(SWAGGER_METADATA_CONSTANT.MODEL_PROPERTIES_ARRAY, nested.prototype as object) as Array<string>).map((key: string): string => key.replace(/^:/, "")).toSorted();
+		};
+
+		it("describes an eager composite-key target with no id column by every primary key column, each required", () => {
+			const dto: Type<unknown> = generateEager("RelationReferenceUnitEagerComposite");
+			const nested: Type<unknown> = property(dto, "compositeTarget").type as unknown as Type<unknown>;
+
+			expect(nestedKeys(dto, "compositeTarget")).toEqual(["code", "region"]);
+			expect(property(nested, "code").required).toBe(true);
+			expect(property(nested, "region").required).toBe(true);
+			expect(property(dto, "compositeTarget").required).toBe(true);
+		});
+
+		it("describes an eager target with no id column, keyed by another one column, by that column", () => {
+			const dto: Type<unknown> = generateEager("RelationReferenceUnitEagerNoId");
+			const nested: Type<unknown> = property(dto, "noIdTarget").type as unknown as Type<unknown>;
+
+			expect(nestedKeys(dto, "noIdTarget")).toEqual(["code"]);
+			expect(property(nested, "code").type).toBe("string");
+		});
+
+		it("keeps the id object of an eager target with an id column, composite key or not, and of a relation that is not eager", () => {
+			const dto: Type<unknown> = generateEager("RelationReferenceUnitEagerId");
+
+			expect(nestedKeys(dto, "author")).toEqual(["id"]);
+			expect(nestedKeys(dto, "idCompositeTarget")).toEqual(["id"]);
+			expect(nestedKeys(dto, "undescribedTarget")).toEqual(["id"]);
+		});
+
+		it("names the column when a primary key column of an eager target is not described", () => {
+			expect(() => DtoGenerate(RelationReferenceUnitEagerUndescribedEntity, GenerateEntityInformation<RelationReferenceUnitEagerUndescribedEntity>(RelationReferenceUnitEagerUndescribedEntity), EApiRouteType.GET, EApiDtoType.RESPONSE, "RelationReferenceUnitEagerUndescribed")).toThrow('Response relation reference key "code" of RelationReferenceUnitEagerUndescribedEntity.target in');
 		});
 	});
 
