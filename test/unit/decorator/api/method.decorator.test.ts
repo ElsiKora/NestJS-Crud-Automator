@@ -6,6 +6,7 @@ import type { IAuthGuard } from "@nestjs/passport";
 import type { Observable } from "rxjs";
 
 import { ApiAuthorizationGuard } from "@class/api/authorization/guard.class";
+import { ApiControllerGeneratedRouteMetadata } from "@class/api/controller/generated/route-metadata.class";
 import { METHOD_API_DECORATOR_CONSTANT } from "@constant/decorator/api";
 import { ApiMethod } from "@decorator/api/method.decorator";
 import { EApiAuthenticationType, EApiRouteGuardStage, EApiRouteType } from "@enum/decorator/api";
@@ -803,6 +804,22 @@ describe("ApiMethod", () => {
 			applyDecorator(ApiMethod({ metadata: withoutErrors({ route: { method, path: "/body" } }) }));
 
 			expect(Object.keys(readApiResponses()).filter((status: string): boolean => Number(status) >= HttpStatus.BAD_REQUEST)).toEqual([String(HttpStatus.BAD_REQUEST), String(HttpStatus.PAYLOAD_TOO_LARGE), String(HttpStatus.UNSUPPORTED_MEDIA_TYPE), String(HttpStatus.INTERNAL_SERVER_ERROR)].toSorted());
+		});
+
+		it.each([
+			[EApiRouteType.CREATE, true, "ExceptionWriteBadRequestDTO"],
+			[EApiRouteType.UPDATE, true, "ExceptionWriteBadRequestDTO"],
+			[EApiRouteType.PARTIAL_UPDATE, true, "ExceptionWriteBadRequestDTO"],
+			[EApiRouteType.GET, true, "ExceptionBadRequestDTO"],
+			[EApiRouteType.DELETE, true, "ExceptionBadRequestDTO"],
+			[EApiRouteType.CREATE, false, "ExceptionBadRequestDTO"],
+		])("describes the 400 of a %s route, generated: %s, with %s", (type: EApiRouteType, isGenerated: boolean, schemaName: string) => {
+			const metadata: IApiRouteMetadata<MethodEntity> = createMetadata({ route: { method: RequestMethod.POST, path: "/write", type } });
+
+			applyDecorator(ApiMethod({ metadata: isGenerated ? ApiControllerGeneratedRouteMetadata.mark(metadata) : metadata }));
+
+			expect((readApiResponses()[String(HttpStatus.BAD_REQUEST)]?.type as { name: string } | undefined)?.name).toBe(schemaName);
+			expect((readApiResponses()[String(HttpStatus.CONFLICT)]?.type as { name: string } | undefined)?.name).toBe("ExceptionConflictDTO");
 		});
 
 		it("declares 400 and 500 once next to the flagged statuses", () => {

@@ -887,10 +887,13 @@ describe.each(EXCEPTION_FILTER_MODES.map((mode: IExceptionFilterMode): [string, 
 	});
 
 	it("describes each error status with the exception DTO of that status", () => {
+		// Every POST, PUT and PATCH here is generated, and the 400 of a generated write describes the body property its foreign key refusal names
+		const writeRouteTypes: Record<string, EApiRouteType> = { patch: EApiRouteType.PARTIAL_UPDATE, post: EApiRouteType.CREATE, put: EApiRouteType.UPDATE };
+
 		for (const [path, item] of Object.entries(document.paths).filter(([path]: [string, unknown]): boolean => path.startsWith("/openapi-error-"))) {
 			for (const method of ["delete", "get", "patch", "post", "put"] as const) {
 				for (const status of item[method] ? declaredStatuses(path, method) : []) {
-					expect(schemaReference(path, method, status), `${method} ${path} ${String(status)}`).toBe(`#/components/schemas/${DtoGenerateException(status).name}`);
+					expect(schemaReference(path, method, status), `${method} ${path} ${String(status)}`).toBe(`#/components/schemas/${(writeRouteTypes[method] && status === (HttpStatus.BAD_REQUEST as number) ? { name: "ExceptionWriteBadRequestDTO" } : DtoGenerateException(status)).name}`);
 				}
 			}
 		}

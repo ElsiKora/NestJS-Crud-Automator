@@ -734,13 +734,14 @@ describe.each<{ database: TDatabase; databaseName: string }>([
 		});
 
 		it.each([
-			["the key", { ownerId: OWNER_MISSING }],
-			["the relation", { owner: OWNER_MISSING }],
-		])("answers 400 for %s of a row that does not exist and writes nothing", async (_name: string, body: object) => {
+			["the key", { ownerId: OWNER_MISSING }, "ownerId"],
+			["the relation", { owner: OWNER_MISSING }, "owner"],
+		])("answers 400 for %s of a row that does not exist and writes nothing", async (_name: string, body: object, property: string) => {
 			const response = await send("PATCH", ITEMS, body);
 
 			expect(response.statusCode, JSON.stringify(response.json())).toBe(HttpStatus.BAD_REQUEST);
-			expect(response.json()).toEqual({ details: { type: "FOREIGN_KEY_VIOLATION" }, error: "Bad Request", message: "RELKEYITEMENTITY_REFERENCE_NOT_VALID", statusCode: HttpStatus.BAD_REQUEST });
+			// SQLite names no constraint, so only PostgreSQL names the property the client sent
+			expect(response.json()).toEqual({ details: { ...(database === "sqlite" ? {} : { property }), type: "FOREIGN_KEY_VIOLATION" }, error: "Bad Request", message: "RELKEYITEMENTITY_REFERENCE_NOT_VALID", statusCode: HttpStatus.BAD_REQUEST });
 			await expectUnchanged();
 		});
 

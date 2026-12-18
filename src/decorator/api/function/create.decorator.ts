@@ -10,6 +10,7 @@ import type { EntityManager, ObjectLiteral, Repository } from "typeorm";
 import { ApiControllerGeneratedFunctionCapability } from "@class/api/controller/generated/function-capability.class";
 import { ApiControllerGeneratedInsertedKeyStorage } from "@class/api/controller/generated/inserted-key-storage.class";
 import { ApiControllerGeneratedReadScopeStorage } from "@class/api/controller/generated/read-scope-storage.class";
+import { ApiControllerGeneratedWrittenPropertiesStorage } from "@class/api/controller/generated/written-properties-storage.class";
 import { ApiFunctionContextStorage } from "@class/api/function/context-storage.class";
 import { ApiFunctionCreateInsertGuard } from "@class/api/function/create-insert-guard.class";
 import { ApiFunctionPrincipalStorage } from "@class/api/function/principal-storage.class";
@@ -48,6 +49,7 @@ export function ApiFunctionCreate<E extends IApiBaseEntity>(properties: IApiFunc
 		descriptor.value = async function (this: { repository: Repository<E> }, createProperties: TApiFunctionCreateProperties<E>): Promise<IApiBaseEntity> {
 			const reportInsertedKey: ((key: ObjectLiteral | undefined) => void) | undefined = ApiControllerGeneratedInsertedKeyStorage.claim(createProperties, entity.name);
 			ApiControllerGeneratedReadScopeStorage.claim(EApiFunctionType.CREATE, createProperties);
+			const recordWrittenProperties: ((written?: object) => void) | undefined = ApiControllerGeneratedWrittenPropertiesStorage.claim(createProperties, entity);
 
 			return await ApiFunctionExecuteWithTransaction({
 				callback: async (eventManager: EntityManager | undefined): Promise<IApiBaseEntity> => {
@@ -79,7 +81,7 @@ export function ApiFunctionCreate<E extends IApiBaseEntity>(properties: IApiFunc
 						throw ErrorException("Repository is not available in this context");
 					}
 
-					return executor<E>({ constructor: this.constructor as new (...arguments_: Array<unknown>) => unknown, entity, properties: executionContext.result ?? ({} as unknown as TApiFunctionCreateProperties<E>), reportInsertedKey, repository, serviceRepository: this.repository });
+					return executor<E>({ constructor: this.constructor as new (...arguments_: Array<unknown>) => unknown, entity, properties: executionContext.result ?? ({} as unknown as TApiFunctionCreateProperties<E>), recordWrittenProperties, reportInsertedKey, repository, serviceRepository: this.repository });
 				},
 				entity,
 				functionType: EApiFunctionType.CREATE,
@@ -141,12 +143,15 @@ async function executeAfterErrorSubscribers<E extends IApiBaseEntity>(options: I
  * @throws {InternalServerErrorException} If the creation operation fails
  */
 async function executor<E extends IApiBaseEntity>(options: IApiFunctionCreateExecutorProperties<E>): Promise<E> {
-	const { constructor, entity, properties, reportInsertedKey, repository }: IApiFunctionCreateExecutorProperties<E> = options;
+	const { constructor, entity, properties, recordWrittenProperties, reportInsertedKey, repository }: IApiFunctionCreateExecutorProperties<E> = options;
 	const eventManager: EntityManager | undefined = ApiFunctionContextStorage.getEventManager();
 
 	try {
 		// A create only inserts: a save that would change a row that already exists answers 409 before it writes.
+		// A generated route names a refused body property only when the value it sent is the value this insert writes, so only a failure of the insert itself carries these properties.
+		recordWrittenProperties?.(properties);
 		const result: E = await ApiFunctionCreateInsertGuard.save(repository, properties, entity);
+		recordWrittenProperties?.();
 		// A generated route reads its response by the key TypeORM saved, taken before a function subscriber can replace or change the result.
 		reportInsertedKey?.(ApiFunctionCreateInsertGuard.readKey(repository.metadata, result));
 		const entityInstance: E = new entity();

@@ -2,7 +2,7 @@ import { QueryFailedError } from "typeorm";
 
 /**
  * Extracts best-effort details from a TypeORM FOREIGN KEY violation (QueryFailedError).
- * Works best with PostgreSQL (driverError.detail / driverError.constraint).
+ * PostgreSQL states the constraint and table itself and names the columns in its detail; the MySQL and MariaDB message names the constraint, both tables and both columns; the MSSQL message names the constraint and, by the constraint kind, either the referenced table and column of a missing row or the referencing table and column of a row still referenced. SQLite names nothing.
  * The PostgreSQL detail is read from both ends: the key columns from its start and the table it names from its end, so a key value cannot stand in for either.
  * `table` and `field` name the referencing table and its key columns, and `referencedTable` and `referencedField` the table and columns they reference, in either direction: a PostgreSQL detail of a row still referenced names the referenced columns and the referencing table, and its message names the referenced table first.
  * `detail` and `value` quote the client key value; the other fields are schema names.
@@ -87,21 +87,33 @@ export function DatabaseTypeOrmGetForeignKeyViolationDetails(error: unknown): { 
 		referencedField ??= mysqlForeignKeyMatch.groups?.referencedField;
 	}
 
-	let constraint: string | undefined = constraintFromDriver;
+	// MySQL and MariaDB name the table that holds the foreign key, after its database, in front of the constraint
+	const mysqlTableMatch: null | RegExpExecArray = /a foreign key constraint fails \(`[^`]+`\.`(?<table>[^`]+)`, CONSTRAINT `/u.exec(detailOrMessage);
 
-	if (!constraint) {
-		const postgresConstraintMatch: null | RegExpExecArray = /foreign key constraint "(?<constraint>[^"]+)"/.exec(message);
-
-		if (postgresConstraintMatch) {
-			constraint = postgresConstraintMatch.groups?.constraint;
-		} else {
-			const mysqlConstraintMatch: null | RegExpExecArray = /CONSTRAINT `(?<constraint>[^`]+)`/.exec(detailOrMessage);
-
-			if (mysqlConstraintMatch) {
-				constraint = mysqlConstraintMatch.groups?.constraint;
-			}
-		}
+	if (mysqlTableMatch) {
+		referencingTable ??= mysqlTableMatch.groups?.table;
 	}
+
+	// MSSQL names the constraint kind first: a FOREIGN KEY conflict names the referenced table and column, a REFERENCE conflict the referencing ones
+	const mssqlMatch: null | RegExpExecArray = /^The \w+ statement conflicted with the (?<kind>FOREIGN KEY(?: SAME TABLE)?|(?:SAME TABLE )?REFERENCE) constraint "(?<constraint>[^"]+)"\. The conflict occurred in database "[^"]*", table "(?<table>[^"]+)"(?:, column '(?<column>[^']+)')?\.$/iu.exec(message);
+	let constraintFromMessage: string | undefined = mssqlMatch?.groups?.constraint;
+
+	if (mssqlMatch?.groups?.kind?.toUpperCase().startsWith("FOREIGN KEY")) {
+		referencedTable ??= mssqlMatch.groups.table;
+		referencedField ??= mssqlMatch.groups.column;
+	} else if (mssqlMatch) {
+		referencingTable ??= mssqlMatch.groups?.table;
+		field ??= mssqlMatch.groups?.column;
+	}
+
+	if (!constraintFromMessage) {
+		const postgresConstraintMatch: null | RegExpExecArray = /foreign key constraint "(?<constraint>[^"]+)"/.exec(message);
+		const mysqlConstraintMatch: null | RegExpExecArray = /CONSTRAINT `(?<constraint>[^`]+)`/.exec(detailOrMessage);
+
+		constraintFromMessage = postgresConstraintMatch?.groups?.constraint ?? mysqlConstraintMatch?.groups?.constraint;
+	}
+
+	const constraint: string | undefined = constraintFromDriver ?? constraintFromMessage;
 
 	let table: string | undefined = tableFromDriver ?? referencingTable;
 

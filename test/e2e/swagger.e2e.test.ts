@@ -831,7 +831,7 @@ describe("Swagger request DTO documentation (E2E)", () => {
 	});
 
 	it("declares the correlation contract fields on every documented error response of generated routes", () => {
-		const detailsSchemaNames: ReadonlySet<string> = new Set<string>(["ExceptionBadRequestDTO", "ExceptionConflictDTO"]);
+		const detailsSchemaNames: ReadonlySet<string> = new Set<string>(["ExceptionBadRequestDTO", "ExceptionConflictDTO", "ExceptionWriteBadRequestDTO"]);
 		const errorSchemaNames: Set<string> = new Set<string>();
 
 		for (const pathItem of Object.values(document.paths)) {

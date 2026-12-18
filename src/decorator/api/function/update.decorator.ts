@@ -15,6 +15,7 @@ import { ApiControllerGeneratedFunctionCapability } from "@class/api/controller/
 import { ApiControllerGeneratedReadScopeStorage } from "@class/api/controller/generated/read-scope-storage.class";
 import { ApiControllerGeneratedScopeWhereContract } from "@class/api/controller/generated/scope-where-contract.class";
 import { ApiControllerGeneratedSecuritySnapshot } from "@class/api/controller/generated/security-snapshot.class";
+import { ApiControllerGeneratedWrittenPropertiesStorage } from "@class/api/controller/generated/written-properties-storage.class";
 import { ApiFunctionContextStorage } from "@class/api/function/context-storage.class";
 import { ApiFunctionKeyPageLoader } from "@class/api/function/key-page-loader.class";
 import { ApiFunctionPrincipalStorage } from "@class/api/function/principal-storage.class";
@@ -73,6 +74,7 @@ export function ApiFunctionUpdate<E extends IApiBaseEntity>(properties: IApiFunc
 
 		descriptor.value = async function (this: { repository: Repository<E> }, criteria: TApiFunctionUpdateCriteria<E>, updateProperties: TApiFunctionUpdateProperties<E>): Promise<E> {
 			const mandatoryWhere: TApiAuthorizationScopeWhere<E> | undefined = ApiControllerGeneratedReadScopeStorage.claim(EApiFunctionType.UPDATE, criteria);
+			const recordWrittenProperties: ((written?: object) => void) | undefined = ApiControllerGeneratedWrittenPropertiesStorage.claim(updateProperties, entity);
 			const normalizedUpdateProperties: TApiFunctionUpdateProperties<E> = normalizeUpdateProperties(updateProperties);
 			// PATCH refuses criteria and a patch that are no plain data without reading them, so its error subscribers receive them only as plain data: a proxy or a getter there would run, or throw when revoked, and replace the refusal.
 			const errorCriteria: TApiFunctionUpdateCriteria<E> | undefined = persistenceMode === EApiFunctionUpdatePersistenceMode.PATCH ? readPatchErrorCriteria(criteria) : criteria;
@@ -186,7 +188,7 @@ export function ApiFunctionUpdate<E extends IApiBaseEntity>(properties: IApiFunc
 
 					const executorProperties: TApiFunctionUpdateProperties<E> = normalizeUpdateProperties(executionContext.result ?? ({} as unknown as TApiFunctionUpdateProperties<E>));
 
-					return await executor<E>({ constructor: this.constructor as new (...arguments_: Array<unknown>) => unknown, criteria, entity, existingEntity, patch, properties: executorProperties, repository, writeCondition, writeScope: ApiControllerGeneratedScopeWhereContract.merge(protectedCriteria, protectedWhere) });
+					return await executor<E>({ constructor: this.constructor as new (...arguments_: Array<unknown>) => unknown, criteria, entity, existingEntity, patch, properties: executorProperties, recordWrittenProperties, repository, writeCondition, writeScope: ApiControllerGeneratedScopeWhereContract.merge(protectedCriteria, protectedWhere) });
 				},
 				entity,
 				functionType: EApiFunctionType.UPDATE,
@@ -300,7 +302,7 @@ async function executeProtectedGet<E extends IApiBaseEntity>(service: { reposito
  * @throws {InternalServerErrorException} If the update operation fails
  */
 async function executor<E extends IApiBaseEntity>(options: IApiFunctionUpdateExecutorProperties<E>): Promise<E> {
-	const { constructor, criteria, entity, existingEntity, patch, properties, repository, writeCondition, writeScope }: IApiFunctionUpdateExecutorProperties<E> = options;
+	const { constructor, criteria, entity, existingEntity, patch, properties, recordWrittenProperties, repository, writeCondition, writeScope }: IApiFunctionUpdateExecutorProperties<E> = options;
 	const eventManager: EntityManager | undefined = ApiFunctionContextStorage.getEventManager();
 
 	try {
@@ -322,12 +324,16 @@ async function executor<E extends IApiBaseEntity>(options: IApiFunctionUpdateExe
 			if (hasValues) {
 				const writeWhere: Array<FindOptionsWhere<E>> | FindOptionsWhere<E> = await lockPatchRelationScope(repository, patch.readProperties, where);
 
+				// A generated route names a refused body property only when the value it sent is the value this statement writes, so only a failure of the statement itself carries these properties.
+				recordWrittenProperties?.(properties);
+
 				const updateResult: UpdateResult = await repository
 					.createQueryBuilder()
 					.update()
 					.set(values as QueryDeepPartialEntity<E>)
 					.where(writeWhere)
 					.execute();
+				recordWrittenProperties?.();
 
 				if (updateResult.affected === 0) throw new NotFoundException(ErrorString({ entity, type: EErrorStringAction.NOT_FOUND }));
 
@@ -368,7 +374,10 @@ async function executor<E extends IApiBaseEntity>(options: IApiFunctionUpdateExe
 			// SAVE writes by the key, so the conditions BEFORE subscribers added are checked on the locked row right before the write; without one no read is added.
 			if (writeCondition.hasConditions) await lockSaveWriteCondition(repository, writeCondition, writeScope, existingEntity);
 
+			// A generated route names a refused body property only when the value it sent is the value this save writes, so only a failure of the save itself carries these properties.
+			recordWrittenProperties?.(properties);
 			result = await repository.save(mergedEntity);
+			recordWrittenProperties?.();
 
 			for (const relation of leavingRelations) {
 				relation.setEntityValue(result, isRelationKeyMoved(relation, existingEntity, updatedProperties) ? readRelationReference(relation, result, existingEntity) : relation.getEntityValue(existingEntity));

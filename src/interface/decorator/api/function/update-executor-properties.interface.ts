@@ -15,6 +15,8 @@ export interface IApiFunctionUpdateExecutorProperties<E extends IApiBaseEntity> 
 		selectedColumns: ReadonlySet<string>;
 	};
 	properties: TApiFunctionUpdateProperties<E>;
+	/** Recorder of the properties the write statement writes, for the generated route that waits for this call; called without properties once the statement succeeded, it clears them. */
+	recordWrittenProperties?: (properties?: object) => void;
 	repository: Repository<E>;
 	/** Conditions the BEFORE subscribers added to the write scope. */
 	writeCondition: ApiFunctionWriteCondition<E>;

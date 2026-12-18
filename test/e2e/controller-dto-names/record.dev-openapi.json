@@ -51,7 +51,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/ExceptionBadRequestDTO"
+									"$ref": "#/components/schemas/ExceptionWriteBadRequestDTO"
 								}
 							}
 						},
@@ -559,7 +559,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/ExceptionBadRequestDTO"
+									"$ref": "#/components/schemas/ExceptionWriteBadRequestDTO"
 								}
 							}
 						},
@@ -664,7 +664,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/ExceptionBadRequestDTO"
+									"$ref": "#/components/schemas/ExceptionWriteBadRequestDTO"
 								}
 							}
 						},
@@ -2020,6 +2020,31 @@
 				"required": ["type"],
 				"type": "object"
 			},
+			"ExceptionDetailsWriteForeignKeyViolationDTO": {
+				"properties": {
+					"property": {
+						"description": "ErrorDetails body property whose value names no row, by the name the client sent it under: present when the database names the violated foreign key, the key is over one column of the route entity, and the value written is the value the client sent",
+						"example": "ownerId",
+						"format": "string",
+						"maxLength": 128,
+						"minLength": 1,
+						"nullable": false,
+						"pattern": "^[\\s\\S]{1,128}$",
+						"readOnly": true,
+						"type": "string"
+					},
+					"type": {
+						"description": "ErrorDetails ",
+						"enum": ["FOREIGN_KEY_VIOLATION"],
+						"example": "FOREIGN_KEY_VIOLATION",
+						"nullable": false,
+						"readOnly": true,
+						"type": "string"
+					}
+				},
+				"required": ["type"],
+				"type": "object"
+			},
 			"ExceptionConflictDTO": {
 				"properties": {
 					"correlationID": {
@@ -2465,6 +2490,89 @@
 						"description": "Error status code",
 						"enum": [100, 101, 102, 103, 200, 201, 202, 203, 204, 205, 206, 207, 208, 210, 300, 301, 302, 303, 304, 307, 308, 400, 401, 402, 403, 404, 405, 406, 407, 408, 409, 410, 411, 412, 413, 414, 415, 416, 417, 418, 421, 422, 423, 424, 428, 429, 456, 500, 501, 502, 503, 504, 505, 507, 508],
 						"example": 415,
+						"nullable": false,
+						"readOnly": true,
+						"type": "number"
+					},
+					"timestamp": {
+						"description": "Error timestamp, sent when CorrelationIDResponseBodyInterceptor or CorrelationIDResponseBodyExceptionFilter handles the error",
+						"example": 0,
+						"format": "int64",
+						"maximum": 2147483647000,
+						"minimum": 0,
+						"nullable": false,
+						"readOnly": true,
+						"type": "integer"
+					}
+				},
+				"required": ["message", "statusCode"],
+				"type": "object"
+			},
+			"ExceptionWriteBadRequestDTO": {
+				"properties": {
+					"correlationID": {
+						"description": "Correlation identifier, sent when CorrelationIDResponseBodyInterceptor or CorrelationIDResponseBodyExceptionFilter handles the error",
+						"example": "<uuid>",
+						"maxLength": 128,
+						"minLength": 1,
+						"nullable": false,
+						"pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+						"readOnly": true,
+						"type": "string"
+					},
+					"details": {
+						"description": "Error details",
+						"discriminator": {
+							"mapping": {
+								"FOREIGN_KEY_VIOLATION": "#/components/schemas/ExceptionDetailsWriteForeignKeyViolationDTO",
+								"REFERENCE_NOT_VALID": "#/components/schemas/ExceptionDetailsReferenceNotValidDTO",
+								"TO_MANY_UPDATE_KEY": "#/components/schemas/ExceptionDetailsToManyUpdateKeyDTO"
+							},
+							"propertyName": "type"
+						},
+						"nullable": false,
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/ExceptionDetailsWriteForeignKeyViolationDTO"
+							},
+							{
+								"$ref": "#/components/schemas/ExceptionDetailsReferenceNotValidDTO"
+							},
+							{
+								"$ref": "#/components/schemas/ExceptionDetailsToManyUpdateKeyDTO"
+							}
+						],
+						"readOnly": true,
+						"type": "object"
+					},
+					"error": {
+						"description": "Error name, sent when the exception sets it, or when CorrelationIDResponseBodyInterceptor or CorrelationIDResponseBodyExceptionFilter answers a string or array response, an http-errors value, or an unknown failure",
+						"example": "Bad Request",
+						"nullable": false,
+						"readOnly": true,
+						"type": "string"
+					},
+					"message": {
+						"description": "Error message",
+						"example": "Error message",
+						"nullable": false,
+						"oneOf": [
+							{
+								"type": "string"
+							},
+							{
+								"items": {
+									"type": "string"
+								},
+								"type": "array"
+							}
+						],
+						"readOnly": true
+					},
+					"statusCode": {
+						"description": "Error status code",
+						"enum": [100, 101, 102, 103, 200, 201, 202, 203, 204, 205, 206, 207, 208, 210, 300, 301, 302, 303, 304, 307, 308, 400, 401, 402, 403, 404, 405, 406, 407, 408, 409, 410, 411, 412, 413, 414, 415, 416, 417, 418, 421, 422, 423, 424, 428, 429, 456, 500, 501, 502, 503, 504, 505, 507, 508],
+						"example": 400,
 						"nullable": false,
 						"readOnly": true,
 						"type": "number"

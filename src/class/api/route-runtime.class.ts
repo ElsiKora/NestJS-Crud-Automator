@@ -30,7 +30,7 @@ import type { ClassConstructor } from "class-transformer";
 import type { ValidationError } from "class-validator";
 import type { DeepPartial, EntityManager, EntityMetadata, FindOptionsOrder, FindOptionsSelect, FindOptionsWhere, ObjectLiteral, RelationMetadata } from "typeorm";
 
-import { ApiControllerGeneratedCreateIdentityContract, ApiControllerGeneratedCreateTemporalKeyContract, ApiControllerGeneratedInsertedKeyStorage, ApiControllerGeneratedReadScopeStorage, ApiControllerGeneratedSecuritySnapshot } from "@class/api/controller/generated";
+import { ApiControllerGeneratedCreateIdentityContract, ApiControllerGeneratedCreateTemporalKeyContract, ApiControllerGeneratedInsertedKeyStorage, ApiControllerGeneratedReadScopeStorage, ApiControllerGeneratedSecuritySnapshot, ApiControllerGeneratedWrittenPropertiesStorage } from "@class/api/controller/generated";
 import { ApiControllerGeneratedFunctionCapability } from "@class/api/controller/generated/function-capability.class";
 import { ApiControllerGetListCursorDataSourceContract } from "@class/api/controller/get-list/cursor/data-source-contract.class";
 import { ApiControllerGetListCursorRuntime } from "@class/api/controller/get-list/cursor/runtime.class";
@@ -46,7 +46,9 @@ import { DATABASE_COLUMN_TYPE_CONSTANT } from "@constant/database-column-type.co
 import { CONTROLLER_API_DECORATOR_CONSTANT, FUNCTION_API_DECORATOR_CONSTANT } from "@constant/decorator/api";
 import { EApiControllerGetListQueryPaginationMode, EApiControllerRequestTarget, EApiFunctionTransactionMode, EApiFunctionTransactionOwnerKind, EApiFunctionType, EApiRouteType, EApiSubscriberOnType } from "@enum/decorator/api";
 import { EApiDtoType } from "@enum/decorator/api";
+import { EApiExceptionDetailsType } from "@enum/utility/exception-details-type.enum";
 import { BadRequestException, ForbiddenException, InternalServerErrorException } from "@nestjs/common";
+import { PARAMTYPES_METADATA, ROUTE_ARGS_METADATA, RouteParamtypes } from "@nestjs/common/internal";
 import { ApiControllerAssertRepositoryEntity } from "@utility/api/controller/assert-repository-entity.utility";
 import { ApiControllerGetListIsHiddenColumn } from "@utility/api/controller/get-list/is-hidden-column.utility";
 import { ApiControllerGetListQueryPlanGet } from "@utility/api/controller/get-list/query";
@@ -75,13 +77,15 @@ import { ApiRouteResponseIsListEnvelope } from "@utility/api/route/response/is-l
 import { ApiRouteSerializeResponse } from "@utility/api/route/response/serialize.utility";
 import { AuthorizationDecisionApplyResult, AuthorizationDecisionAttachResource, AuthorizationDecisionResolveFromRequest } from "@utility/authorization/decision";
 import { AuthorizationScopeMergeWhere } from "@utility/authorization/scope-merge-where.utility";
+import { ClassTransformerGetStorage } from "@utility/class-transformer/get-storage.utility";
 import { DatabaseTypeOrmAssertBackslashEscapes } from "@utility/database/typeorm/assert/backslash-escapes.utility";
 import { DatabaseTypeOrmAssertServiceRepository } from "@utility/database/typeorm/assert/service-repository.utility";
+import { DatabaseTypeOrmGetViolatedForeignKeyColumn } from "@utility/database/typeorm/get/violated-foreign-key-column.utility";
 import { DatabaseTypeOrmIsRepository } from "@utility/database/typeorm/is/repository.utility";
 import { ErrorException } from "@utility/error/exception.utility";
 import { LoggerUtility } from "@utility/logger.utility";
 import { plainToInstance } from "class-transformer";
-import { validate } from "class-validator";
+import { getMetadataStorage, validate } from "class-validator";
 import { Repository } from "typeorm";
 
 // A filter value key names its path before "[value]" or "[values]", as the query carries it.
@@ -226,6 +230,75 @@ export class ApiRouteRuntime {
 				if (!column.isVirtual && writeBody[column.propertyName] === null) {
 					throw this.createBodyParameterException(column.propertyName, BODY_RELATION_NOT_NULL_REJECTION_REASON);
 				}
+			}
+		}
+	}
+
+	/**
+	 * Names in a foreign key refusal of a generated CREATE, UPDATE or PARTIAL_UPDATE the request DTO property whose value names no row, as `details.property`, by the name the client sent it under.
+	 * The constraint the driver names must resolve to one foreign key of the route entity over a single column, so SQLite, which names none, a foreign key over several columns and a row still referenced, which answers `409`, never get one.
+	 * The value compared is the one the built-in create or update function wrote, as its before subscribers left it: without that record, as when a service writes through another call, or when the column and its relation write two values, no property is named.
+	 * The column's own property is named, or, when the client did not send it, the relation over that column alone. Either must be a property of the route's body DTO that the client sent, with the value written, so a column the server sets, the DTO hides, or a subscriber or a transformer changed is never named.
+	 * @template E - Entity type.
+	 * @template R - Generated route type.
+	 * @param {IApiRouteRuntimeGeneratedExecutionOptions<E, R>} options - Generated route execution options.
+	 * @param {IApiRouteRuntimeGeneratedTargets<E>} targets - Request targets of the route, whose request holds the body as sent.
+	 * @param {unknown} error - Error the route failed with; a foreign key refusal gets the property in its response.
+	 */
+	private static attachForeignKeyProperty<E extends IApiBaseEntity, R extends EApiRouteType>(options: IApiRouteRuntimeGeneratedExecutionOptions<E, R>, targets: IApiRouteRuntimeGeneratedTargets<E>, error: unknown): void {
+		if ((options.method !== EApiRouteType.CREATE && options.method !== EApiRouteType.UPDATE && options.method !== EApiRouteType.PARTIAL_UPDATE) || !(error instanceof BadRequestException)) {
+			return;
+		}
+
+		const response: unknown = error.getResponse();
+
+		if (!this.isPlainRecord(response) || !this.isPlainRecord(response.details) || response.details.type !== EApiExceptionDetailsType.FOREIGN_KEY_VIOLATION) {
+			return;
+		}
+
+		const repository: unknown = (options.controller.service as { repository?: unknown } | undefined)?.repository;
+		const metadata: EntityMetadata | undefined = DatabaseTypeOrmIsRepository(repository) ? repository.metadata : undefined;
+		const column: TTypeOrmColumnMetadata | undefined = metadata ? DatabaseTypeOrmGetViolatedForeignKeyColumn(error.cause, metadata) : undefined;
+		const written: Readonly<Record<string, unknown>> | undefined = ApiControllerGeneratedWrittenPropertiesStorage.readFailed(error);
+		const sentBody: unknown = this.readSentBody(targets.authenticationRequest);
+
+		if (!column || !written || !this.isPlainRecord(sentBody)) {
+			return;
+		}
+
+		const relation: RelationMetadata | undefined = column.relationMetadata?.joinColumns.length === 1 ? column.relationMetadata : undefined;
+		const referencedName: string | undefined = column.referencedColumn?.propertyName;
+		// A relation gives the column the value of its referenced property, so the value of a relation is read through it
+		const read: (isRelation: boolean, value: unknown) => unknown = (isRelation: boolean, value: unknown): unknown => (isRelation ? this.readRelationComponent(value, referencedName) : value);
+
+		const candidates: Array<{ isRelation: boolean; propertyName: string }> = [{ isRelation: relation?.propertyName === column.propertyName, propertyName: column.propertyName }];
+
+		if (relation && relation.propertyName !== column.propertyName) {
+			candidates.push({ isRelation: true, propertyName: relation.propertyName });
+		}
+
+		const writtenValues: Array<unknown> = candidates.filter(({ propertyName }: { propertyName: string }): boolean => Object.hasOwn(written, propertyName)).map(({ isRelation, propertyName }: { isRelation: boolean; propertyName: string }): unknown => read(isRelation, written[propertyName]));
+		const writtenValue: unknown = writtenValues.find((value: unknown): boolean => value !== undefined);
+
+		if (writtenValue === undefined || writtenValue === null || writtenValues.some((value: unknown): boolean => value !== undefined && !this.isSameWriteValue(value, writtenValue))) {
+			return;
+		}
+
+		const bodyDto: unknown = this.resolveBodyDto(options.controller, options.methodName);
+
+		for (const { isRelation, propertyName } of candidates) {
+			const wireName: string | undefined = this.resolveBodyWireName(bodyDto, propertyName);
+
+			if (wireName === undefined || !Object.hasOwn(sentBody, wireName)) {
+				continue;
+			}
+
+			const sentValue: unknown = read(isRelation, sentBody[wireName]);
+
+			if (sentValue !== undefined && sentValue !== null && this.isSameWriteValue(sentValue, writtenValue)) {
+				response.details = { property: wireName, type: EApiExceptionDetailsType.FOREIGN_KEY_VIOLATION };
+
+				return;
 			}
 		}
 	}
@@ -466,7 +539,9 @@ export class ApiRouteRuntime {
 						markAfterBoundary();
 
 						// The reload checks the row the protected function stored, by the key it reported before its subscribers could replace the result.
-						const insertedKey: ObjectLiteral = await ApiControllerGeneratedReadScopeStorage.run(EApiFunctionType.CREATE, createInput, scopeWhere, async (): Promise<ObjectLiteral> => await ApiControllerGeneratedInsertedKeyStorage.run(createInput, async (): Promise<E> => await Reflect.apply(createFunction, service, [createInput])));
+						// The properties the function writes are kept with a failure, so a foreign key refusal names a body property only when the client sent the value written.
+						const create: () => Promise<unknown> = async (): Promise<unknown> => await ApiControllerGeneratedWrittenPropertiesStorage.run<unknown>(createInput, options.properties.entity, async (): Promise<unknown> => await Reflect.apply(createFunction, service, [createInput]));
+						const insertedKey: ObjectLiteral = await ApiControllerGeneratedReadScopeStorage.run(EApiFunctionType.CREATE, createInput, scopeWhere, async (): Promise<ObjectLiteral> => await ApiControllerGeneratedInsertedKeyStorage.run(createInput, create));
 						const identityRepository: Repository<E> | undefined = repository && eventManager?.getRepository<E>(repository.target);
 						const identity: FindOptionsWhere<E> = await ApiControllerGeneratedCreateIdentityContract.identify(identityRepository, insertedKey as Partial<Record<keyof E, unknown>>);
 
@@ -754,6 +829,7 @@ export class ApiRouteRuntime {
 
 			return await this.executeGeneratedResponse(options, targets, entityInstance, beforeContext.DATA, authorizationDecision, result);
 		} catch (error) {
+			this.attachForeignKeyProperty(options, targets, error);
 			await this.executeGeneratedErrorSubscribers(options, targets, entityInstance, beforeContext.DATA, authorizationDecision, errorBoundary, error);
 
 			throw error;
@@ -903,7 +979,8 @@ export class ApiRouteRuntime {
 		await this.loadWriteRelations(options, routeConfig, targets.body as Record<string, unknown>);
 		const updateCriteria: NonNullable<TApiAuthorizationScopeWhere<E>> = await this.resolveWriteCriteria(options, targets, authorizationDecision, eventManager);
 		markAfterBoundary();
-		await ApiControllerGeneratedReadScopeStorage.run(EApiFunctionType.UPDATE, updateCriteria, updateCriteria, async (): Promise<E> => await Reflect.apply(updateFunction, service, [updateCriteria, (targets.body ?? {}) as never]));
+		const updateProperties: object = targets.body ?? {};
+		await ApiControllerGeneratedReadScopeStorage.run(EApiFunctionType.UPDATE, updateCriteria, updateCriteria, async (): Promise<E> => await ApiControllerGeneratedWrittenPropertiesStorage.run(updateProperties, options.properties.entity, async (): Promise<E> => await Reflect.apply(updateFunction, service, [updateCriteria, updateProperties as never])));
 
 		// The route answers with the row it wrote, read as GET reads it by the key the request resolved, so neither the body's raw relation keys nor the update result shape the response.
 		const requestProperties: TApiFunctionGetProperties<E> = {
@@ -1165,6 +1242,42 @@ export class ApiRouteRuntime {
 		}
 
 		return eventManager ? eventManager.getRepository<E>(repository.target) : repository;
+	}
+
+	/**
+	 * Reads the DTO class a generated route binds its body to, as Nest validates it.
+	 * @param {object} controller - Controller instance of the route.
+	 * @param {string} methodName - Handler name of the route.
+	 * @returns {unknown} The body DTO class, or undefined when the route reads no body.
+	 */
+	private static resolveBodyDto(controller: object, methodName: string): unknown {
+		// Nest keeps the arguments on the class that declares the handler, and a subclass reads them through its prototype chain.
+		const routeArguments: Record<string, { index?: number }> = (Reflect.getMetadata(ROUTE_ARGS_METADATA, controller.constructor, methodName) as Record<string, { index?: number }> | undefined) ?? {};
+		const parameterTypes: Array<unknown> = (Reflect.getMetadata(PARAMTYPES_METADATA, Object.getPrototypeOf(controller) as object, methodName) as Array<unknown> | undefined) ?? [];
+		const bodyArgument: { index?: number } | undefined = Object.entries(routeArguments).find(([key]: [string, { index?: number }]): boolean => key.split(":")[0] === String(RouteParamtypes.BODY))?.[1];
+
+		return bodyArgument?.index === undefined ? undefined : parameterTypes[bodyArgument.index];
+	}
+
+	/**
+	 * Reads the name a body DTO property is sent under: its `@Expose` name on the way to the class, or its own name.
+	 * @param {unknown} dto - Body DTO class.
+	 * @param {string} propertyName - Property of the DTO.
+	 * @returns {string | undefined} The wire name, or undefined when the DTO declares no such property.
+	 */
+	private static resolveBodyWireName(dto: unknown, propertyName: string): string | undefined {
+		if (
+			typeof dto !== "function" ||
+			!getMetadataStorage()
+				.getTargetValidationMetadatas(dto, "", true, false)
+				.some((validationMetadata: { propertyName: string }): boolean => validationMetadata.propertyName === propertyName)
+		) {
+			return undefined;
+		}
+
+		const exposeOptions: { name?: string; toPlainOnly?: boolean } | undefined = ClassTransformerGetStorage(dto.prototype as object, "*").findExposeMetadata(dto, propertyName)?.options;
+
+		return exposeOptions?.toPlainOnly === true ? propertyName : (exposeOptions?.name ?? propertyName);
 	}
 
 	/**

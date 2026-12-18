@@ -6,6 +6,7 @@ import type { TypeOrmModuleOptions } from "@nestjs/typeorm";
 import type { StartedMySqlContainer } from "@testcontainers/mysql";
 import type { StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { StartedTestContainer } from "testcontainers";
+import type { TApiFunctionCreateProperties, TApiFunctionUpdateProperties, TApiSubscriberFunctionAfterCreateContext, TApiSubscriberFunctionAfterUpdateContext, TApiSubscriberFunctionBeforeCreateContext, TApiSubscriberFunctionBeforeUpdateContext } from "../../src/index";
 import type { Relation, Repository } from "typeorm";
 
 import { HttpStatus, Inject, Injectable, ValidationPipe } from "@nestjs/common";
@@ -20,10 +21,11 @@ import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import { Ajv } from "ajv";
 import addFormats from "ajv-formats";
 import { GenericContainer, Wait } from "testcontainers";
+import { Expose } from "class-transformer";
 import { Column, Entity, JoinColumn, ManyToOne, PrimaryColumn } from "typeorm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ApiAuthorizationModule, ApiController, ApiPropertyDescribe, ApiService, ApiServiceBase, ApiSubscriberModule, CorrelationIDResponseBodyExceptionFilter, CorrelationIDResponseBodyInterceptor, EApiPropertyDescribeType, EApiPropertyStringType, LoggerUtility } from "../../src/index";
+import { ApiAuthorizationModule, ApiController, ApiFunctionSubscriber, ApiFunctionSubscriberBase, ApiPropertyDescribe, ApiPropertyString, ApiService, ApiServiceBase, ApiServiceObservable, ApiSubscriberModule, CorrelationIDResponseBodyExceptionFilter, CorrelationIDResponseBodyInterceptor, EApiControllerRequestTarget, EApiControllerRequestTransformerType, EApiDtoType, EApiPropertyDescribeType, EApiPropertyStringType, EApiRouteType, LoggerUtility } from "../../src/index";
 
 type TDatabase = "mariadb" | "mysql" | "postgres" | "sqlite";
 
@@ -32,9 +34,15 @@ const MYSQL_PORT: number = 3306;
 
 const OWNER_ITEM: string = "owner-item";
 const OWNER_NOTE: string = "owner-note";
+const OWNER_TASK: string = "owner-task";
 const OWNER_MISSING: string = "owner-missing";
 const ITEM: string = "item-1";
 const NOTE: string = "note-1";
+const TASK: string = "task-1";
+// Names that make the function subscriber of tasks rewrite ownerId: to a missing row, or to another existing row
+const REWRITE_MISSING: string = "rewrite-missing";
+const REWRITE_EXISTING: string = "rewrite-existing";
+const REWRITE_AFTER: string = "rewrite-after";
 
 const describeText: PropertyDecorator = ApiPropertyDescribe({ description: "text", exampleValue: "value", format: EApiPropertyStringType.STRING, maxLength: 32, minLength: 1, pattern: "/^.+$/", type: EApiPropertyDescribeType.STRING });
 const describeRelation: PropertyDecorator = ApiPropertyDescribe({ description: "relation", type: EApiPropertyDescribeType.RELATION });
@@ -123,7 +131,37 @@ class FkNoteEntity {
 	public owner?: Relation<FkOwnerEntity>;
 }
 
-const ENTITIES: Array<new () => unknown> = [FkOwnerEntity, FkSiteEntity, FkItemEntity, FkNoteEntity];
+// The entity with two foreign keys over one column each, whose function subscriber can rewrite one of them
+@Entity("fk_tasks")
+class FkTaskEntity {
+	@describeText
+	@PrimaryColumn({ length: 32, type: "varchar" })
+	public id!: string;
+
+	@Column({ length: 32, type: "varchar" })
+	@describeText
+	public name!: string;
+
+	@Column({ length: 32, type: "varchar" })
+	@describeText
+	public ownerId!: string;
+
+	@describeRelation
+	@JoinColumn({ name: "ownerId" })
+	@ManyToOne(() => FkOwnerEntity, { nullable: false, onDelete: "RESTRICT" })
+	public owner?: Relation<FkOwnerEntity>;
+
+	@Column({ length: 32, type: "varchar" })
+	@describeText
+	public reviewerId!: string;
+
+	@describeRelation
+	@JoinColumn({ name: "reviewerId" })
+	@ManyToOne(() => FkOwnerEntity, { nullable: false, onDelete: "RESTRICT" })
+	public reviewer?: Relation<FkOwnerEntity>;
+}
+
+const ENTITIES: Array<new () => unknown> = [FkOwnerEntity, FkSiteEntity, FkItemEntity, FkNoteEntity, FkTaskEntity];
 
 @Injectable()
 @ApiService({ entity: FkOwnerEntity })
@@ -153,6 +191,110 @@ class FkNoteService extends ApiServiceBase<FkNoteEntity> {
 	public readonly repository!: Repository<FkNoteEntity>;
 }
 
+@Injectable()
+@ApiServiceObservable()
+@ApiService({ entity: FkTaskEntity })
+class FkTaskService extends ApiServiceBase<FkTaskEntity> {
+	@InjectRepository(FkTaskEntity)
+	public readonly repository!: Repository<FkTaskEntity>;
+}
+
+/**
+ * Rewrites the owner a task body names, as a function subscriber may, so the value written is not the value the client sent: only the ownerId column to a missing row, or the column and its relation to another existing row.
+ * @param {T} properties - Properties the function writes.
+ * @returns {T | undefined} The rewritten properties, or undefined to keep them.
+ */
+function rewriteTaskOwner<T extends { name?: unknown }>(properties: T): T | undefined {
+	if (properties.name === REWRITE_MISSING) {
+		return { ...properties, ownerId: OWNER_MISSING };
+	}
+
+	if (properties.name === REWRITE_EXISTING) {
+		return { ...properties, owner: OWNER_NOTE, ownerId: OWNER_NOTE };
+	}
+
+	return undefined;
+}
+
+/**
+ * Writes the reviewer of a task again once its own write succeeded, as an after function subscriber may: to a missing row, so that write fails after the write statement whose values the client sent.
+ * @param {TApiSubscriberFunctionAfterCreateContext<FkTaskEntity>} context - Context of the after subscriber.
+ * @param {string} [storedName] - Name to put back first: a generated PATCH runs without a transaction, so the update it made stays when a later step fails.
+ * @returns {Promise<undefined>} Nothing, so the result stays.
+ */
+async function rewriteTaskReviewerAfter(context: TApiSubscriberFunctionAfterCreateContext<FkTaskEntity>, storedName?: string): Promise<undefined> {
+	if (context.result.name === REWRITE_AFTER) {
+		if (storedName !== undefined) {
+			await context.DATA.repository.update({ id: context.result.id }, { name: storedName });
+		}
+
+		await context.DATA.repository.update({ id: context.result.id }, { reviewerId: OWNER_MISSING });
+	}
+
+	return undefined;
+}
+
+@Injectable()
+@ApiFunctionSubscriber({ entity: FkTaskEntity })
+class FkTaskOwnerSubscriber extends ApiFunctionSubscriberBase<FkTaskEntity> {
+	public async onAfterCreate(context: TApiSubscriberFunctionAfterCreateContext<FkTaskEntity>): Promise<FkTaskEntity | undefined> {
+		return await rewriteTaskReviewerAfter(context);
+	}
+
+	public async onAfterUpdate(context: TApiSubscriberFunctionAfterUpdateContext<FkTaskEntity>): Promise<FkTaskEntity | undefined> {
+		return await rewriteTaskReviewerAfter(context, "task");
+	}
+
+	public async onBeforeCreate(context: TApiSubscriberFunctionBeforeCreateContext<FkTaskEntity>): Promise<TApiFunctionCreateProperties<FkTaskEntity> | undefined> {
+		return rewriteTaskOwner(context.result as TApiFunctionCreateProperties<FkTaskEntity> & { name?: unknown });
+	}
+
+	public async onBeforeUpdate(context: TApiSubscriberFunctionBeforeUpdateContext<FkTaskEntity>): Promise<TApiFunctionUpdateProperties<FkTaskEntity> | undefined> {
+		return rewriteTaskOwner(context.result as TApiFunctionUpdateProperties<FkTaskEntity> & { name?: unknown });
+	}
+}
+
+const describeWireText = (description: string, isRequired: boolean = true): PropertyDecorator => ApiPropertyString({ description, entity: FkNoteEntity, exampleValue: "value", format: EApiPropertyStringType.STRING, isRequired, maxLength: 32, minLength: 1, pattern: "/^.+$/" });
+
+// A body DTO that sends the foreign key column under another name
+class FkRenamedNoteBodyDto {
+	@describeWireText("id")
+	public id!: string;
+
+	@describeWireText("name")
+	public name!: string;
+
+	@describeWireText("ownerId")
+	@Expose({ name: "owner_ref" })
+	public ownerId!: string;
+}
+
+// A body DTO without the foreign key column, which the route sets itself
+class FkStampedNoteBodyDto {
+	@describeWireText("id")
+	public id!: string;
+
+	@describeWireText("name")
+	public name!: string;
+}
+
+const CREATE_ONLY = { [EApiRouteType.DELETE]: { generation: { isEnabled: false } }, [EApiRouteType.GET_LIST]: { generation: { isEnabled: false } }, [EApiRouteType.PARTIAL_UPDATE]: { generation: { isEnabled: false } }, [EApiRouteType.UPDATE]: { generation: { isEnabled: false } } } as const;
+
+@ApiController<FkNoteEntity>({ entity: FkNoteEntity, name: "FkRenamedNotes", path: "fk-renamed-notes", routes: { ...CREATE_ONLY, [EApiRouteType.CREATE]: { dto: { [EApiDtoType.BODY]: FkRenamedNoteBodyDto } } } } as never)
+class FkRenamedNoteController {
+	public constructor(@Inject(FkNoteService) public readonly service: FkNoteService) {}
+}
+
+@ApiController<FkNoteEntity>({
+	entity: FkNoteEntity,
+	name: "FkStampedNotes",
+	path: "fk-stamped-notes",
+	routes: { ...CREATE_ONLY, [EApiRouteType.CREATE]: { dto: { [EApiDtoType.BODY]: FkStampedNoteBodyDto }, request: { [EApiControllerRequestTarget.BODY]: { transformers: [{ key: "ownerId", shouldSetValueEvenIfMissing: true, type: EApiControllerRequestTransformerType.STATIC, value: OWNER_MISSING }] } } } },
+} as never)
+class FkStampedNoteController {
+	public constructor(@Inject(FkNoteService) public readonly service: FkNoteService) {}
+}
+
 @ApiController<FkOwnerEntity>({ entity: FkOwnerEntity, name: "FkOwners", path: "fk-owners", routes: {} })
 class FkOwnerController {
 	public constructor(@Inject(FkOwnerService) public readonly service: FkOwnerService) {}
@@ -173,6 +315,11 @@ class FkNoteController {
 	public constructor(@Inject(FkNoteService) public readonly service: FkNoteService) {}
 }
 
+@ApiController<FkTaskEntity>({ entity: FkTaskEntity, name: "FkTasks", path: "fk-tasks", routes: {} })
+class FkTaskController {
+	public constructor(@Inject(FkTaskService) public readonly service: FkTaskService) {}
+}
+
 interface IRefusalCase {
 	body?: Record<string, unknown>;
 	// Class name of the refused entity, which the code and the log name
@@ -182,6 +329,8 @@ interface IRefusalCase {
 	// The OpenAPI path of the route, with the values of its path parameters
 	path: string;
 	pathValues?: Record<string, string>;
+	// The body property a driver that names the constraint answers in details.property; SQLite names none
+	property?: string;
 	// The table the foreign key references, which the PostgreSQL log names as referencedTable
 	referencedTable: string;
 	status: HttpStatus.BAD_REQUEST | HttpStatus.CONFLICT;
@@ -197,19 +346,31 @@ const CASES: ReadonlyArray<IRefusalCase> = [
 	{ entityName: "FkOwnerEntity", method: "DELETE", name: "DELETE of a row an item still references", path: "/fk-owners/{id}", pathValues: { id: OWNER_ITEM }, referencedTable: "fk_owners", status: HttpStatus.CONFLICT, table: "fk_items" },
 	{ entityName: "FkOwnerEntity", method: "DELETE", name: "DELETE of a row only an eager relation still references", path: "/fk-owners/{id}", pathValues: { id: OWNER_NOTE }, referencedTable: "fk_owners", status: HttpStatus.CONFLICT, table: "fk_notes" },
 	{ entityName: "FkSiteEntity", method: "DELETE", name: "DELETE of a row a composite foreign key still references", path: "/fk-sites/{regionCode}/{siteCode}", pathValues: { regionCode: "r1", siteCode: "s1" }, referencedTable: "fk_sites", status: HttpStatus.CONFLICT, table: "fk_items" },
-	{ body: { ...itemBody(OWNER_MISSING, "r1", "s1"), id: "item-new" }, entityName: "FkItemEntity", method: "POST", name: "POST naming a missing row", path: "/fk-items", referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_items" },
-	{ body: itemBody(OWNER_MISSING, "r1", "s1"), entityName: "FkItemEntity", method: "PUT", name: "PUT naming a missing row", path: "/fk-items/{id}", pathValues: { id: ITEM }, referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_items" },
-	{ body: { ownerId: OWNER_MISSING }, entityName: "FkItemEntity", method: "PATCH", name: "PATCH naming a missing row", path: "/fk-items/{id}", pathValues: { id: ITEM }, referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_items" },
+	{ body: { ...itemBody(OWNER_MISSING, "r1", "s1"), id: "item-new" }, entityName: "FkItemEntity", method: "POST", name: "POST naming a missing row", path: "/fk-items", property: "ownerId", referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_items" },
+	{ body: itemBody(OWNER_MISSING, "r1", "s1"), entityName: "FkItemEntity", method: "PUT", name: "PUT naming a missing row", path: "/fk-items/{id}", pathValues: { id: ITEM }, property: "ownerId", referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_items" },
+	{ body: { ownerId: OWNER_MISSING }, entityName: "FkItemEntity", method: "PATCH", name: "PATCH naming a missing row", path: "/fk-items/{id}", pathValues: { id: ITEM }, property: "ownerId", referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_items" },
 	{ body: { ...itemBody(OWNER_ITEM, "r9", "s9"), id: "item-new" }, entityName: "FkItemEntity", method: "POST", name: "POST naming a missing row through a composite foreign key", path: "/fk-items", referencedTable: "fk_sites", status: HttpStatus.BAD_REQUEST, table: "fk_items" },
 	{ body: itemBody(OWNER_ITEM, "r9", "s9"), entityName: "FkItemEntity", method: "PUT", name: "PUT naming a missing row through a composite foreign key", path: "/fk-items/{id}", pathValues: { id: ITEM }, referencedTable: "fk_sites", status: HttpStatus.BAD_REQUEST, table: "fk_items" },
 	{ body: { regionCode: "r9", siteCode: "s9" }, entityName: "FkItemEntity", method: "PATCH", name: "PATCH naming a missing row through a composite foreign key", path: "/fk-items/{id}", pathValues: { id: ITEM }, referencedTable: "fk_sites", status: HttpStatus.BAD_REQUEST, table: "fk_items" },
-	{ body: { ...noteBody(OWNER_MISSING), id: "note-new" }, entityName: "FkNoteEntity", method: "POST", name: "POST of an entity with an eager relation naming a missing row", path: "/fk-notes", referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_notes" },
-	{ body: noteBody(OWNER_MISSING), entityName: "FkNoteEntity", method: "PUT", name: "PUT of an entity with an eager relation naming a missing row", path: "/fk-notes/{id}", pathValues: { id: NOTE }, referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_notes" },
-	{ body: { ownerId: OWNER_MISSING }, entityName: "FkNoteEntity", method: "PATCH", name: "PATCH of an entity with an eager relation naming a missing row", path: "/fk-notes/{id}", pathValues: { id: NOTE }, referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_notes" },
+	{ body: { owner: OWNER_MISSING }, entityName: "FkItemEntity", method: "PATCH", name: "PATCH naming a missing row through the relation alone", path: "/fk-items/{id}", pathValues: { id: ITEM }, property: "owner", referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_items" },
+	{ body: { id: "note-new", name: "note", owner_ref: OWNER_MISSING }, entityName: "FkNoteEntity", method: "POST", name: "POST naming a missing row through a renamed body property", path: "/fk-renamed-notes", property: "owner_ref", referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_notes" },
+	{ body: { id: "note-new", name: "note" }, entityName: "FkNoteEntity", method: "POST", name: "POST whose missing row the route sets itself", path: "/fk-stamped-notes", referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_notes" },
+	{ body: { ...noteBody(OWNER_MISSING), id: "note-new" }, entityName: "FkNoteEntity", method: "POST", name: "POST of an entity with an eager relation naming a missing row", path: "/fk-notes", property: "ownerId", referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_notes" },
+	{ body: noteBody(OWNER_MISSING), entityName: "FkNoteEntity", method: "PUT", name: "PUT of an entity with an eager relation naming a missing row", path: "/fk-notes/{id}", pathValues: { id: NOTE }, property: "ownerId", referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_notes" },
+	{ body: { ownerId: OWNER_MISSING }, entityName: "FkNoteEntity", method: "PATCH", name: "PATCH of an entity with an eager relation naming a missing row", path: "/fk-notes/{id}", pathValues: { id: NOTE }, property: "ownerId", referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_notes" },
+	// The client names existing rows, and a function subscriber writes a missing one: the refusal cannot blame what the client sent
+	{ body: { id: "task-new", name: REWRITE_MISSING, owner: OWNER_TASK, ownerId: OWNER_TASK, reviewer: OWNER_TASK, reviewerId: OWNER_TASK }, entityName: "FkTaskEntity", method: "POST", name: "POST whose function subscriber rewrites the foreign key to a missing row", path: "/fk-tasks", referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_tasks" },
+	{ body: { name: REWRITE_MISSING, ownerId: OWNER_TASK }, entityName: "FkTaskEntity", method: "PATCH", name: "PATCH whose function subscriber rewrites the foreign key to a missing row", path: "/fk-tasks/{id}", pathValues: { id: TASK }, referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_tasks" },
+	// A function subscriber replaces the missing ownerId the client sent with an existing row, and the other foreign key names a missing row: only that one is named
+	{ body: { id: "task-new", name: REWRITE_EXISTING, owner: OWNER_MISSING, ownerId: OWNER_MISSING, reviewer: OWNER_MISSING, reviewerId: OWNER_MISSING }, entityName: "FkTaskEntity", method: "POST", name: "POST whose function subscriber rewrites one foreign key while another names a missing row", path: "/fk-tasks", property: "reviewerId", referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_tasks" },
+	{ body: { name: REWRITE_EXISTING, ownerId: OWNER_MISSING, reviewerId: OWNER_MISSING }, entityName: "FkTaskEntity", method: "PATCH", name: "PATCH whose function subscriber rewrites one foreign key while another names a missing row", path: "/fk-tasks/{id}", pathValues: { id: TASK }, property: "reviewerId", referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_tasks" },
+	// The client's values are valid and written: an after function subscriber's own later write names the missing row, so no property is named
+	{ body: { id: "task-new", name: REWRITE_AFTER, owner: OWNER_TASK, ownerId: OWNER_TASK, reviewer: OWNER_TASK, reviewerId: OWNER_TASK }, entityName: "FkTaskEntity", method: "POST", name: "POST whose after function subscriber writes a missing row once the insert succeeded", path: "/fk-tasks", referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_tasks" },
+	{ body: { name: REWRITE_AFTER, reviewerId: OWNER_TASK }, entityName: "FkTaskEntity", method: "PATCH", name: "PATCH whose after function subscriber writes a missing row once the update succeeded", path: "/fk-tasks/{id}", pathValues: { id: TASK }, referencedTable: "fk_owners", status: HttpStatus.BAD_REQUEST, table: "fk_tasks" },
 ];
 
 // Driver text the body must not carry: table and constraint names, column names and every key value the cases use
-const LEAK_PATTERN: RegExp = /fk_|FK_|ownerId|regionCode|siteCode|owner-|item-|note-|r1|s1|r9|s9|referenced from|not present|foreign key constraint/u;
+const LEAK_PATTERN: RegExp = /fk_|FK_|ownerId|reviewerId|regionCode|siteCode|owner-|item-|note-|task-|r1|s1|r9|s9|referenced from|not present|foreign key constraint/u;
 
 /**
  * The schema names each driver gives to the log: PostgreSQL names the referencing table and its columns, or the referenced columns of a row still referenced, and the referenced table; SQLite names no constraint, table or column.
@@ -228,11 +389,12 @@ function logEvidence(database: TDatabase, refusalCase: IRefusalCase): RegExp {
 		return /errorType=QueryFailedError details=\{\}$/u;
 	}
 
-	return /errorType=QueryFailedError details=\{"constraint":"FK_[^"]+"(?:,"(?:field|referencedField|referencedTable)":"[^"]+")*\}$/u;
+	// MySQL and MariaDB name the table that holds the foreign key in front of the constraint
+	return new RegExp(`errorType=QueryFailedError details=\\{"constraint":"FK_[^"]+"(?:,"(?:field|referencedField|referencedTable)":"[^"]+")*,"table":"${refusalCase.table}"\\}$`, "u");
 }
 
 // Key values the cases send or store, which the log must not quote
-const LOG_VALUE_PATTERN: RegExp = /owner-|item-|note-|"r1|"s1|r9|s9|"detail"|"value"/u;
+const LOG_VALUE_PATTERN: RegExp = /owner-|item-|note-|task-|"r1|"s1|r9|s9|"detail"|"value"/u;
 
 interface ISetup {
 	createFilters: (application: INestApplication) => Array<ExceptionFilter>;
@@ -342,6 +504,7 @@ describe.each<{ database: TDatabase; databaseName: string }>([
 					notes: await manager.find(FkNoteEntity, { loadEagerRelations: false, order: { id: "ASC" } }),
 					owners: await manager.find(FkOwnerEntity, { order: { id: "ASC" } }),
 					sites: await manager.find(FkSiteEntity, { order: { regionCode: "ASC", siteCode: "ASC" } }),
+					tasks: await manager.find(FkTaskEntity, { order: { id: "ASC" } }),
 				};
 			};
 
@@ -351,15 +514,17 @@ describe.each<{ database: TDatabase; databaseName: string }>([
 				owners: [
 					{ id: OWNER_ITEM, name: "item owner" },
 					{ id: OWNER_NOTE, name: "note owner" },
+					{ id: OWNER_TASK, name: "task owner" },
 				],
 				sites: [{ name: "site", regionCode: "r1", siteCode: "s1" }],
+				tasks: [{ id: TASK, name: "task", ownerId: OWNER_TASK, reviewerId: OWNER_TASK }],
 			};
 
 			beforeAll(async () => {
 				const moduleReference = await Test.createTestingModule({
-					controllers: [FkOwnerController, FkSiteController, FkItemController, FkNoteController],
+					controllers: [FkOwnerController, FkSiteController, FkItemController, FkNoteController, FkRenamedNoteController, FkStampedNoteController, FkTaskController],
 					imports: [TypeOrmModule.forRoot(connection()), TypeOrmModule.forFeature(ENTITIES), ApiAuthorizationModule.forRoot({}), ApiSubscriberModule],
-					providers: [FkOwnerService, FkSiteService, FkItemService, FkNoteService],
+					providers: [FkOwnerService, FkSiteService, FkItemService, FkNoteService, FkTaskService, FkTaskOwnerSubscriber],
 				}).compile();
 
 				app = moduleReference.createNestApplication(createAdapter(), { logger: false });
@@ -374,10 +539,12 @@ describe.each<{ database: TDatabase; databaseName: string }>([
 				await manager.save(FkOwnerEntity, [
 					{ id: OWNER_ITEM, name: "item owner" },
 					{ id: OWNER_NOTE, name: "note owner" },
+					{ id: OWNER_TASK, name: "task owner" },
 				]);
 				await manager.save(FkSiteEntity, { name: "site", regionCode: "r1", siteCode: "s1" });
 				await manager.save(FkItemEntity, { id: ITEM, name: "item", ownerId: OWNER_ITEM, regionCode: "r1", siteCode: "s1" });
 				await manager.save(FkNoteEntity, { id: NOTE, name: "note", ownerId: OWNER_NOTE });
+				await manager.save(FkTaskEntity, { id: TASK, name: "task", ownerId: OWNER_TASK, reviewerId: OWNER_TASK });
 
 				ajv = new Ajv({ allErrors: true, discriminator: false, strict: false });
 				addFormats(ajv);
@@ -421,9 +588,12 @@ describe.each<{ database: TDatabase; databaseName: string }>([
 				const isConflict: boolean = refusalCase.status === HttpStatus.CONFLICT;
 
 				expect(response.status, text).toBe(refusalCase.status);
-				expect(codes).toEqual({ details: { type: "FOREIGN_KEY_VIOLATION" }, error: isConflict ? "Conflict" : "Bad Request", message: `${refusalCase.entityName.toUpperCase()}_${isConflict ? "REFERENCED" : "REFERENCE_NOT_VALID"}`, statusCode: refusalCase.status });
+				const property: string | undefined = database === "sqlite" ? undefined : refusalCase.property;
+
+				expect(codes).toEqual({ details: { ...(property === undefined ? {} : { property }), type: "FOREIGN_KEY_VIOLATION" }, error: isConflict ? "Conflict" : "Bad Request", message: `${refusalCase.entityName.toUpperCase()}_${isConflict ? "REFERENCED" : "REFERENCE_NOT_VALID"}`, statusCode: refusalCase.status });
 				expect(correlationID !== undefined && timestamp !== undefined).toBe(setup.hasCorrelationFields);
-				expect(text.replace(String(correlationID), "")).not.toMatch(LEAK_PATTERN);
+				// The property is the client's own name for what it sent; nothing else of the driver reaches the body
+				expect(text.replace(String(correlationID), "").replace(`"property":"${property ?? ""}"`, "")).not.toMatch(LEAK_PATTERN);
 
 				const reference: string | undefined = (document.paths[refusalCase.path] as Record<string, { responses: Record<string, { content?: Record<string, { schema?: { $ref?: string } }> }> }>)[refusalCase.method.toLowerCase()]?.responses[String(refusalCase.status)]?.content?.["application/json"]?.schema?.$ref;
 

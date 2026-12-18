@@ -11,6 +11,7 @@ import type { TApiControllerPropertiesRoute } from "@type/decorator/api/controll
 import type { TApiRouteDiscriminatedDtoProperties } from "@type/decorator/api/route";
 import type { TApiControllerMethodMap } from "@type/factory/api/controller";
 
+import { ApiControllerGeneratedRouteMetadata } from "@class/api/controller/generated/route-metadata.class";
 import { ApiMethod } from "@decorator/api/method.decorator";
 import { EApiRouteType } from "@enum/decorator/api";
 import { HttpStatus, RequestMethod } from "@nestjs/common";
@@ -171,7 +172,7 @@ export function ApiControllerApplyDecoratorsWithIdentityPlan<E extends IApiBaseE
  * @returns {IApiRouteMetadata<E>} Route metadata consumed by ApiMethod and the route runtime.
  */
 function createRouteMetadata<E extends IApiBaseEntity>(properties: IApiControllerProperties<E>, routeConfig: TApiControllerPropertiesRoute<E, EApiRouteType>, routeType: EApiRouteType, requestMethod: RequestMethod, path: string, status: HttpStatus, responseType: TApiRouteDiscriminatedDtoProperties | Type<unknown> | undefined, errors: NonNullable<IApiRouteMetadata<E>["response"]>["errors"]): IApiRouteMetadata<E> {
-	return {
+	return ApiControllerGeneratedRouteMetadata.mark({
 		documentation: ApiControllerBuildRouteDocumentation({ documentation: routeConfig.documentation, resourceName: properties.name ?? properties.entity.name ?? "UnknownResource", routeType }),
 		resource: {
 			action: routeType,
@@ -199,5 +200,5 @@ function createRouteMetadata<E extends IApiBaseEntity>(properties: IApiControlle
 					}
 				: undefined,
 		},
-	};
+	});
 }

@@ -205,6 +205,23 @@ describe("TypeORM violation helpers", () => {
 		expect(details?.referencedField).toBe(name === "without a detail" ? undefined : "id");
 	});
 
+	it.each([
+		["a missing row", 'The INSERT statement conflicted with the FOREIGN KEY constraint "FK_owner". The conflict occurred in database "app", table "dbo.owners", column \'id\'.', { constraint: "FK_owner", referencedField: "id", referencedTable: "dbo.owners" }],
+		["a missing row of the same table", 'The UPDATE statement conflicted with the FOREIGN KEY SAME TABLE constraint "FK_parent". The conflict occurred in database "app", table "dbo.nodes", column \'id\'.', { constraint: "FK_parent", referencedField: "id", referencedTable: "dbo.nodes" }],
+		["a row still referenced", 'The DELETE statement conflicted with the REFERENCE constraint "FK_owner". The conflict occurred in database "app", table "dbo.items", column \'ownerId\'.', { constraint: "FK_owner", field: "ownerId", table: "dbo.items" }],
+	])("reads the constraint and the side the MSSQL message names for %s", (_case: string, message: string, expected: Record<string, string>) => {
+		const details = DatabaseTypeOrmGetForeignKeyViolationDetails(buildQueryError({ code: "EREQUEST", message, number: 547 }, message));
+
+		expect(Object.fromEntries(Object.entries(details ?? {}).filter(([, value]: [string, unknown]): boolean => value !== undefined))).toEqual(expected);
+	});
+
+	it("reads the table that holds a MySQL foreign key in front of the constraint", () => {
+		const message: string = "Cannot add or update a child row: a foreign key constraint fails (`app`.`items`, CONSTRAINT `FK_owner` FOREIGN KEY (`ownerId`) REFERENCES `owners` (`id`))";
+		const details = DatabaseTypeOrmGetForeignKeyViolationDetails(buildQueryError({ code: "ER_NO_REFERENCED_ROW_2", errno: 1452, message }, message));
+
+		expect(details).toMatchObject({ constraint: "FK_owner", field: "ownerId", referencedField: "id", referencedTable: "owners", table: "items" });
+	});
+
 	it("detects entity not found errors", () => {
 		expect(DatabaseTypeOrmIsEntityNotFound({ name: "EntityNotFoundError" })).toBe(true);
 		expect(DatabaseTypeOrmIsEntityNotFound({ message: "Could not find any entity of type" })).toBe(true);

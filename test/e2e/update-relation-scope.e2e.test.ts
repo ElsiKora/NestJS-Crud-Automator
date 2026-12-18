@@ -420,7 +420,8 @@ describe.each(DATABASES)("Generated update under a scope through a relation on $
 				const response = await fastify.inject({ method: "PATCH", payload: { operator: "missing" }, url: `/${path}/${OTHER_ID}` });
 
 				expect(response.statusCode, response.body).toBe(400);
-				expect(response.json()).toEqual(expect.objectContaining({ details: { type: "FOREIGN_KEY_VIOLATION" }, message: "RELATIONSCOPEUSERENTITY_REFERENCE_NOT_VALID", statusCode: 400 }));
+				// SQLite names no constraint, so only PostgreSQL names the relation the client sent
+				expect(response.json()).toEqual(expect.objectContaining({ details: { ...(database === "sqlite" ? {} : { property: "operator" }), type: "FOREIGN_KEY_VIOLATION" }, message: "RELATIONSCOPEUSERENTITY_REFERENCE_NOT_VALID", statusCode: 400 }));
 				expect(await readStored(OTHER_ID)).toEqual({ name: "Original", operatorId: OPERATOR_FIRST });
 			},
 			TEST_TIMEOUT,

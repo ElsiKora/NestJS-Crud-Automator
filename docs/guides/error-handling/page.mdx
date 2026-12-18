@@ -573,7 +573,8 @@ Every declared status uses the `Exception<Status>DTO` schema of that status, for
 - `statusCode` and `message` are required on every status;
 - `error` is never required: an object response keeps its own shape, so `throw new NotFoundException()` answers `{ "message": "Not Found", "statusCode": 404 }` plus `correlationID` and `timestamp` when the interceptor or the filter handles it, and a `new HttpException("gone", 404)` from a route subscriber answers `{ "statusCode": 404, "message": "gone" }` without the interceptor;
 - `message` is a string or an array of strings and `error` is a string, with no pattern or length limit;
-- `details` exists only on `400` (`FOREIGN_KEY_VIOLATION`, `REFERENCE_NOT_VALID`, `TO_MANY_UPDATE_KEY`) and `409` (`FOREIGN_KEY_VIOLATION`, `UNIQUE_VIOLATION`) and is discriminated by `details.type`: each variant has its own single `type` value, so a body matches exactly one.
+- `details` exists only on `400` (`FOREIGN_KEY_VIOLATION`, `REFERENCE_NOT_VALID`, `TO_MANY_UPDATE_KEY`) and `409` (`FOREIGN_KEY_VIOLATION`, `UNIQUE_VIOLATION`) and is discriminated by `details.type`: each variant has its own single `type` value, so a body matches exactly one;
+- the `400` of a generated CREATE, UPDATE or PARTIAL_UPDATE is `ExceptionWriteBadRequestDTO`, whose `FOREIGN_KEY_VIOLATION` variant `ExceptionDetailsWriteForeignKeyViolationDTO` adds the optional `property` (see [Foreign Key Violations](#foreign-key-violations)); every other `400`, and every `409`, uses `ExceptionDetailsForeignKeyViolationDTO`, which has `type` only, since those routes never name a property. A custom route, also one declared with a CREATE or UPDATE `route.type`, keeps the shared `400`, and `DtoGenerateException(status)` gives the shared DTO of a status.
 
 ### Fields Without the Exception Filter
 
@@ -658,6 +659,27 @@ A missing reference:
 	"details": { "type": "FOREIGN_KEY_VIOLATION" }
 }
 ```
+
+A generated CREATE, UPDATE or PARTIAL_UPDATE adds `details.property` when it can tell which body property names the missing row: the name of that property in the request body, as the client sent it, such as `owner_ref` for a DTO property `ownerId` with `@Expose({ name: "owner_ref" })`:
+
+```json
+{
+	"statusCode": 400,
+	"message": "POST_REFERENCE_NOT_VALID",
+	"error": "Bad Request",
+	"details": { "property": "authorId", "type": "FOREIGN_KEY_VIOLATION" }
+}
+```
+
+`property` is present only when all of these hold:
+
+- the driver names the constraint: PostgreSQL, MySQL, MariaDB and MSSQL do, SQLite does not;
+- the constraint is exactly one foreign key of the route entity over a single column, by its TypeORM name, and the tables the driver names are that foreign key's tables;
+- the column, or the relation over that column alone when the client did not send the column, is a property of the route's body DTO that the client sent;
+- the value the client sent under that property is the value written: the built-in create or update function records the properties its insert or update statement writes, after its `onBeforeCreate` or `onBeforeUpdate` function subscribers, and the column and its relation write the same row;
+- that statement itself failed: once it succeeds the record is dropped, so a failure of a later step, such as an `onAfterCreate` or `onAfterUpdate` function subscriber that writes again, names nothing.
+
+So a composite foreign key, a column the server sets or the body DTO does not declare, a value a transformer, a function subscriber or a service override replaced, a service that writes through another call than the built-in function of the route entity with the route's body, a failure after the write statement succeeded, a row still referenced (`409`), a built-in function called outside a generated route, and every refusal on SQLite answer without it. A function subscriber that moves one foreign key to another row leaves the others as they are: when another one the client sent names no row, that one is named. The status and `message` stay the same in every case. `property` is the client's own name for a value it sent, so it carries no driver text: never a constraint, a table, a database column name or a value.
 
 `CorrelationIDResponseBodyInterceptor` and `CorrelationIDResponseBodyExceptionFilter` add `correlationID` and `timestamp` as on any other error. `{ENTITY}_REFERENCE_NOT_VALID` is also the code of a request relation reference of the wrong shape, so one code means "the reference you sent is not valid".
 

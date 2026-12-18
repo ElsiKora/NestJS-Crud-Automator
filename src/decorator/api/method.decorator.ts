@@ -8,6 +8,7 @@ import type { TSwaggerReferenceObject, TSwaggerSchemaObject, TSwaggerSecurityReq
 import { STATUS_CODES } from "node:http";
 
 import { ApiAuthorizationGuard } from "@class/api/authorization/guard.class";
+import { ApiControllerGeneratedRouteMetadata } from "@class/api/controller/generated/route-metadata.class";
 import { METHOD_API_DECORATOR_CONSTANT } from "@constant/decorator/api";
 import { EApiRouteGuardStage, EApiRouteType } from "@enum/decorator/api";
 import { FormBodyInterceptor } from "@interceptor/form-body.interceptor";
@@ -19,7 +20,7 @@ import { Throttle } from "@nestjs/throttler";
 import { ApiRouteBuildDiscriminatedDtoOpenApiSchema } from "@utility/api/route/discriminator";
 import { ApiRouteCollectDtoWithRegisteredChildren } from "@utility/api/route/dto-collect-with-registered-children.utility";
 import { ApiRouteBuildDocumentedSuccessResponse, ApiRouteBuildTypeResponseOpenApiSchema } from "@utility/api/route/response";
-import { DtoGenerateException } from "@utility/dto/generate/exception.utility";
+import { DtoGenerateRouteException } from "@utility/dto/generate/route-exception.utility";
 import { ErrorException } from "@utility/error/exception.utility";
 
 /**
@@ -172,6 +173,9 @@ export function ApiMethod<E extends IApiBaseEntity>(options: IApiMethodPropertie
 	// A status the route documents itself replaces the default response of that status, since Swagger joins two declarations
 	const documentedStatuses: ReadonlySet<unknown> = new Set<unknown>((metadata.documentation?.response?.statuses ?? []).map((response: { status: unknown }): unknown => response.status));
 
+	// Only a generated route describes what the generated runtime adds to its errors
+	const generatedRouteType: EApiRouteType | undefined = ApiControllerGeneratedRouteMetadata.isGenerated(metadata) ? metadata.route.type : undefined;
+
 	const errorStatuses: Array<[boolean, HttpStatus]> = [
 		[hasUnauthorized, HttpStatus.UNAUTHORIZED],
 		[hasForbidden, HttpStatus.FORBIDDEN],
@@ -189,7 +193,7 @@ export function ApiMethod<E extends IApiBaseEntity>(options: IApiMethodPropertie
 
 	for (const [isDeclared, status] of errorStatuses) {
 		if (isDeclared && !documentedStatuses.has(status)) {
-			decorators.push(ApiResponse({ description: STATUS_CODES[status], status, type: DtoGenerateException(status) }));
+			decorators.push(ApiResponse({ description: STATUS_CODES[status], status, type: DtoGenerateRouteException(status, generatedRouteType) }));
 		}
 	}
 
