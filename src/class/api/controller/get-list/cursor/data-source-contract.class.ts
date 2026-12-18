@@ -5,10 +5,11 @@ import type { TApiControllerGetListQueryCompiledPlan } from "@type/class/api/con
 import type { TTypeOrmColumnMetadata } from "@type/utility/typeorm";
 import type { EntitySubscriberInterface, EntityTarget, Repository } from "typeorm";
 
-import { API_CONTROLLER_CURSOR_TIMESTAMP_PATTERN, API_CONTROLLER_CURSOR_TOKEN_MAX_LENGTH } from "@constant/api-controller-cursor.constant";
+import { API_CONTROLLER_CURSOR_EXACT_TIMESTAMP_PATTERN, API_CONTROLLER_CURSOR_TIMESTAMP_PATTERN, API_CONTROLLER_CURSOR_TOKEN_MAX_LENGTH } from "@constant/api-controller-cursor.constant";
 import { API_CONTROLLER_TESTING_GUIDE_URL } from "@constant/api-controller-testing-guide.constant";
 import { DATABASE_COLUMN_TYPE_CONSTANT } from "@constant/database-column-type.constant";
 import { EApiPropertyDateType, EApiPropertyDescribeType, EApiPropertyNumberType, EApiPropertyStringType } from "@enum/decorator/api";
+import { ApiControllerGetListQueryIsExactCursorInstant } from "@utility/api/controller/get-list/query/is-exact-cursor-instant.utility";
 import { ApiControllerGetListQueryResolveCursorOrderFields } from "@utility/api/controller/get-list/query/resolve-cursor-order-fields.utility";
 import { EnumValues } from "@utility/enum/values.utility";
 import { ErrorException } from "@utility/error/exception.utility";
@@ -34,6 +35,7 @@ const CURSOR_CONTEXT_HASH_LENGTH: number = 64;
 const BINARY_RADIX: number = 2;
 const SIGNED_WIDTH_OFFSET: number = 1;
 const TIMESTAMP_TEXT_LENGTH: number = 24;
+const EXACT_TIMESTAMP_TEXT_LENGTH: number = 27;
 const UUID_TEXT_LENGTH: number = 36;
 const UUID_VALUE_PATTERN: RegExp = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/u;
 const INTEGER_BITS_16: number = 16;
@@ -338,7 +340,9 @@ export class ApiControllerGetListCursorDataSourceContract {
 		}
 
 		if (storageContract === "TIMESTAMPTZ") {
-			if (typeof value !== "string" || !API_CONTROLLER_CURSOR_TIMESTAMP_PATTERN.test(value)) {
+			const pattern: RegExp = ApiControllerGetListQueryIsExactCursorInstant(field) ? API_CONTROLLER_CURSOR_EXACT_TIMESTAMP_PATTERN : API_CONTROLLER_CURSOR_TIMESTAMP_PATTERN;
+
+			if (typeof value !== "string" || !pattern.test(value)) {
 				throw ErrorException(`CURSOR GET_LIST timestamptz order field "${field.path}" has an invalid active storage value`);
 			}
 
@@ -407,7 +411,7 @@ export class ApiControllerGetListCursorDataSourceContract {
 		}
 
 		if (storageContract === "TIMESTAMPTZ") {
-			return TIMESTAMP_TEXT_LENGTH + JSON_STRING_QUOTES_BYTES;
+			return (ApiControllerGetListQueryIsExactCursorInstant(field) ? EXACT_TIMESTAMP_TEXT_LENGTH : TIMESTAMP_TEXT_LENGTH) + JSON_STRING_QUOTES_BYTES;
 		}
 
 		throw ErrorException(`CURSOR GET_LIST order field "${field.path}" has no bounded PostgreSQL CURSOR v1 storage contract`);

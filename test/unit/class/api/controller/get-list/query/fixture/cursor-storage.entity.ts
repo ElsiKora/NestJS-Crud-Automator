@@ -85,7 +85,7 @@ export class CursorStorageQueryEntity {
 
 	@Column({ precision: 4, type: "timestamptz" })
 	@ApiPropertyDescribe({ format: EApiPropertyDateType.DATE_TIME, identifier: EApiPropertyDateIdentifier.DATE, type: EApiPropertyDescribeType.DATE })
-	public unsafeFourDigitTimestamptz!: Date;
+	public safeFourDigitTimestamptz!: Date;
 
 	@Column({ precision: 2.5, type: "timestamptz" })
 	@ApiPropertyDescribe({ format: EApiPropertyDateType.DATE_TIME, identifier: EApiPropertyDateIdentifier.DATE, type: EApiPropertyDescribeType.DATE })
@@ -107,9 +107,13 @@ export class CursorStorageQueryEntity {
 	@ApiPropertyDescribe({ format: EApiPropertyDateType.DATE_TIME, identifier: EApiPropertyDateIdentifier.DATE, type: EApiPropertyDescribeType.DATE })
 	public unsafeTimestamp!: Date;
 
+	@Column({ precision: 7, type: "timestamptz" })
+	@ApiPropertyDescribe({ format: EApiPropertyDateType.DATE_TIME, identifier: EApiPropertyDateIdentifier.DATE, type: EApiPropertyDescribeType.DATE })
+	public unsafeSevenDigitTimestamptz!: Date;
+
 	@Column({ precision: 6, type: "timestamptz" })
 	@ApiPropertyDescribe({ format: EApiPropertyDateType.DATE_TIME, identifier: EApiPropertyDateIdentifier.DATE, type: EApiPropertyDescribeType.DATE })
-	public unsafeSixDigitTimestamptz!: Date;
+	public safeSixDigitTimestamptz!: Date;
 
 	@Column({ precision: 0, type: "time with time zone" })
 	@ApiPropertyDescribe({ format: EApiPropertyDateType.TIME, identifier: EApiPropertyDateIdentifier.DATE, type: EApiPropertyDescribeType.DATE })
@@ -117,7 +121,7 @@ export class CursorStorageQueryEntity {
 
 	@Column({ type: "timestamptz" })
 	@ApiPropertyDescribe({ format: EApiPropertyDateType.DATE_TIME, identifier: EApiPropertyDateIdentifier.DATE, type: EApiPropertyDescribeType.DATE })
-	public unsafeUnsetPrecisionTimestamptz!: Date;
+	public safeUnsetPrecisionTimestamptz!: Date;
 
 	@VersionColumn()
 	@ApiPropertyDescribe({ description: "unsafe untyped version", exampleValue: 1, format: EApiPropertyNumberType.INTEGER, maximum: 100, minimum: 0, multipleOf: 1, type: EApiPropertyDescribeType.NUMBER })

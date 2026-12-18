@@ -1196,14 +1196,18 @@ describe("typed GET_LIST query plan and runtime", () => {
 		expect(() => compileCursorStoragePlan(field)).not.toThrow();
 	});
 
+	it.each(["safeFourDigitTimestamptz", "safeSixDigitTimestamptz", "safeUnsetPrecisionTimestamptz"] as const)("accepts a CURSOR timestamptz order field with a microsecond precision or none: %s", (field) => {
+		expect(() => compileCursorStoragePlan(field)).not.toThrow();
+	});
+
 	it("lets a CURSOR client order by an exact timestamptz field and keeps other temporal fields out", () => {
 		expect(Object.keys(compileCursorStoragePlan("safeTimestamptz", { safeTimestamptz: { isEnabled: true } }).order.fields)).toContain("safeTimestamptz");
 		// The storage type of a date field is the bootstrap check's to decide, through the active driver.
 		expect(Object.keys(compileCursorStoragePlan("unsafeTimestamp", { unsafeTimestamp: { isEnabled: true } }).order.fields)).toContain("unsafeTimestamp");
 	});
 
-	it("names the field and the exact-precision rule when a temporal CURSOR field is too precise", () => {
-		expect(() => compileCursorStoragePlan("unsafeSixDigitTimestamptz")).toThrow('date order field "unsafeSixDigitTimestamptz" requires a declared integer column precision from 0 to 3 so a JS Date round-trips exactly');
+	it("names the field and the precision rule when a temporal CURSOR field declares a precision PostgreSQL cannot store", () => {
+		expect(() => compileCursorStoragePlan("unsafeSevenDigitTimestamptz")).toThrow('date order field "unsafeSevenDigitTimestamptz" requires an integer timestamptz precision from 0 to 6, or none, which PostgreSQL stores as 6');
 	});
 
 	it("does not treat request-validation integer bounds as the cursor storage domain", () => {
@@ -1217,19 +1221,16 @@ describe("typed GET_LIST query plan and runtime", () => {
 		["unsafeJsonString", "only BIGINT_STRING metadata"],
 		["unsafeTimezoneTime", "only DATE_TIME metadata"],
 		["unsafeDateFormatTimestamptz", "only DATE_TIME metadata"],
-		["unsafeDateColumn", "integer column precision from 0 to 3"],
-		["unsafeUnsetPrecisionTimestamptz", "integer column precision from 0 to 3"],
-		["unsafeFourDigitTimestamptz", "integer column precision from 0 to 3"],
-		["unsafeSixDigitTimestamptz", "integer column precision from 0 to 3"],
-		["unsafeFractionalPrecisionTimestamptz", "integer column precision from 0 to 3"],
-		["unsafeNanPrecisionTimestamptz", "integer column precision from 0 to 3"],
-		["unsafeNegativePrecisionTimestamptz", "integer column precision from 0 to 3"],
+		["unsafeSevenDigitTimestamptz", "integer timestamptz precision from 0 to 6"],
+		["unsafeFractionalPrecisionTimestamptz", "integer timestamptz precision from 0 to 6"],
+		["unsafeNanPrecisionTimestamptz", "integer timestamptz precision from 0 to 6"],
+		["unsafeNegativePrecisionTimestamptz", "integer timestamptz precision from 0 to 6"],
 		["unsafeVarcharBoolean", "boolean storage"],
 	] as const)("rejects a CURSOR field whose DTO scalar cannot exactly represent its storage: %s", (field, message) => {
 		expect(() => compileCursorStoragePlan(field)).toThrow(message);
 	});
 
-	it.each(["unsafeCreateDateWithoutType", "unsafeDateConstructor", "unsafeLongAliasTimestamp", "unsafeTimestamp"] as const)("leaves the storage type of a CURSOR date field to the bootstrap check: %s", (field) => {
+	it.each(["unsafeCreateDateWithoutType", "unsafeDateColumn", "unsafeDateConstructor", "unsafeLongAliasTimestamp", "unsafeTimestamp"] as const)("leaves the storage type of a CURSOR date field to the bootstrap check: %s", (field) => {
 		expect(() => compileCursorStoragePlan(field)).not.toThrow();
 	});
 
@@ -1498,7 +1499,8 @@ describe("typed GET_LIST query plan and runtime", () => {
 		const unsetPrecisionMetadata: IApiEntity<CompositeUnsetPrecisionCursorQueryEntity> = GenerateEntityInformation<CompositeUnsetPrecisionCursorQueryEntity>(CompositeUnsetPrecisionCursorQueryEntity as unknown as IApiBaseEntity);
 
 		expect(() => ApiControllerGetListQueryPlanCompiler.compile(CursorQueryController, CompositeCursorQueryEntity, stringKeyMetadata, createCompositeCursorConfig("partition", "sequence") as never)).toThrow("only BIGINT_STRING metadata");
-		expect(() => ApiControllerGetListQueryPlanCompiler.compile(CursorQueryController, CompositeUnsetPrecisionCursorQueryEntity, unsetPrecisionMetadata, createCompositeCursorConfig("createdAt", "id") as never)).toThrow('date order field "createdAt" requires a declared integer column precision from 0 to 3');
+		// A composite key component with no declared precision is a microsecond timestamptz, which pages by exact database text.
+		expect(() => ApiControllerGetListQueryPlanCompiler.compile(CursorQueryController, CompositeUnsetPrecisionCursorQueryEntity, unsetPrecisionMetadata, createCompositeCursorConfig("createdAt", "id") as never)).not.toThrow();
 	});
 
 	it.each([

@@ -456,10 +456,12 @@ describe("ApiControllerGetListCursorDataSourceContract", () => {
 	});
 
 	it.each([
-		[224, false],
-		[225, true],
-	] as const)("bounds the cursor token of %i timestamptz order fields by their exact wire length", (fieldCount, isRejected) => {
-		const field = createTimestampField("timestamptz");
+		[224, false, 3],
+		[225, true, 3],
+		[201, false, 6],
+		[202, true, 6],
+	] as const)("bounds the cursor token of %i timestamptz order fields (rejected: %s) at precision %i by their exact wire length", (fieldCount, isRejected, precision) => {
+		const field: TApiControllerGetListQueryCompiledOrderField = { ...createTimestampField("timestamptz"), precision };
 		const repository = createDriverRepository("postgres", field, { normalizeType: (): string => "timestamp with time zone" });
 		const [column] = repository.metadata.columns;
 		const serverFields: Record<string, TApiControllerGetListQueryCompiledOrderField> = { createdAt: field };
@@ -514,6 +516,36 @@ describe("ApiControllerGetListCursorDataSourceContract", () => {
 		expect(() => validate(field, "2024-02-29T12:34:56Z")).toThrow("invalid active storage value");
 		expect(() => validate(field, "0000-01-01T00:00:00.000Z")).toThrow("invalid active storage value");
 		expect(() => validate(field, Number.POSITIVE_INFINITY)).toThrow("invalid active storage value");
+	});
+
+	it.each([undefined, 4, 6] as const)("validates microsecond timestamptz boundaries of precision %s as the database's six-digit UTC text", (precision) => {
+		const field: TApiControllerGetListQueryCompiledOrderField = { ...createTimestampField("timestamptz"), precision };
+		const repository = createDriverRepository("postgres", field, { normalizeType: (): string => "timestamp with time zone" });
+		const validate = ApiControllerGetListCursorDataSourceContract.createValueValidator(repository, createStoragePlan(field));
+
+		expect(() => validate(field, "2026-01-01T12:00:00.123400Z")).not.toThrow();
+		expect(() => validate(field, "2026-01-01T12:00:00.123Z")).toThrow("invalid active storage value");
+		expect(() => validate(field, "2026-01-01T12:00:00.1234000Z")).toThrow("invalid active storage value");
+		expect(() => validate(field, "0000-01-01T00:00:00.000000Z")).toThrow("invalid active storage value");
+		expect(() => validate(field, new Date("2026-01-01T12:00:00.123Z"))).toThrow("invalid active storage value");
+	});
+
+	it("keeps millisecond timestamptz boundaries of precision 3 as three-digit UTC text", () => {
+		const field = createTimestampField("timestamptz");
+		const repository = createDriverRepository("postgres", field, { normalizeType: (): string => "timestamp with time zone" });
+		const validate = ApiControllerGetListCursorDataSourceContract.createValueValidator(repository, createStoragePlan(field));
+
+		expect(() => validate(field, "2026-01-01T12:00:00.123400Z")).toThrow("invalid active storage value");
+	});
+
+	it.each([
+		[undefined, "timestamp"],
+		[6, "timestamp without time zone"],
+	] as const)("rejects a microsecond date order field of precision %s stored as %s because the session zone would read it", (precision, storageType) => {
+		const field: TApiControllerGetListQueryCompiledOrderField = { ...createTimestampField(storageType), precision };
+		const repository = createDriverRepository("postgres", field, { normalizeType: (): string => storageType });
+
+		expect(() => ApiControllerGetListCursorDataSourceContract.assertSafe(repository, createStoragePlan(field))).toThrow("requires PostgreSQL timestamptz storage");
 	});
 
 	it.each([

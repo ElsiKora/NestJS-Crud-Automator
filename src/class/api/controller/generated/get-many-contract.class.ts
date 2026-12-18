@@ -1,5 +1,6 @@
 import type { AsyncLocalStorage } from "node:async_hooks";
 
+import type { ApiControllerGeneratedExactOrderCapture } from "@class/api/controller/generated/exact-order-capture.class";
 import type { IApiBaseEntity } from "@interface/api-base-entity.interface";
 import type { IApiControllerGeneratedGetManySession } from "@interface/class/api/controller/generated/get-many-session.interface";
 import type { TApiFunctionGetManyProperties } from "@type/decorator/api/function";
@@ -32,6 +33,14 @@ export class ApiControllerGeneratedGetManyContract {
 		}
 
 		return ApiControllerGeneratedSecuritySnapshot.detach(snapshot);
+	}
+
+	/**
+	 * Returns the exact order capture of the active cursor window, if its order has microsecond timestamptz fields.
+	 * @returns {ApiControllerGeneratedExactOrderCapture | undefined} Capture the built-in getMany records the window values into.
+	 */
+	public static getExactOrderCapture(): ApiControllerGeneratedExactOrderCapture | undefined {
+		return this.STORAGE.getStore()?.exactOrderCapture;
 	}
 
 	public static hasActiveSession(): boolean {
@@ -131,20 +140,40 @@ export class ApiControllerGeneratedGetManyContract {
 		);
 	}
 
-	public static runWindow<E extends IApiBaseEntity, R>(windowWhere: TApiFunctionGetManyProperties<E>["where"], callback: () => Promise<R>): Promise<R> {
+	/**
+	 * Runs one cursor window statement with its keyset predicate and, for microsecond timestamptz order fields, the capture of their exact values.
+	 * @template E - Entity type.
+	 * @template R - Callback result type.
+	 * @param {TApiFunctionGetManyProperties<E>["where"]} windowWhere - Keyset predicate of the window.
+	 * @param {() => Promise<R>} callback - Runs the window statement.
+	 * @param {ApiControllerGeneratedExactOrderCapture} [exactOrderCapture] - Capture the built-in getMany records the exact order values of the window into.
+	 * @returns {Promise<R>} Callback result.
+	 * @throws {Error} When a capture is requested outside a cursor session.
+	 */
+	public static runWindow<E extends IApiBaseEntity, R>(windowWhere: TApiFunctionGetManyProperties<E>["where"], callback: () => Promise<R>, exactOrderCapture?: ApiControllerGeneratedExactOrderCapture): Promise<R> {
 		const session: IApiControllerGeneratedGetManySession | undefined = this.STORAGE.getStore();
 
 		if (!session) {
+			if (exactOrderCapture) {
+				throw ErrorException("CURSOR GET_LIST exact order values need an active cursor session");
+			}
+
 			return callback();
 		}
 
-		return this.STORAGE.run(
-			{
-				...session,
-				windowWhere: ApiControllerGeneratedSecuritySnapshot.detach(windowWhere),
-			},
-			callback,
-		);
+		const windowSession: IApiControllerGeneratedGetManySession = {
+			...session,
+			windowWhere: ApiControllerGeneratedSecuritySnapshot.detach(windowWhere),
+		};
+
+		// Each window statement records only into its own capture, so the probe never reuses the values of the main window.
+		delete windowSession.exactOrderCapture;
+
+		if (exactOrderCapture) {
+			windowSession.exactOrderCapture = exactOrderCapture;
+		}
+
+		return this.STORAGE.run(windowSession, callback);
 	}
 
 	private static applyCandidateProperties<E extends IApiBaseEntity>(properties: TApiFunctionGetManyProperties<E>, candidateProperties?: TApiFunctionGetManyProperties<E>): TApiFunctionGetManyProperties<E> {

@@ -1,8 +1,11 @@
-import type { IApiFunctionKeyPageLoaderRead, IApiFunctionKeyPageLoaderWalk } from "@interface/class/api/function/key-page-loader";
+import type { IApiFunctionKeyPageLoaderExactPage, IApiFunctionKeyPageLoaderRead, IApiFunctionKeyPageLoaderWalk } from "@interface/class/api/function/key-page-loader";
 import type { TTypeOrmColumnMetadata } from "@type/utility/typeorm";
 import type { DataSource, Driver, EntityMetadata, FindManyOptions, FindOneOptions, FindOperator, ObjectLiteral, QueryRunner, RelationMetadata, Repository, SelectQueryBuilder } from "typeorm";
 
+import { Buffer } from "node:buffer";
+
 import { ApiFunctionBoundOperator } from "@class/api/function/bound-operator.class";
+import { API_CONTROLLER_CURSOR_EXACT_TIMESTAMP_FORMAT } from "@constant/api-controller-cursor.constant";
 import { DATABASE_COLUMN_TYPE_CONSTANT } from "@constant/database-column-type.constant";
 import { DATABASE_DRIVER_TYPE_CONSTANT } from "@constant/database-driver-type.constant";
 import { DatabaseTypeOrmBindInstant } from "@utility/database/typeorm/bind/instant.utility";
@@ -10,6 +13,11 @@ import { ErrorException } from "@utility/error/exception.utility";
 import { LoggerUtility } from "@utility/logger.utility";
 import { InstanceChecker } from "typeorm";
 
+const EXACT_KEY_ALIAS_PREFIX: string = "crud_automator_exact_key";
+const EXACT_VALUE_ALIAS_PREFIX: string = "crud_automator_exact_value";
+// to_char writes a year before the common era without a sign, so the selection appends the era and keeps only text of the common era.
+const EXACT_VALUE_ERA_FORMAT: string = "BC";
+const EXACT_VALUE_COMMON_ERA: string = "AD";
 const KEY_PAGE_ALIAS: string = "crud_automator_key_page";
 const KEY_PAGE_PARAMETER_PREFIX: string = "crud_automator_page_key";
 
@@ -91,6 +99,28 @@ export class ApiFunctionKeyPageLoader {
 		}
 
 		return this.withQueryRunner(repository, (queryRunner: QueryRunner): Promise<Array<E>> => this.loadPage(repository, options, queryRunner));
+	}
+
+	/**
+	 * Finds entities like `findMany` and reads, in the statement that loads them, the database's own UTC text of microsecond timestamptz fields.
+	 * The text is `to_char(<column> AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`, recorded per entity by primary key, so joins that repeat a row do not matter.
+	 * When the read pages in two steps, the selection sits in the step that loads the entities.
+	 * @template E The entity type
+	 * @param {Repository<E>} repository - Repository to read from
+	 * @param {FindManyOptions<E>} readOptions - Find options of the read
+	 * @param {ReadonlyArray<string>} fields - Property paths of the timestamptz columns to read as text, in order
+	 * @returns {Promise<IApiFunctionKeyPageLoaderExactPage<E>>} Entities of the page and the exact text of their fields by primary key
+	 */
+	public static async findManyExact<E extends ObjectLiteral>(repository: Repository<E>, readOptions: FindManyOptions<E>, fields: ReadonlyArray<string>): Promise<IApiFunctionKeyPageLoaderExactPage<E>> {
+		this.assertRelationLoad(repository, readOptions);
+
+		const options: FindManyOptions<E> = this.bindOptions(repository, readOptions);
+
+		if (!this.isRequired(repository, options)) {
+			return this.readExact(repository, this.createBuilder(repository, options), fields);
+		}
+
+		return this.withQueryRunner(repository, async (queryRunner: QueryRunner): Promise<IApiFunctionKeyPageLoaderExactPage<E>> => this.readExact(repository, await this.createPageBuilder(repository, options, queryRunner), fields));
 	}
 
 	/**
@@ -384,6 +414,115 @@ export class ApiFunctionKeyPageLoader {
 	}
 
 	/**
+	 * Builds the primary key text of an entity, or of the key values a raw row hydrates to, the same way for both.
+	 * @param {ReadonlyArray<unknown>} values - Hydrated primary key values in primary column order
+	 * @returns {string} Key text
+	 * @throws {Error} When a key value has no stable text
+	 */
+	private static createExactKey(values: ReadonlyArray<unknown>): string {
+		return JSON.stringify(
+			values.map((value: unknown): string => {
+				if (value instanceof Date) {
+					if (Number.isNaN(value.getTime())) {
+						throw ErrorException("Exact page read a primary key with an invalid date");
+					}
+
+					return `date:${value.toISOString()}`;
+				}
+
+				if (Buffer.isBuffer(value)) {
+					return `buffer:${value.toString("hex")}`;
+				}
+
+				if (typeof value === "string" || typeof value === "number" || typeof value === "bigint" || typeof value === "boolean") {
+					return `${typeof value}:${String(value)}`;
+				}
+
+				throw ErrorException("Exact page read a primary key value without a stable text");
+			}),
+		);
+	}
+
+	/**
+	 * Builds the step of one page that loads the entities: the keys first as PostgreSQL text, then a builder of exactly those keys.
+	 * @template E The entity type
+	 * @param {Repository<E>} repository - Repository to read from
+	 * @param {FindManyOptions<E>} options - Find options of the read
+	 * @param {QueryRunner} queryRunner - Query runner of both steps
+	 * @returns {Promise<SelectQueryBuilder<E> | undefined>} Builder of the entities of the page in page order, or undefined when the page is empty
+	 */
+	private static async createPageBuilder<E extends ObjectLiteral>(repository: Repository<E>, options: FindManyOptions<E>, queryRunner: QueryRunner): Promise<SelectQueryBuilder<E> | undefined> {
+		const metadata: EntityMetadata = repository.metadata;
+		const alias: string = metadata.name;
+		const primaryColumns: Array<TTypeOrmColumnMetadata> = metadata.primaryColumns;
+		const orders: Array<{ column: TTypeOrmColumnMetadata; direction: "ASC" | "DESC"; nulls?: "NULLS FIRST" | "NULLS LAST" }> = this.resolveOrders(metadata, options.order);
+		// Primary columns break ties in both steps; a column the find order already sorts keeps that direction.
+		const tieBreakerColumns: Array<TTypeOrmColumnMetadata> = primaryColumns.filter((column: TTypeOrmColumnMetadata): boolean => !orders.some((order: { column: TTypeOrmColumnMetadata }): boolean => order.column === column));
+		const pageBuilder: SelectQueryBuilder<ObjectLiteral> = repository.manager.createQueryBuilder(queryRunner) as SelectQueryBuilder<ObjectLiteral>;
+		const pageColumn: (name: string) => string = (name: string): string => `${pageBuilder.escape(KEY_PAGE_ALIAS)}.${pageBuilder.escape(name)}`;
+
+		pageBuilder
+			.from((subQuery: SelectQueryBuilder<ObjectLiteral>): SelectQueryBuilder<ObjectLiteral> => {
+				const keyBuilder: SelectQueryBuilder<ObjectLiteral> = subQuery.from(metadata.target, alias).setFindOptions(this.override(options, { order: undefined, skip: undefined, take: undefined }));
+				const entityColumn: (column: TTypeOrmColumnMetadata) => string = (column: TTypeOrmColumnMetadata): string => `${keyBuilder.escape(alias)}.${keyBuilder.escape(column.databaseName)}`;
+
+				keyBuilder.select([]);
+
+				for (const [index, column] of primaryColumns.entries()) {
+					keyBuilder.addSelect(`${entityColumn(column)}::text`, `key_${index}`).addSelect(entityColumn(column), `primary_${index}`);
+				}
+
+				for (const [index, order] of orders.entries()) {
+					keyBuilder.addSelect(entityColumn(order.column), `order_${index}`);
+				}
+
+				return keyBuilder;
+			}, KEY_PAGE_ALIAS)
+			.select([])
+			.distinct(true);
+
+		for (const [index] of primaryColumns.entries()) {
+			pageBuilder.addSelect(pageColumn(`key_${index}`), `key_${index}`).addSelect(pageColumn(`primary_${index}`), `primary_${index}`);
+		}
+
+		for (const [index, order] of orders.entries()) {
+			pageBuilder.addSelect(pageColumn(`order_${index}`), `order_${index}`).addOrderBy(pageColumn(`order_${index}`), order.direction, order.nulls);
+		}
+
+		for (const column of tieBreakerColumns) {
+			pageBuilder.addOrderBy(pageColumn(`primary_${primaryColumns.indexOf(column)}`), "ASC");
+		}
+
+		const keyRows: Array<Record<string, unknown>> = await pageBuilder.offset(options.skip).limit(options.take).getRawMany<Record<string, unknown>>();
+
+		if (keyRows.length === 0) {
+			return undefined;
+		}
+
+		const entityBuilder: SelectQueryBuilder<E> = this.createBuilder(repository, this.override(options, { skip: undefined, take: undefined }), queryRunner);
+		const parameters: Record<string, string> = {};
+
+		const keyConditions: Array<string> = keyRows.map((keyRow: Record<string, unknown>, rowIndex: number): string => {
+			const columnConditions: Array<string> = primaryColumns.map((column: TTypeOrmColumnMetadata, columnIndex: number): string => {
+				const parameterName: string = `${KEY_PAGE_PARAMETER_PREFIX}_${rowIndex}_${columnIndex}`;
+				parameters[parameterName] = String(keyRow[`key_${columnIndex}`]);
+
+				return `${entityBuilder.escape(alias)}.${entityBuilder.escape(column.databaseName)} = :${parameterName}`;
+			});
+
+			return `(${columnConditions.join(" AND ")})`;
+		});
+
+		entityBuilder.andWhere(`(${keyConditions.join(" OR ")})`, parameters);
+
+		for (const column of tieBreakerColumns) {
+			entityBuilder.addOrderBy(`${alias}.${column.propertyPath}`, "ASC");
+		}
+
+		return entityBuilder;
+	}
+
+	/**
 	 * Converts requested relations into the object form of TypeORM find options.
 	 * @param {unknown} relations - Requested relations as property paths or an object
 	 * @returns {Record<string, unknown>} Requested relations as an object
@@ -538,74 +677,9 @@ export class ApiFunctionKeyPageLoader {
 	 * @returns {Promise<Array<E>>} Entities of the page in page order
 	 */
 	private static async loadPage<E extends ObjectLiteral>(repository: Repository<E>, options: FindManyOptions<E>, queryRunner: QueryRunner): Promise<Array<E>> {
-		const metadata: EntityMetadata = repository.metadata;
-		const alias: string = metadata.name;
-		const primaryColumns: Array<TTypeOrmColumnMetadata> = metadata.primaryColumns;
-		const orders: Array<{ column: TTypeOrmColumnMetadata; direction: "ASC" | "DESC"; nulls?: "NULLS FIRST" | "NULLS LAST" }> = this.resolveOrders(metadata, options.order);
-		// Primary columns break ties in both steps; a column the find order already sorts keeps that direction.
-		const tieBreakerColumns: Array<TTypeOrmColumnMetadata> = primaryColumns.filter((column: TTypeOrmColumnMetadata): boolean => !orders.some((order: { column: TTypeOrmColumnMetadata }): boolean => order.column === column));
-		const pageBuilder: SelectQueryBuilder<ObjectLiteral> = repository.manager.createQueryBuilder(queryRunner) as SelectQueryBuilder<ObjectLiteral>;
-		const pageColumn: (name: string) => string = (name: string): string => `${pageBuilder.escape(KEY_PAGE_ALIAS)}.${pageBuilder.escape(name)}`;
+		const entityBuilder: SelectQueryBuilder<E> | undefined = await this.createPageBuilder(repository, options, queryRunner);
 
-		pageBuilder
-			.from((subQuery: SelectQueryBuilder<ObjectLiteral>): SelectQueryBuilder<ObjectLiteral> => {
-				const keyBuilder: SelectQueryBuilder<ObjectLiteral> = subQuery.from(metadata.target, alias).setFindOptions(this.override(options, { order: undefined, skip: undefined, take: undefined }));
-				const entityColumn: (column: TTypeOrmColumnMetadata) => string = (column: TTypeOrmColumnMetadata): string => `${keyBuilder.escape(alias)}.${keyBuilder.escape(column.databaseName)}`;
-
-				keyBuilder.select([]);
-
-				for (const [index, column] of primaryColumns.entries()) {
-					keyBuilder.addSelect(`${entityColumn(column)}::text`, `key_${index}`).addSelect(entityColumn(column), `primary_${index}`);
-				}
-
-				for (const [index, order] of orders.entries()) {
-					keyBuilder.addSelect(entityColumn(order.column), `order_${index}`);
-				}
-
-				return keyBuilder;
-			}, KEY_PAGE_ALIAS)
-			.select([])
-			.distinct(true);
-
-		for (const [index] of primaryColumns.entries()) {
-			pageBuilder.addSelect(pageColumn(`key_${index}`), `key_${index}`).addSelect(pageColumn(`primary_${index}`), `primary_${index}`);
-		}
-
-		for (const [index, order] of orders.entries()) {
-			pageBuilder.addSelect(pageColumn(`order_${index}`), `order_${index}`).addOrderBy(pageColumn(`order_${index}`), order.direction, order.nulls);
-		}
-
-		for (const column of tieBreakerColumns) {
-			pageBuilder.addOrderBy(pageColumn(`primary_${primaryColumns.indexOf(column)}`), "ASC");
-		}
-
-		const keyRows: Array<Record<string, unknown>> = await pageBuilder.offset(options.skip).limit(options.take).getRawMany<Record<string, unknown>>();
-
-		if (keyRows.length === 0) {
-			return [];
-		}
-
-		const entityBuilder: SelectQueryBuilder<E> = this.createBuilder(repository, this.override(options, { skip: undefined, take: undefined }), queryRunner);
-		const parameters: Record<string, string> = {};
-
-		const keyConditions: Array<string> = keyRows.map((keyRow: Record<string, unknown>, rowIndex: number): string => {
-			const columnConditions: Array<string> = primaryColumns.map((column: TTypeOrmColumnMetadata, columnIndex: number): string => {
-				const parameterName: string = `${KEY_PAGE_PARAMETER_PREFIX}_${rowIndex}_${columnIndex}`;
-				parameters[parameterName] = String(keyRow[`key_${columnIndex}`]);
-
-				return `${entityBuilder.escape(alias)}.${entityBuilder.escape(column.databaseName)} = :${parameterName}`;
-			});
-
-			return `(${columnConditions.join(" AND ")})`;
-		});
-
-		entityBuilder.andWhere(`(${keyConditions.join(" OR ")})`, parameters);
-
-		for (const column of tieBreakerColumns) {
-			entityBuilder.addOrderBy(`${alias}.${column.propertyPath}`, "ASC");
-		}
-
-		return entityBuilder.getMany();
+		return entityBuilder ? entityBuilder.getMany() : [];
 	}
 
 	/**
@@ -617,6 +691,77 @@ export class ApiFunctionKeyPageLoader {
 	 */
 	private static override<E extends ObjectLiteral>(options: FindManyOptions<E>, overrides: FindManyOptions<E>): FindManyOptions<E> {
 		return Object.assign(Object.create(options) as FindManyOptions<E>, overrides);
+	}
+
+	/**
+	 * Runs the statement that loads the entities with one named selection of exact UTC text per field and one per primary column, and records the text by primary key.
+	 * TypeORM keeps named selections in the statement that loads the entities, also when it pages a joined read in two steps.
+	 * @template E The entity type
+	 * @param {Repository<E>} repository - Repository of the read
+	 * @param {SelectQueryBuilder<E> | undefined} builder - Builder of the statement that loads the entities, or undefined for an empty page
+	 * @param {ReadonlyArray<string>} fields - Property paths of the timestamptz columns to read as text, in order
+	 * @returns {Promise<IApiFunctionKeyPageLoaderExactPage<E>>} Entities of the statement and the exact text of their fields by primary key
+	 * @throws {Error} When a field is no column, a row has no exact text, or two rows of one key disagree
+	 */
+	private static async readExact<E extends ObjectLiteral>(repository: Repository<E>, builder: SelectQueryBuilder<E> | undefined, fields: ReadonlyArray<string>): Promise<IApiFunctionKeyPageLoaderExactPage<E>> {
+		const metadata: EntityMetadata = repository.metadata;
+		const driver: Driver = repository.manager.dataSource.driver;
+		const primaryColumns: Array<TTypeOrmColumnMetadata> = metadata.primaryColumns;
+
+		const fieldColumns: Array<TTypeOrmColumnMetadata> = fields.map((field: string): TTypeOrmColumnMetadata => {
+			const column: TTypeOrmColumnMetadata | undefined = metadata.findColumnWithPropertyPath(field);
+
+			if (!column) {
+				throw ErrorException(`Exact page of entity "${metadata.name}" has no column for field "${field}"`);
+			}
+
+			return column;
+		});
+		const keyOf = (item: object): string => this.createExactKey(primaryColumns.map((column: TTypeOrmColumnMetadata): unknown => column.getEntityValue(item)));
+		const values: Map<string, ReadonlyArray<string>> = new Map<string, ReadonlyArray<string>>();
+
+		if (!builder) {
+			return { items: [], keyOf, values };
+		}
+
+		const column: (databaseName: string) => string = (databaseName: string): string => `${builder.escape(builder.alias)}.${builder.escape(databaseName)}`;
+
+		for (const [index, fieldColumn] of fieldColumns.entries()) {
+			builder.addSelect(`to_char(${column(fieldColumn.databaseName)} AT TIME ZONE 'UTC', '${API_CONTROLLER_CURSOR_EXACT_TIMESTAMP_FORMAT}${EXACT_VALUE_ERA_FORMAT}')`, `${EXACT_VALUE_ALIAS_PREFIX}_${index}`);
+		}
+
+		for (const [index, primaryColumn] of primaryColumns.entries()) {
+			builder.addSelect(column(primaryColumn.databaseName), `${EXACT_KEY_ALIAS_PREFIX}_${index}`);
+		}
+
+		const { entities, raw }: { entities: Array<E>; raw: Array<Record<string, unknown>> } = await builder.getRawAndEntities<Record<string, unknown>>();
+
+		for (const row of raw) {
+			// The raw key hydrates through the driver exactly as TypeORM hydrates the primary key of the entity.
+			const key: string = this.createExactKey(primaryColumns.map((primaryColumn: TTypeOrmColumnMetadata, index: number): unknown => driver.prepareHydratedValue(row[`${EXACT_KEY_ALIAS_PREFIX}_${index}`], primaryColumn) as unknown));
+
+			const rowValues: ReadonlyArray<string> = Object.freeze(
+				fieldColumns.map((_fieldColumn: TTypeOrmColumnMetadata, index: number): string => {
+					const value: unknown = row[`${EXACT_VALUE_ALIAS_PREFIX}_${index}`];
+
+					if (typeof value !== "string") {
+						throw ErrorException(`Exact page of entity "${metadata.name}" read no exact text for field "${String(fields[index])}"`);
+					}
+
+					// A value before the common era keeps its era suffix, which no cursor token value accepts, so it fails closed only where it must become a cursor.
+					return value.endsWith(EXACT_VALUE_COMMON_ERA) ? value.slice(0, -EXACT_VALUE_COMMON_ERA.length) : value;
+				}),
+			);
+			const recordedValues: ReadonlyArray<string> | undefined = values.get(key);
+
+			if (recordedValues?.some((value: string, index: number): boolean => value !== rowValues[index])) {
+				throw ErrorException(`Exact page of entity "${metadata.name}" read two rows of one primary key with different exact text`);
+			}
+
+			values.set(key, rowValues);
+		}
+
+		return { items: entities, keyOf, values };
 	}
 
 	/**

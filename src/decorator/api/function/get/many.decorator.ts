@@ -1,4 +1,6 @@
+import type { ApiControllerGeneratedExactOrderCapture } from "@class/api/controller/generated";
 import type { IApiBaseEntity } from "@interface/api-base-entity.interface";
+import type { IApiFunctionKeyPageLoaderExactPage } from "@interface/class/api/function/key-page-loader";
 import type { IApiSubscriberFunctionErrorExecutionContext } from "@interface/class/api/subscriber/function/error-execution-context.interface";
 import type { IApiSubscriberFunctionExecutionContext } from "@interface/class/api/subscriber/function/execution/context";
 import type { IApiSubscriberFunctionExecutionContextData } from "@interface/class/api/subscriber/function/execution/context/data.interface";
@@ -155,13 +157,18 @@ async function executor<E extends IApiBaseEntity>(options: IApiFunctionGetManyEx
 
 	try {
 		DatabaseTypeOrmAssertEffectiveWhere(properties.where);
+		const readRepository: Repository<E> = eventManager ? eventManager.getRepository<E>(entity) : repository;
+		// Only the generated cursor window that claimed this call reads its microsecond order values, from the statement that reads the rows.
+		const exactOrderCapture: ApiControllerGeneratedExactOrderCapture | undefined = generatedProperties ? ApiControllerGeneratedGetManyContract.getExactOrderCapture() : undefined;
 		let items: Array<E>;
 
-		if (eventManager) {
-			const eventRepository: Repository<E> = eventManager.getRepository<E>(entity);
-			items = await ApiFunctionKeyPageLoader.findMany(eventRepository, properties);
+		if (exactOrderCapture) {
+			const exactPage: IApiFunctionKeyPageLoaderExactPage<E> = await ApiFunctionKeyPageLoader.findManyExact(readRepository, properties, exactOrderCapture.fields);
+
+			exactOrderCapture.record(exactPage.keyOf, exactPage.values);
+			items = exactPage.items;
 		} else {
-			items = await ApiFunctionKeyPageLoader.findMany(repository, properties);
+			items = await ApiFunctionKeyPageLoader.findMany(readRepository, properties);
 		}
 
 		const executionContext: IApiSubscriberFunctionExecutionContext<E, Array<E>> = {

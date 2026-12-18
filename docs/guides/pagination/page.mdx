@@ -181,17 +181,24 @@ CURSOR v1 deliberately supports only PostgreSQL with the standard text result pa
 - numeric TypeScript enums backed by PostgreSQL `smallint` or `integer`;
 - signed PostgreSQL `bigint` TypeORM declarations exposed as canonical decimal `BIGINT_STRING` without conversion through `Number`, including increment-generated columns whose DDL uses `BIGSERIAL`;
 - native PostgreSQL `uuid` exposed as a canonical UUID string;
-- PostgreSQL `timestamptz` TypeORM declarations with a declared integer `precision` from 0 to 3, described as `EApiPropertyDateType.DATE_TIME` and hydrated as a JavaScript `Date`.
+- PostgreSQL `timestamptz` TypeORM declarations of any precision from 0 to 6, or with no declared precision, which PostgreSQL stores as 6, described as `EApiPropertyDateType.DATE_TIME` and hydrated as a JavaScript `Date`.
 
 `smallserial`, `serial`, and `bigserial` are PostgreSQL DDL forms, not TypeORM column type literals. Declare increment generation over the corresponding supported `smallint`, `integer`, or `bigint` type.
 
-A temporal order field must declare its precision because a JavaScript `Date` holds whole milliseconds only. An unset precision (PostgreSQL defaults to 6), or any precision other than an integer from 0 to 3, fails at bootstrap with an error naming the field. The declared precision must match the physical column. Each seek binds the canonical UTC string to the `timestamptz` comparison, so the boundary is exact in every process time zone and rows sharing one timestamp page without duplicates or gaps through the following order entries.
+A JavaScript `Date` holds whole milliseconds only, so the precision of a `timestamptz` order field picks how its boundary is read:
+
+- Precision 0 to 3 pages by the hydrated `Date`. Each seek binds the canonical UTC string to the `timestamptz` comparison.
+- Precision 4 to 6, or no declared precision, pages by the database's own text. The statement that reads the window also selects each such field as `to_char(<column> AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`, six fractional digits in UTC whatever the session `TimeZone`, and records it by primary key. That text becomes the boundary; no value passes through a `Date`. Each seek compares the column with `CAST(:value AS timestamptz)` on a bound parameter, so rows that differ below a millisecond never share a rounded boundary.
+
+Any other precision, such as 7 or a fraction, fails at bootstrap with an error naming the field. The declared precision must match the physical column. In both cases the boundary is exact in every process and session time zone, and rows sharing one timestamp page without duplicates or gaps through the following order entries. List items still publish the field as a millisecond `DATE_TIME` string.
+
+The microsecond text comes from the same statement as the items, also when TypeORM pages a joined read in two statements, where the text is selected in the statement that loads the entities. A window of such a route must therefore come from the service's built-in `getMany`: a service that overrides `getMany` without calling it, or a GET_MANY AFTER subscriber that puts an item the statement did not read into the window result, fails the request with `500 Internal Server Error`, and the thrown error names the cause. An AFTER subscriber that changes the database, such as deleting the boundary row, leaves the boundary at the values the statement read.
 
 PostgreSQL `timestamp` has no offset, so a stored wall-clock value does not identify one instant. It fails at bootstrap with an error naming the field and the `timestamptz` rule, as do `Date`-constructor columns, which TypeORM stores as `timestamp`.
 
 `@CreateDateColumn` and `@UpdateDateColumn` take the type the driver gives them, `timestamp` on PostgreSQL, so `@CreateDateColumn({ precision: 3 })` fails at bootstrap with the `timestamptz` storage error. Declare it explicitly as `@CreateDateColumn({ precision: 3, type: "timestamptz" })`. The storage check reads the column type the active driver reports, so it runs at bootstrap, when the DataSource exists.
 
-In a token, a temporal value is a canonical ISO-8601 UTC string with millisecond precision, such as `2026-01-31T12:00:00.000Z`. A non-canonical, impossible, or out-of-range value is `CURSOR_NOT_VALID` before database access. The token form covers years 0001 through 9999.
+In a token, a temporal value of precision 0 to 3 is a canonical ISO-8601 UTC string with millisecond precision, such as `2026-01-31T12:00:00.000Z`. A value of precision 4 to 6, or of an undeclared precision, is the database text with exactly six fractional digits, such as `2026-01-31T12:00:00.123456Z`. A field accepts only its own form: millisecond text for a microsecond field, or six digits for a millisecond field, is `CURSOR_NOT_VALID`, as is a non-canonical, impossible, or out-of-range value, all before database access. The token form covers years 0001 through 9999.
 
 A stored value outside those years, BC values included, is served normally while it stays inside a window, so the outcome depends on `limit`. The request fails closed only when such a value lands on a row that must become a cursor: the last item of a window with a next page, or the first or last item of a window reached through a cursor. A value a JavaScript `Date` cannot hold, such as year 280000, and PostgreSQL `infinity` and `-infinity` fail closed on every window that reads them, including the extra row read to detect a next page.
 
@@ -199,9 +206,9 @@ A `timestamptz` field can be client-sortable through `fields`, and it is also av
 
 PostgreSQL binary mode, custom `extra.types` parser configuration, every other PostgreSQL storage type, and every other database driver fail at application bootstrap, with an error that names the route and the active driver, and again before CURSOR query I/O. This restriction applies only to protected CURSOR order/tie-breaker fields. It does not change PAGE behavior or PAGE's existing driver support.
 
-Sub-millisecond temporal, general text, floating-point, and string-enum storage domains are deferred rather than transitionally supported. Any future expansion must be a separate slice rewritten from the current source, choose an exact database/type/parser matrix, and prove the public endpoint against real PostgreSQL E2E. Recovery object `202e2eab` contains superseded design evidence only and must not be restored wholesale.
+General text, floating-point, and string-enum storage domains are deferred rather than transitionally supported. Any future expansion must be a separate slice rewritten from the current source, choose an exact database/type/parser matrix, and prove the public endpoint against real PostgreSQL E2E. Recovery object `202e2eab` contains superseded design evidence only and must not be restored wholesale.
 
-A cursor is an opaque seek boundary, not ordinary request-field input. `ApiPropertyDescribe` still proves the primitive wire category and raw response exposure, but request-only minimum/maximum, length, pattern, and `multipleOf` constraints do not restrict the boundary. Generated tokens and incoming tokens are capped at 8,192 Base64URL characters, and bootstrap rejects a physical order tuple whose worst-case encoding cannot fit that bound.
+A cursor is an opaque seek boundary, not ordinary request-field input. `ApiPropertyDescribe` still proves the primitive wire category and raw response exposure, but request-only minimum/maximum, length, pattern, and `multipleOf` constraints do not restrict the boundary. Generated tokens and incoming tokens are capped at 8,192 Base64URL characters, and bootstrap rejects a physical order tuple whose worst-case encoding cannot fit that bound. A millisecond field takes 26 bytes of the token payload and a microsecond field 29, so a tuple of temporal fields fits up to 224 millisecond or 201 microsecond fields.
 
 Custom item DTOs must declare protected fields under the same names with compatible Automator response decorators. Accessor aliases, `toPlainOnly` transforms, response transformers, authorization transforms, or subscribers may change unrelated fields but cannot conceal or rewrite the protected tuple.
 
@@ -295,6 +302,12 @@ pg serializes a JavaScript `Date` parameter through the process's local offset t
 Other drivers keep TypeORM's own loading. On MySQL, mysql2 writes a `Date` as local wall-clock text without an offset and reads it back through the same local fields, so no truncated offset enters the value. Two limits remain there. A JavaScript `Date` holds milliseconds, so mysql2 truncates a `DATETIME(4)` to `DATETIME(6)` or `TIMESTAMP(4)` to `TIMESTAMP(6)` value to milliseconds when it reads the value, and that value binds back as a different instant. A stored local time that falls into a daylight-saving gap of the process zone does not exist there, so the `Date` shifts it by the gap and it binds back as a different value. Keep such columns at precision 0 to 3 and run the process in UTC, or another zone without daylight-saving gaps, when their values serve as keys or filters.
 
 ## Migration Notes
+
+In 5.5.0, cursor mode pages `timestamptz` order fields of every precision exactly. Routes and tokens of precision 0 to 3 keep working unchanged.
+
+- A `timestamptz` order field with precision 4 to 6, or with no declared precision, no longer fails at bootstrap. Its token value is the database's six-digit UTC text, read by the same statement as the window, and its seek compares the column with `CAST(:value AS timestamptz)`. Remove a `precision: 3` you declared only to satisfy the old rule once the physical column is microsecond.
+- The precision bootstrap error now reads `CURSOR GET_LIST date order field "createdAt" requires an integer timestamptz precision from 0 to 6, or none, which PostgreSQL stores as 6`. `timestamp`, `Date`-constructor columns, and an untyped `@CreateDateColumn` still fail with the `timestamptz` storage error.
+- On such a route, a window must come from the service's built-in `getMany`. A service whose `getMany` override does not call it, or a GET_MANY AFTER subscriber that puts an item the statement did not read into the window result, now fails the request with `500 Internal Server Error`, and the thrown error names the cause.
 
 In 5.0.0, cursor mode accepts composite primary keys and `timestamptz` order fields. Existing single-key cursor routes and their tokens keep working without configuration changes.
 

@@ -125,6 +125,97 @@ describe("ApiFunctionKeyPageLoader", () => {
 		expect(entityQuery?.parameters).toEqual(["account-a", LEDGER_ID, HISTORIC_KEY]);
 	});
 
+	describe("reading exact microsecond text", () => {
+		const POSTED_AT: Date = new Date("2026-01-01T12:00:00.123Z");
+		const EXACT_SELECTION: string = `to_char("KeyPageLedgerEntity"."postedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"BC') AS "crud_automator_exact_value_0"`;
+		let exactQueries: Array<TCapturedQuery>;
+		let rawRows: Array<Record<string, unknown>>;
+
+		const stubExactQueries = (): void => {
+			stubQueries();
+			exactQueries = [];
+			entities = [Object.assign(new KeyPageLedgerEntity(), { id: LEDGER_ID, postedAt: POSTED_AT })];
+			rawRows = [{ crud_automator_exact_key_0: LEDGER_ID, crud_automator_exact_key_1: POSTED_AT, crud_automator_exact_value_0: "2026-01-01T12:00:00.123400ZAD" }];
+
+			vi.spyOn(SelectQueryBuilder.prototype, "getRawAndEntities").mockImplementation(async function (this: SelectQueryBuilder<ObjectLiteral>): Promise<{ entities: Array<never>; raw: Array<never> }> {
+				exactQueries.push(capture(this));
+
+				return { entities: entities as Array<never>, raw: rawRows as Array<never> };
+			});
+		};
+
+		it("selects the exact UTC text in the single statement of an unjoined read and records it by primary key", async () => {
+			stubExactQueries();
+
+			const page = await ApiFunctionKeyPageLoader.findManyExact(ledgers, { order: { postedAt: "DESC" }, take: 3, where: { accountId: "account-a" } }, ["postedAt"]);
+			const [exactQuery]: Array<TCapturedQuery> = exactQueries;
+
+			expect(rawQueries).toEqual([]);
+			expect(entityQueries).toEqual([]);
+			expect(exactQuery?.sql).toContain(EXACT_SELECTION);
+			expect(exactQuery?.sql).toContain('"KeyPageLedgerEntity"."id" AS "crud_automator_exact_key_0"');
+			expect(exactQuery?.sql).toContain('"KeyPageLedgerEntity"."postedAt" AS "crud_automator_exact_key_1"');
+			expect(exactQuery?.sql).toMatch(/LIMIT 3$/u);
+			expect(page.items).toBe(entities);
+			expect(page.values.get(page.keyOf(entities[0] as KeyPageLedgerEntity))).toEqual(["2026-01-01T12:00:00.123400Z"]);
+			expect(page.values.size).toBe(1);
+		});
+
+		it("selects the exact UTC text in the entity step of a joined temporal-key page, not in its key step", async () => {
+			stubExactQueries();
+
+			const page = await ApiFunctionKeyPageLoader.findManyExact(ledgers, { order: { postedAt: "DESC" }, relations: { account: true }, take: 3 }, ["postedAt"]);
+			const [keyQuery]: Array<TCapturedQuery> = rawQueries;
+			const [exactQuery]: Array<TCapturedQuery> = exactQueries;
+
+			expect(keyQuery?.sql).not.toContain("to_char");
+			expect(exactQuery?.sql).toContain(EXACT_SELECTION);
+			expect(exactQuery?.sql).toContain('(("KeyPageLedgerEntity"."id" = $1 AND "KeyPageLedgerEntity"."postedAt" = $2))');
+			expect(entityQueries).toEqual([]);
+			expect(page.values.get(page.keyOf(entities[0] as KeyPageLedgerEntity))).toEqual(["2026-01-01T12:00:00.123400Z"]);
+		});
+
+		it("reads nothing more and records nothing for an empty joined page", async () => {
+			stubExactQueries();
+			keyRows = [];
+
+			const page = await ApiFunctionKeyPageLoader.findManyExact(ledgers, { relations: { account: true }, take: 3 }, ["postedAt"]);
+
+			expect(exactQueries).toEqual([]);
+			expect(page.items).toEqual([]);
+			expect(page.values.size).toBe(0);
+		});
+
+		it("keeps the era of a value before the common era, which no cursor token value accepts", async () => {
+			stubExactQueries();
+			rawRows = [{ ...rawRows[0], crud_automator_exact_value_0: "0044-03-15T12:00:00.123456ZBC" }];
+
+			const page = await ApiFunctionKeyPageLoader.findManyExact(ledgers, { take: 3 }, ["postedAt"]);
+
+			expect(page.values.get(page.keyOf(entities[0] as KeyPageLedgerEntity))).toEqual(["0044-03-15T12:00:00.123456ZBC"]);
+		});
+
+		it("records a row once when joins repeat it with the same text", async () => {
+			stubExactQueries();
+			rawRows = [rawRows[0] as Record<string, unknown>, { ...rawRows[0] }];
+
+			const page = await ApiFunctionKeyPageLoader.findManyExact(ledgers, { take: 3 }, ["postedAt"]);
+
+			expect(page.values.size).toBe(1);
+		});
+
+		it.each([
+			["two rows of one primary key with different exact text", (): void => void (rawRows = [rawRows[0] as Record<string, unknown>, { ...rawRows[0], crud_automator_exact_value_0: "2026-01-01T12:00:00.123900ZAD" }]), "two rows of one primary key with different exact text"],
+			["a row without exact text", (): void => void (rawRows = [{ ...rawRows[0], crud_automator_exact_value_0: null }]), 'read no exact text for field "postedAt"'],
+			["a field that is no column", undefined, 'has no column for field "missing"'],
+		] as const)("fails closed on %s", async (_label, mutate, message) => {
+			stubExactQueries();
+			mutate?.();
+
+			await expect(ApiFunctionKeyPageLoader.findManyExact(ledgers, { take: 3 }, [mutate ? "postedAt" : "missing"])).rejects.toThrow(message);
+		});
+	});
+
 	it("keeps the find order direction of a primary column instead of a tie-breaker direction", async () => {
 		stubQueries();
 

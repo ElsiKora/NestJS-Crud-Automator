@@ -1,8 +1,9 @@
 import type { FindManyOptions, Repository } from "typeorm";
 
 import { ApiAuthorizationIamPortableLowerer } from "@class/api/authorization/iam/lowerer";
-import { ApiControllerGeneratedReadScopeStorage } from "@class/api/controller/generated";
+import { ApiControllerGeneratedExactOrderCapture, ApiControllerGeneratedReadScopeStorage } from "@class/api/controller/generated";
 import { ApiControllerGeneratedGetManyContract } from "@class/api/controller/generated/get-many-contract.class";
+import { ApiFunctionKeyPageLoader } from "@class/api/function/key-page-loader.class";
 import { ApiSubscriberExecutor } from "@class/api/subscriber/executor.class";
 import { ApiFunctionGetMany } from "@decorator/api/function/get/many.decorator";
 import { EApiAuthorizationIamDialect } from "@enum/class/authorization";
@@ -143,6 +144,46 @@ describe("ApiFunctionGetMany", () => {
 		await service.getMany({ where: { id: "direct" } });
 
 		expect(find.mock.calls[0]?.[0]).toMatchObject({ cache: { id: "shared-generated-many" }, join: { alias: "generated" }, lock: { mode: "pessimistic_read" }, order: { name: "DESC" }, select: { name: true }, skip: 7, take: 1, where: { name: "foreign-window" }, withDeleted: true });
+	});
+
+	it("records the exact order values of a generated cursor window from the statement that reads it, before AFTER subscribers", async () => {
+		const find = vi.fn(async (_properties?: FindManyOptions<GetManyEntity>) => [] as Array<GetManyEntity>);
+		const service = new GetManyService(createGeneratedRepository(find));
+		const request = { order: { id: "ASC" as const }, take: 3, where: { id: "scope" } };
+		const capture: ApiControllerGeneratedExactOrderCapture = new ApiControllerGeneratedExactOrderCapture(["createdAt"]);
+		const keyOf = (item: object): string => String((item as GetManyEntity).id);
+		const findManyExact = vi.spyOn(ApiFunctionKeyPageLoader, "findManyExact").mockResolvedValue({ items: [{ id: "id-1" }], keyOf, values: new Map<string, ReadonlyArray<string>>([["id-1", ["2026-01-01T12:00:00.123400Z"]]]) });
+		const recordedBeforeAfter: Array<boolean> = [];
+
+		vi.spyOn(ApiSubscriberExecutor, "executeFunctionBeforeSubscribers").mockResolvedValue(undefined);
+		vi.spyOn(ApiSubscriberExecutor, "executeFunctionSubscribers").mockImplementation(async () => {
+			recordedBeforeAfter.push(capture.read({ id: "id-1" }).length === 1);
+
+			return undefined;
+		});
+
+		const items = await ApiControllerGeneratedGetManyContract.run(request, async () => await ApiControllerGeneratedGetManyContract.runWindow(undefined, async () => await ApiControllerGeneratedReadScopeStorage.run(EApiFunctionType.GET_MANY, request, request.where, async () => await service.getMany(request)), capture));
+
+		expect(find).not.toHaveBeenCalled();
+		expect(findManyExact.mock.calls[0]?.[2]).toEqual(["createdAt"]);
+		expect(recordedBeforeAfter).toEqual([true]);
+		expect(items.map((item: GetManyEntity) => item.id)).toEqual(["id-1"]);
+	});
+
+	it("reads a direct getMany inside a cursor window without the exact selection", async () => {
+		const find = vi.fn(async (_properties?: FindManyOptions<GetManyEntity>) => [] as Array<GetManyEntity>);
+		const service = new GetManyService(createGeneratedRepository(find));
+		const request = { order: { id: "ASC" as const }, take: 3, where: { id: "scope" } };
+		const findManyExact = vi.spyOn(ApiFunctionKeyPageLoader, "findManyExact");
+
+		vi.spyOn(ApiSubscriberExecutor, "executeFunctionBeforeSubscribers").mockResolvedValue(undefined);
+		vi.spyOn(ApiSubscriberExecutor, "executeFunctionSubscribers").mockResolvedValue(undefined);
+
+		// Only the call the window claims through the read scope storage pages the window.
+		await ApiControllerGeneratedGetManyContract.run(request, async () => await ApiControllerGeneratedGetManyContract.runWindow(undefined, async () => await service.getMany(request), new ApiControllerGeneratedExactOrderCapture(["createdAt"])));
+
+		expect(findManyExact).not.toHaveBeenCalled();
+		expect(find).toHaveBeenCalledTimes(1);
 	});
 
 	it("does not duplicate an unchanged generated base scope after the one-shot before hook", async () => {

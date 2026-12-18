@@ -7,16 +7,19 @@ import type { TApiControllerGetListQueryCompiledOrderField } from "@type/class/a
 import type { TApiControllerGetListQueryCompiledPlan } from "@type/class/api/controller/get-list/compiled/plan.type";
 import type { TApiControllerGetListCursorExecutionOptions } from "@type/class/api/controller/get-list/cursor/execution-options.type";
 import type { TApiFunctionGetManyProperties } from "@type/decorator/api/function";
-import type { FindOptionsOrder, FindOptionsWhere } from "typeorm";
+import type { FindOperator, FindOptionsOrder, FindOptionsWhere } from "typeorm";
 
 import { createHash } from "node:crypto";
 
+import { ApiControllerGeneratedExactOrderCapture } from "@class/api/controller/generated/exact-order-capture.class";
 import { ApiControllerGeneratedGetManyContract } from "@class/api/controller/generated/get-many-contract.class";
 import { ApiControllerGeneratedSecuritySnapshot } from "@class/api/controller/generated/security-snapshot.class";
-import { API_CONTROLLER_CURSOR_TIMESTAMP_PATTERN, API_CONTROLLER_CURSOR_TOKEN_MAX_LENGTH } from "@constant/api-controller-cursor.constant";
+import { ApiSubqueryRaw } from "@class/api/subquery";
+import { API_CONTROLLER_CURSOR_EXACT_TIMESTAMP_PATTERN, API_CONTROLLER_CURSOR_TIMESTAMP_PATTERN, API_CONTROLLER_CURSOR_TOKEN_MAX_LENGTH } from "@constant/api-controller-cursor.constant";
 import { EApiPropertyDateType, EApiPropertyDescribeType, EApiPropertyNumberType, EApiPropertyStringType } from "@enum/decorator/api";
 import { EFilterOrderDirection } from "@enum/filter";
 import { BadRequestException } from "@nestjs/common";
+import { ApiControllerGetListQueryIsExactCursorInstant } from "@utility/api/controller/get-list/query/is-exact-cursor-instant.utility";
 import { AuthorizationScopeMergeWhere } from "@utility/authorization/scope-merge-where.utility";
 import { EnumValues } from "@utility/enum/values.utility";
 import { ErrorException } from "@utility/error/exception.utility";
@@ -24,6 +27,7 @@ import { IsCalendarDateTime } from "@utility/is/calendar-date-time.utility";
 import { Equal, LessThan, MoreThan } from "typeorm";
 
 const CURSOR_CONTEXT_HASH_PATTERN: RegExp = /^[\da-f]{64}$/u;
+const CURSOR_EXACT_PARAMETER_PREFIX: string = "crud_automator_cursor_exact";
 const CURSOR_TOKEN_PATTERN: RegExp = /^[\w-]+$/u;
 const CURSOR_VERSION: number = 1;
 const BIGINT_WIRE_PATTERN: RegExp = /^(?:0|-?[1-9]\d*)$/u;
@@ -197,10 +201,23 @@ export class ApiControllerGetListCursorRuntime {
 		return left > right ? 1 : 0;
 	}
 
-	private static createWindowWhere<E extends IApiBaseEntity>(order: ReadonlyArray<IApiControllerGetListQueryPlanOrderEntry>, values: ReadonlyArray<unknown>, direction: "after" | "before"): Array<FindOptionsWhere<E>> {
+	/**
+	 * Compares a microsecond timestamptz column with its exact cursor text as a bound timestamptz, never through a JS Date or a rounded value.
+	 * @param {"<" | "=" | ">"} operator - Comparison of the column with the value.
+	 * @param {string} value - Exact UTC text of the cursor value.
+	 * @param {string} parameterName - Name of the bound parameter, unique within the window predicate.
+	 * @returns {FindOperator<unknown>} The `Raw` comparison.
+	 */
+	private static createExactComparison(operator: "<" | "=" | ">", value: string, parameterName: string): FindOperator<unknown> {
+		return ApiSubqueryRaw.create((columnAlias: string): string => `${columnAlias} ${operator} CAST(:${parameterName} AS timestamptz)`, { [parameterName]: value });
+	}
+
+	private static createWindowWhere<E extends IApiBaseEntity>(plan: TApiControllerGetListQueryCompiledPlan<EApiControllerGetListQueryPaginationMode.CURSOR>, order: ReadonlyArray<IApiControllerGetListQueryPlanOrderEntry>, values: ReadonlyArray<unknown>, direction: "after" | "before"): Array<FindOptionsWhere<E>> {
 		if (order.length === 0 || order.length !== values.length) {
 			throw new BadRequestException("CURSOR_NOT_VALID");
 		}
+
+		const exactFields: ReadonlySet<string> = this.getExactFieldSet(plan, order);
 
 		return order.map((entry: IApiControllerGetListQueryPlanOrderEntry, index: number): FindOptionsWhere<E> => {
 			const branch: Record<string, unknown> = {};
@@ -209,16 +226,21 @@ export class ApiControllerGetListCursorRuntime {
 				const prefixEntry: IApiControllerGetListQueryPlanOrderEntry | undefined = order[prefixIndex];
 
 				if (prefixEntry) {
-					branch[prefixEntry.field] = Equal(values[prefixIndex]);
+					branch[prefixEntry.field] = exactFields.has(prefixEntry.field) ? this.createExactComparison("=", String(values[prefixIndex]), `${CURSOR_EXACT_PARAMETER_PREFIX}_${index}_${prefixIndex}`) : Equal(values[prefixIndex]);
 				}
 			}
 
 			const isAscendingAfter: boolean = entry.direction === EFilterOrderDirection.ASC && direction === "after";
 			const isDescendingBefore: boolean = entry.direction === EFilterOrderDirection.DESC && direction === "before";
+			const isGreater: boolean = isAscendingAfter || isDescendingBefore;
 
 			const boundaryValue: unknown = values[index];
 
-			branch[entry.field] = isAscendingAfter || isDescendingBefore ? MoreThan(boundaryValue) : LessThan(boundaryValue);
+			if (exactFields.has(entry.field)) {
+				branch[entry.field] = this.createExactComparison(isGreater ? ">" : "<", String(boundaryValue), `${CURSOR_EXACT_PARAMETER_PREFIX}_${index}_${index}`);
+			} else {
+				branch[entry.field] = isGreater ? MoreThan(boundaryValue) : LessThan(boundaryValue);
+			}
 
 			return branch as FindOptionsWhere<E>;
 		});
@@ -295,15 +317,16 @@ export class ApiControllerGetListCursorRuntime {
 		}
 
 		// The seek binds this UTC string: pg serializes a Date through a local offset truncated to whole minutes.
-		if (field.type === EApiPropertyDescribeType.DATE && "format" in field.metadata && field.metadata.format === EApiPropertyDateType.DATE_TIME && typeof value === "string" && API_CONTROLLER_CURSOR_TIMESTAMP_PATTERN.test(value) && IsCalendarDateTime(value)) {
+		// A microsecond field carries the database's own six-digit text, which no JS Date can hold.
+		if (field.type === EApiPropertyDescribeType.DATE && "format" in field.metadata && field.metadata.format === EApiPropertyDateType.DATE_TIME && typeof value === "string" && (ApiControllerGetListQueryIsExactCursorInstant(field) ? API_CONTROLLER_CURSOR_EXACT_TIMESTAMP_PATTERN : API_CONTROLLER_CURSOR_TIMESTAMP_PATTERN).test(value) && IsCalendarDateTime(value)) {
 			return value;
 		}
 
 		throw new BadRequestException("CURSOR_NOT_VALID");
 	}
 
-	private static encode(item: IApiBaseEntity, contextHash: string, plan: TApiControllerGetListQueryCompiledPlan<EApiControllerGetListQueryPaginationMode.CURSOR>, order: ReadonlyArray<IApiControllerGetListQueryPlanOrderEntry>, validateStorageValue: TApiControllerGetListCursorExecutionOptions<IApiBaseEntity>["validateStorageValue"]): string {
-		const values: ReadonlyArray<unknown> = this.extractValues(item, plan, order, validateStorageValue);
+	private static encode(item: IApiBaseEntity, contextHash: string, plan: TApiControllerGetListQueryCompiledPlan<EApiControllerGetListQueryPaginationMode.CURSOR>, order: ReadonlyArray<IApiControllerGetListQueryPlanOrderEntry>, validateStorageValue: TApiControllerGetListCursorExecutionOptions<IApiBaseEntity>["validateStorageValue"], exactOrderCapture: ApiControllerGeneratedExactOrderCapture | undefined): string {
+		const values: ReadonlyArray<unknown> = this.extractValues(item, plan, order, validateStorageValue, exactOrderCapture);
 		// Cursor wire order is intentionally fixed as v, c, values.
 		// eslint-disable-next-line @elsikora/perfectionist/sort-objects
 		const json: string = JSON.stringify({ v: CURSOR_VERSION, c: contextHash, values });
@@ -321,7 +344,7 @@ export class ApiControllerGetListCursorRuntime {
 		const cursorValues: ReadonlyArray<unknown> | undefined = options.cursor ? this.decode(options.cursor, options.contextHash, options.plan, options.order, options.validateStorageValue) : undefined;
 		const baseWhere: TApiAuthorizationScopeWhere<E> = AuthorizationScopeMergeWhere(undefined, ApiControllerGeneratedSecuritySnapshot.detach(options.baseProperties.where));
 		const mainScopeWhere: TApiAuthorizationScopeWhere<E> = ApiControllerGeneratedSecuritySnapshot.detach(baseWhere);
-		const mainWindowWhere: TApiAuthorizationScopeWhere<E> | undefined = cursorValues && options.direction ? this.createWindowWhere<E>(options.order, cursorValues, options.direction) : undefined;
+		const mainWindowWhere: TApiAuthorizationScopeWhere<E> | undefined = cursorValues && options.direction ? this.createWindowWhere<E>(options.plan, options.order, cursorValues, options.direction) : undefined;
 		const mainWhere: TApiAuthorizationScopeWhere<E> = mainWindowWhere ? AuthorizationScopeMergeWhere(mainScopeWhere, mainWindowWhere) : mainScopeWhere;
 		const mainOrder: ReadonlyArray<IApiControllerGetListQueryPlanOrderEntry> = options.direction === "before" ? this.reverseOrder(options.order) : options.order;
 
@@ -332,8 +355,12 @@ export class ApiControllerGetListCursorRuntime {
 			where: mainWhere,
 		};
 
+		const exactFields: ReadonlySet<string> = this.getExactFieldSet(options.plan, options.order);
+		// Microsecond order values come from the window statement itself; the opposite-window probe only tells whether a row exists.
+		const exactOrderCapture: ApiControllerGeneratedExactOrderCapture | undefined = exactFields.size > 0 ? new ApiControllerGeneratedExactOrderCapture([...exactFields]) : undefined;
+
 		options.onBeforeQuery();
-		const rawItems: Array<E> = await ApiControllerGeneratedGetManyContract.runWindow(mainWindowWhere, (): Promise<Array<E>> => options.run(mainProperties));
+		const rawItems: Array<E> = await ApiControllerGeneratedGetManyContract.runWindow(mainWindowWhere, (): Promise<Array<E>> => options.run(mainProperties), exactOrderCapture);
 		const protectedOrderFields: Array<string> = options.order.map((entry: IApiControllerGetListQueryPlanOrderEntry): string => entry.field);
 		const protectedItemsSignature: string = this.createItemsInvariantSignature(rawItems, protectedOrderFields);
 		const isolatedItems: Array<E> = this.isolateItems(rawItems, protectedOrderFields);
@@ -346,7 +373,7 @@ export class ApiControllerGetListCursorRuntime {
 		if (!options.cursor || !options.direction) {
 			return {
 				items,
-				nextCursor: hasOverflow && lastItem ? this.encode(lastItem, options.contextHash, options.plan, options.order, options.validateStorageValue) : null,
+				nextCursor: hasOverflow && lastItem ? this.encode(lastItem, options.contextHash, options.plan, options.order, options.validateStorageValue, exactOrderCapture) : null,
 				previousCursor: null,
 			};
 		}
@@ -359,12 +386,12 @@ export class ApiControllerGetListCursorRuntime {
 		let probeValues: ReadonlyArray<unknown> = cursorValues;
 
 		if (options.direction === "after" && firstItem) {
-			probeValues = this.extractValues(firstItem, options.plan, options.order, options.validateStorageValue);
+			probeValues = this.extractValues(firstItem, options.plan, options.order, options.validateStorageValue, exactOrderCapture);
 		} else if (options.direction === "before" && lastItem) {
-			probeValues = this.extractValues(lastItem, options.plan, options.order, options.validateStorageValue);
+			probeValues = this.extractValues(lastItem, options.plan, options.order, options.validateStorageValue, exactOrderCapture);
 		}
 
-		const probeWindowWhere: TApiAuthorizationScopeWhere<E> = this.createWindowWhere<E>(options.order, probeValues, probeDirection);
+		const probeWindowWhere: TApiAuthorizationScopeWhere<E> = this.createWindowWhere<E>(options.plan, options.order, probeValues, probeDirection);
 		const probeWhere: TApiAuthorizationScopeWhere<E> = AuthorizationScopeMergeWhere(ApiControllerGeneratedSecuritySnapshot.detach(baseWhere), probeWindowWhere);
 		const probeOrder: ReadonlyArray<IApiControllerGetListQueryPlanOrderEntry> = probeDirection === "before" ? this.reverseOrder(options.order) : options.order;
 
@@ -378,8 +405,8 @@ export class ApiControllerGetListCursorRuntime {
 
 		this.assertItemsInvariant(rawItems, protectedOrderFields, protectedItemsSignature);
 		const hasOppositeWindow: boolean = probeItems.length > 0;
-		const encodedFirstCursor: null | string = firstItem ? this.encode(firstItem, options.contextHash, options.plan, options.order, options.validateStorageValue) : null;
-		const encodedLastCursor: null | string = lastItem ? this.encode(lastItem, options.contextHash, options.plan, options.order, options.validateStorageValue) : null;
+		const encodedFirstCursor: null | string = firstItem ? this.encode(firstItem, options.contextHash, options.plan, options.order, options.validateStorageValue, exactOrderCapture) : null;
+		const encodedLastCursor: null | string = lastItem ? this.encode(lastItem, options.contextHash, options.plan, options.order, options.validateStorageValue, exactOrderCapture) : null;
 
 		if (options.direction === "after") {
 			return {
@@ -396,12 +423,16 @@ export class ApiControllerGetListCursorRuntime {
 		};
 	}
 
-	private static extractValues(item: IApiBaseEntity, plan: TApiControllerGetListQueryCompiledPlan<EApiControllerGetListQueryPaginationMode.CURSOR>, order: ReadonlyArray<IApiControllerGetListQueryPlanOrderEntry>, validateStorageValue: TApiControllerGetListCursorExecutionOptions<IApiBaseEntity>["validateStorageValue"]): ReadonlyArray<unknown> {
+	private static extractValues(item: IApiBaseEntity, plan: TApiControllerGetListQueryCompiledPlan<EApiControllerGetListQueryPaginationMode.CURSOR>, order: ReadonlyArray<IApiControllerGetListQueryPlanOrderEntry>, validateStorageValue: TApiControllerGetListCursorExecutionOptions<IApiBaseEntity>["validateStorageValue"], exactOrderCapture: ApiControllerGeneratedExactOrderCapture | undefined): ReadonlyArray<unknown> {
+		// A missing capture or row is an internal contract error with its own message, so it is read before the tuple checks.
+		const exactValues: ReadonlyArray<string> | undefined = exactOrderCapture?.read(item);
+
 		try {
 			return Object.freeze(
 				order.map((entry: IApiControllerGetListQueryPlanOrderEntry): unknown => {
 					const field: TApiControllerGetListQueryCompiledOrderField = this.getOrderField(plan, entry);
-					const rawValue: unknown = Reflect.get(item, entry.field);
+					const exactIndex: number = exactOrderCapture ? exactOrderCapture.fields.indexOf(entry.field) : -1;
+					const rawValue: unknown = exactIndex === -1 ? Reflect.get(item, entry.field) : exactValues?.[exactIndex];
 					const value: unknown = this.decodeValue(rawValue instanceof Date ? rawValue.toISOString() : rawValue, field);
 
 					validateStorageValue(field, value);
@@ -412,6 +443,16 @@ export class ApiControllerGetListCursorRuntime {
 		} catch {
 			throw ErrorException("CURSOR GET_LIST result does not expose a valid protected raw order tuple");
 		}
+	}
+
+	/**
+	 * Lists the order fields of a window that page by exact microsecond text.
+	 * @param {TApiControllerGetListQueryCompiledPlan<EApiControllerGetListQueryPaginationMode.CURSOR>} plan - Compiled CURSOR plan.
+	 * @param {ReadonlyArray<IApiControllerGetListQueryPlanOrderEntry>} order - Order of the window.
+	 * @returns {ReadonlySet<string>} Microsecond timestamptz order fields, in order.
+	 */
+	private static getExactFieldSet(plan: TApiControllerGetListQueryCompiledPlan<EApiControllerGetListQueryPaginationMode.CURSOR>, order: ReadonlyArray<IApiControllerGetListQueryPlanOrderEntry>): ReadonlySet<string> {
+		return new Set<string>(order.filter((entry: IApiControllerGetListQueryPlanOrderEntry): boolean => ApiControllerGetListQueryIsExactCursorInstant(this.getOrderField(plan, entry))).map((entry: IApiControllerGetListQueryPlanOrderEntry): string => entry.field));
 	}
 
 	private static getOrderField(plan: TApiControllerGetListQueryCompiledPlan<EApiControllerGetListQueryPaginationMode.CURSOR>, entry: IApiControllerGetListQueryPlanOrderEntry | undefined): TApiControllerGetListQueryCompiledOrderField {

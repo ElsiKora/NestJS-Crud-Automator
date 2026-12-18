@@ -33,7 +33,7 @@ import type { ObjectLiteral } from "typeorm";
 import { createHash } from "node:crypto";
 
 import { ApiControllerGetListQueryRelationFilterPath } from "@class/api/controller/get-list/query/relation-filter";
-import { API_CONTROLLER_CURSOR_TOKEN_MAX_LENGTH } from "@constant/api-controller-cursor.constant";
+import { API_CONTROLLER_CURSOR_TIMESTAMP_MAXIMUM_PRECISION, API_CONTROLLER_CURSOR_TOKEN_MAX_LENGTH } from "@constant/api-controller-cursor.constant";
 import { PROPERTY_DATE_DECORATOR_API_CONSTANT, PROPERTY_DESCRIBE_DECORATOR_API_CONSTANT } from "@constant/decorator/api";
 import { FILTER_OPERATOR_REGISTRY_CONSTANT, FILTER_RELATION_CONSTANT } from "@constant/filter";
 import { UNSAFE_OBJECT_PROPERTY_NAMES_CONSTANT } from "@constant/safe-object-property-names.constant";
@@ -71,7 +71,6 @@ const CURSOR_BOOLEAN_COLUMN_TYPES: ReadonlySet<string> = new Set<string>(["bool"
 const CURSOR_ENUM_INTEGER_COLUMN_TYPES: ReadonlySet<string> = new Set<string>(["int", "int2", "int4", "integer", "smallint"]);
 const CURSOR_INTEGER_COLUMN_TYPES: ReadonlySet<string> = new Set<string>([...CURSOR_ENUM_INTEGER_COLUMN_TYPES, "number-constructor"]);
 const CURSOR_NON_PERSISTED_COLUMN_MODES: ReadonlySet<string> = new Set<string>(["array", "treeChildrenCount", "virtual", "virtual-property"]);
-const CURSOR_TIMESTAMP_MAXIMUM_PRECISION: number = 3;
 const CURSOR_UUID_COLUMN_TYPES: ReadonlySet<string> = new Set<string>(["uuid"]);
 // A link name is the first segment of the query names of its fields.
 const FILTER_LINK_NAME_PATTERN: RegExp = /^[A-Za-z_]\w*$/u;
@@ -1479,8 +1478,9 @@ export class ApiControllerGetListQueryPlanCompiler {
 				throw ErrorException(`CURSOR GET_LIST date order field "${field.path}" supports only DATE_TIME metadata in PostgreSQL v1`);
 			}
 
-			if (typeof field.precision !== "number" || !Number.isInteger(field.precision) || field.precision < 0 || field.precision > CURSOR_TIMESTAMP_MAXIMUM_PRECISION) {
-				throw ErrorException(`CURSOR GET_LIST date order field "${field.path}" requires a declared integer column precision from 0 to ${CURSOR_TIMESTAMP_MAXIMUM_PRECISION} so a JS Date round-trips exactly`);
+			// No declared precision is PostgreSQL's 6; a precision above 3 pages by the database's own microsecond text.
+			if (field.precision !== undefined && field.precision !== null && (!Number.isInteger(field.precision) || field.precision < 0 || field.precision > API_CONTROLLER_CURSOR_TIMESTAMP_MAXIMUM_PRECISION)) {
+				throw ErrorException(`CURSOR GET_LIST date order field "${field.path}" requires an integer timestamptz precision from 0 to ${API_CONTROLLER_CURSOR_TIMESTAMP_MAXIMUM_PRECISION}, or none, which PostgreSQL stores as ${API_CONTROLLER_CURSOR_TIMESTAMP_MAXIMUM_PRECISION}`);
 			}
 
 			return;

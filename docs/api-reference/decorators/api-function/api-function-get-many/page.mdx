@@ -24,6 +24,8 @@ Generated CURSOR GET_LIST windows and probes use this decorated function with an
 
 GET_MANY AFTER subscribers run for each actual query, but changing cardinality, row sequence, or the raw effective-order tuple fails closed. Direct `getMany(...)` calls keep the ordinary per-call override/adjust behavior above; the one-shot candidate and protected-option rules apply only inside a generated CURSOR route.
 
+When the route orders by a `timestamptz` field of precision 4 to 6, or of no declared precision, the decorated function also selects that field as six-digit UTC text in the statement that loads the entities, and records it by primary key for the window's boundary. A generated CURSOR window must therefore run through this decorated function: an override that does not call it, or an AFTER subscriber that returns an item the statement did not read, fails the request. See [Pagination: Protected Order Values](/docs/nestjs-crud-automator/guides/pagination#protected-order-values).
+
 ## Example
 
 ```typescript
