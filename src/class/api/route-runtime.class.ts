@@ -34,6 +34,7 @@ import { ApiControllerGeneratedFunctionCapability } from "@class/api/controller/
 import { ApiControllerGetListCursorDataSourceContract } from "@class/api/controller/get-list/cursor/data-source-contract.class";
 import { ApiControllerGetListCursorRuntime } from "@class/api/controller/get-list/cursor/runtime.class";
 import { ApiControllerGetListQueryRuntime } from "@class/api/controller/get-list/query";
+import { ApiControllerRequestRelationsValidator } from "@class/api/controller/request-relations-validator.class";
 import { ApiFunctionContextStorage } from "@class/api/function/context-storage.class";
 import { ApiFunctionPrincipalStorage } from "@class/api/function/principal-storage.class";
 import { ApiFunctionTransactionRuntime } from "@class/api/function/transaction/runtime.class";
@@ -149,6 +150,8 @@ export class ApiRouteRuntime {
 	public static async executeGenerated<E extends IApiBaseEntity, R extends EApiRouteType>(options: IApiRouteRuntimeGeneratedExecutionOptions<E, R>): Promise<unknown> {
 		// A REQUEST-scoped or lazy-loaded controller has no bootstrap hook, so its first request is where the repository can be checked.
 		ApiControllerAssertRepositoryEntity(options.properties.entity, (options.controller.service as { repository?: unknown } | undefined)?.repository, options.controller.constructor.name);
+		// Its response include is walked here for the same reason, before the route reads or writes anything.
+		ApiControllerRequestRelationsValidator.assertResponseKeys((options.controller.service as { repository?: unknown } | undefined)?.repository, `Controller ${options.controller.constructor.name} route ${options.method}`, options.properties.routes[options.method]?.relations?.response);
 		// The same holds for a DataSource the application started after bootstrap; each DataSource is read once.
 		await DatabaseTypeOrmAssertBackslashEscapes((options.controller.service as { repository?: unknown } | undefined)?.repository, options.controller.constructor.name);
 

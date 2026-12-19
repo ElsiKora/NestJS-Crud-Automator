@@ -78,8 +78,10 @@ export function ApiRouteCustom<E extends IApiBaseEntity>(properties: IApiRouteCu
 
 	return function (target: object, propertyKey: string | symbol, descriptor: PropertyDescriptor): void {
 		ApiRoutePushParametersContext(Reflect.get(properties.dto ?? {}, EApiDtoType.PARAMETERS), properties.route.type);
-		ApiControllerRequestRelationsValidator.register<E>(target, properties.resource.entity, `Custom route ${target.constructor.name}.${String(propertyKey)}`, properties.relations?.request, undefined, properties.route.type);
-		ApiControllerRequestRelationsValidator.registerResponse<E>(target, `Custom route ${target.constructor.name}.${String(propertyKey)}`, properties.relations?.response);
+		const owner: string = `Custom route ${target.constructor.name}.${String(propertyKey)}`;
+
+		ApiControllerRequestRelationsValidator.register<E>(target, properties.resource.entity, owner, properties.relations?.request, undefined, properties.route.type);
+		ApiControllerRequestRelationsValidator.registerResponse<E>(target, owner, properties.relations?.response, true);
 
 		const originalMethod: (...methodArguments: Array<unknown>) => unknown = descriptor.value as (...methodArguments: Array<unknown>) => unknown;
 		const bodyArgumentIndex: number | undefined = resolveRouteArgumentIndex(target, propertyKey, RouteParamtypes.BODY);
@@ -87,6 +89,9 @@ export function ApiRouteCustom<E extends IApiBaseEntity>(properties: IApiRouteCu
 		const wrappedMethod: (...methodArguments: Array<unknown>) => Promise<unknown> = Object.defineProperty(
 			async function (this: TApiControllerMethod<E>, ...methodArguments: Array<unknown>): Promise<unknown> {
 				const body: Partial<E> | undefined = bodyArgumentIndex === undefined ? undefined : (methodArguments[bodyArgumentIndex] as Partial<E> | undefined);
+
+				// A REQUEST-scoped controller has no bootstrap hook, so its response include is walked here, before the route reads or writes anything.
+				ApiControllerRequestRelationsValidator.assertResponseKeys((this.service as { repository?: unknown } | undefined)?.repository, owner, properties.relations?.response);
 
 				await ApiRouteRuntime.executeCustomRequestRelations(this, metadata, runtimeProperties, body);
 				const response: unknown = await originalMethod.apply(this, methodArguments);

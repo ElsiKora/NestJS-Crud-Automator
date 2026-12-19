@@ -11,6 +11,7 @@ import { EApiControllerRelationReferenceShape, EApiFunctionTransactionMode, EApi
 import { ApiControllerHasResponseRelationInclude } from "@utility/api/controller/has-response-relation-include.utility";
 import { DatabaseTypeOrmGetChildEntities } from "@utility/database/typeorm/get/child-entities.utility";
 import { DatabaseTypeOrmIsInverseSideRelation } from "@utility/database/typeorm/is/inverse-side-relation.utility";
+import { DatabaseTypeOrmIsRepository } from "@utility/database/typeorm/is/repository.utility";
 import { EnumIsValue } from "@utility/enum/is-value.utility";
 import { ErrorException } from "@utility/error/exception.utility";
 import { GetClassHierarchy } from "@utility/get/class-hierarchy.utility";
@@ -18,6 +19,8 @@ import { getMetadataArgsStorage, Repository } from "typeorm";
 
 const REQUEST_RELATION_LOCK_MODES: ReadonlySet<unknown> = new Set<unknown>(["pessimistic_read", "pessimistic_write"]);
 const REQUEST_RELATIONS_BOOTSTRAP_CHECKS: WeakMap<object, Array<(controller: unknown) => void>> = new WeakMap<object, Array<(controller: unknown) => void>>();
+// Response includes already walked, by the metadata of the entity they were walked against, so a request repeats no walk.
+const RESPONSE_INCLUDES_CHECKED: WeakMap<EntityMetadata, WeakSet<object>> = new WeakMap<EntityMetadata, WeakSet<object>>();
 
 export class ApiControllerRequestRelationsValidator {
 	/**
@@ -57,24 +60,73 @@ export class ApiControllerRequestRelationsValidator {
 			const repository: unknown = (service as { repository?: unknown }).repository;
 
 			if (typeof includeValue === "object" && repository instanceof Repository) {
-				this.assertNestedKeys(repository.metadata, includeValue as Record<string, unknown>, owner, relationKey);
+				this.assertNestedKeys(repository.metadata, includeValue as Record<string, unknown>, owner, "request", relationKey);
 			}
 		}
 	}
 
 	/**
-	 * Refuses a custom route whose response relations reload each response row through the GET function of a controller `service` that `@ApiService` disables.
+	 * Walks the nested keys of a response include the way TypeORM does for find options: below each top-level relation or embedded property, every key, enabled or not, is a relation or an embedded property.
+	 * It reads the entity metadata TypeORM builds, so it waits for an initialized data source: a data source the application starts later is walked on the first request.
+	 * Each include is walked once per entity metadata, so a request that runs it again before its first query costs a lookup.
+	 * @param {unknown} repository - Repository of the controller service, as the service exposes it.
+	 * @param {string} owner - Route description that prefixes the message.
+	 * @param {IApiControllerPropertiesRouteBaseRelationsResponse<E> | undefined} relationConfig - Response relation configuration of the route.
+	 * @returns {void}
+	 * @throws {Error} When a nested include key is not a relation or embedded property of the entity it is read on.
+	 * @template E - The entity type
+	 */
+	public static assertResponseKeys<E extends IApiBaseEntity>(repository: unknown, owner: string, relationConfig: IApiControllerPropertiesRouteBaseRelationsResponse<E> | undefined): void {
+		const include: unknown = relationConfig?.load?.include;
+
+		if (!this.isObject(include) || !DatabaseTypeOrmIsRepository(repository) || !repository.manager.dataSource.isInitialized) {
+			return;
+		}
+
+		const metadata: EntityMetadata = repository.metadata;
+		const checked: WeakSet<object> = RESPONSE_INCLUDES_CHECKED.get(metadata) ?? new WeakSet<object>();
+
+		if (checked.has(include)) {
+			return;
+		}
+
+		for (const [relationKey, includeValue] of Object.entries(include)) {
+			if (!this.isObject(includeValue)) {
+				continue;
+			}
+
+			const relation: ReturnType<EntityMetadata["findRelationWithPropertyPath"]> = metadata.findRelationWithPropertyPath(relationKey);
+
+			if (relation) {
+				this.assertNestedKeys(relation.inverseEntityMetadata, includeValue, owner, "response", relationKey);
+			} else if (metadata.findEmbeddedWithPropertyPath(relationKey)) {
+				this.assertNestedKeys(metadata, includeValue, owner, "response", relationKey, relationKey);
+			}
+		}
+
+		checked.add(include);
+		RESPONSE_INCLUDES_CHECKED.set(metadata, checked);
+	}
+
+	/**
+	 * Refuses response relations that would fail every request: nested include keys that are not relations or embedded properties of the related entity,
+	 * and, on a custom route, a reload of each response row through the GET function of a controller `service` that `@ApiService` disables.
 	 * @param {unknown} controller - Controller instance with its injected service.
 	 * @param {string} owner - Route description that prefixes the message.
+	 * @param {IApiControllerPropertiesRouteBaseRelationsResponse<E> | undefined} relationConfig - Response relation configuration of the route.
+	 * @param {boolean} isCustomRoute - Whether the route is an `@ApiRouteCustom` route, which reloads its response rows through the controller service.
 	 * @returns {void}
-	 * @throws {Error} When the GET function of the controller service is disabled with `functions.get.generation.isEnabled: false`.
+	 * @throws {Error} When a nested include key is not a relation or embedded property, or a custom route reloads through a disabled GET function.
+	 * @template E - The entity type
 	 */
-	public static assertResponseLoaded(controller: unknown, owner: string): void {
+	public static assertResponseLoaded<E extends IApiBaseEntity>(controller: unknown, owner: string, relationConfig: IApiControllerPropertiesRouteBaseRelationsResponse<E> | undefined, isCustomRoute: boolean): void {
 		const service: unknown = (controller as { service?: unknown } | null | undefined)?.service;
 
-		if (typeof service === "object" && service !== null && ApiControllerGeneratedDisabledFunction.isDisabled(service, EApiFunctionType.GET)) {
+		if (isCustomRoute && typeof service === "object" && service !== null && ApiControllerGeneratedDisabledFunction.isDisabled(service, EApiFunctionType.GET)) {
 			throw ErrorException(`${owner} relations.response.load.include reloads each response row with its relations through the GET function of the controller service (service "${service.constructor.name}"), but @ApiService disables that function with functions.get.generation.isEnabled: false. Enable the function, or leave relations.response.load.include out.`);
 		}
+
+		this.assertResponseKeys((service as { repository?: unknown } | null | undefined)?.repository, owner, relationConfig);
 	}
 
 	/**
@@ -166,21 +218,23 @@ export class ApiControllerRequestRelationsValidator {
 	}
 
 	/**
-	 * Registers the check of a custom route's response relations for application bootstrap: the route reloads each response row with its relations through the GET function of the controller `service`, which `@ApiService` must not disable.
-	 * A REQUEST-scoped controller gets no bootstrap hook from Nest, so for it the disabled function names itself on the first call.
+	 * Registers the checks of a route's response relations for application bootstrap: nested include keys must be relations or embedded properties of the related entity,
+	 * and a custom route, which reloads each response row with its relations through the GET function of the controller `service`, needs `@ApiService` to leave that function enabled.
+	 * A REQUEST-scoped controller gets no bootstrap hook from Nest, so for it the route runs the same checks on its first request, before its first query.
 	 * @param {object} prototype - Prototype of the controller class.
 	 * @param {string} owner - Route description that prefixes the message.
 	 * @param {IApiControllerPropertiesRouteBaseRelationsResponse<E> | undefined} relationConfig - Response relation configuration of the route.
+	 * @param {boolean} isCustomRoute - Whether the route is an `@ApiRouteCustom` route.
 	 * @returns {void}
 	 * @template E - The entity type
 	 */
-	public static registerResponse<E extends IApiBaseEntity>(prototype: object, owner: string, relationConfig: IApiControllerPropertiesRouteBaseRelationsResponse<E> | undefined): void {
+	public static registerResponse<E extends IApiBaseEntity>(prototype: object, owner: string, relationConfig: IApiControllerPropertiesRouteBaseRelationsResponse<E> | undefined, isCustomRoute: boolean): void {
 		if (!ApiControllerHasResponseRelationInclude(relationConfig?.load?.include)) {
 			return;
 		}
 
 		this.addBootstrapCheck(prototype, (controller: unknown): void => {
-			ApiControllerRequestRelationsValidator.assertResponseLoaded(controller, owner);
+			ApiControllerRequestRelationsValidator.assertResponseLoaded(controller, owner, relationConfig, isCustomRoute);
 		});
 	}
 
@@ -245,18 +299,19 @@ export class ApiControllerRequestRelationsValidator {
 	 * @param {EntityMetadata} metadata - Metadata of the entity the keys belong to.
 	 * @param {Record<string, unknown>} include - Nested include map.
 	 * @param {string} owner - Route description that prefixes the message.
+	 * @param {"request" | "response"} section - Relation section of the route the include belongs to, named in the message.
 	 * @param {string} path - Include path walked so far.
 	 * @param {string} [embeddedPrefix] - Property path of the embedded property being walked.
 	 * @returns {void}
 	 */
-	private static assertNestedKeys(metadata: EntityMetadata, include: Record<string, unknown>, owner: string, path: string, embeddedPrefix?: string): void {
+	private static assertNestedKeys(metadata: EntityMetadata, include: Record<string, unknown>, owner: string, section: "request" | "response", path: string, embeddedPrefix?: string): void {
 		for (const [key, value] of Object.entries(include)) {
 			const propertyPath: string = embeddedPrefix ? `${embeddedPrefix}.${key}` : key;
 			const relation: ReturnType<EntityMetadata["findRelationWithPropertyPath"]> = metadata.findRelationWithPropertyPath(propertyPath);
 			const isEmbedded: boolean = Boolean(metadata.findEmbeddedWithPropertyPath(propertyPath));
 
 			if (!relation && !isEmbedded) {
-				throw ErrorException(`${owner} relations.request key "${path}.${key}" is not a relation on ${metadata.name}`);
+				throw ErrorException(`${owner} relations.${section} key "${path}.${key}" is not a relation on ${metadata.name}. A nested include key names a relation or embedded property of ${metadata.name}, as TypeORM reads find relations: remove "${key}", and set "${path}" to true or {} to load it without nested relations.`);
 			}
 
 			if (!this.isObject(value)) {
@@ -264,9 +319,9 @@ export class ApiControllerRequestRelationsValidator {
 			}
 
 			if (isEmbedded) {
-				this.assertNestedKeys(metadata, value, owner, `${path}.${key}`, propertyPath);
+				this.assertNestedKeys(metadata, value, owner, section, `${path}.${key}`, propertyPath);
 			} else if (relation) {
-				this.assertNestedKeys(relation.inverseEntityMetadata, value, owner, `${path}.${key}`);
+				this.assertNestedKeys(relation.inverseEntityMetadata, value, owner, section, `${path}.${key}`);
 			}
 		}
 	}

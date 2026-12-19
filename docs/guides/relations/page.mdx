@@ -112,7 +112,7 @@ These fail when the controller or `@ApiRouteCustom` method is decorated:
 
 These fail at application bootstrap, because they need the injected services and the entity metadata TypeORM has built, and lazy relation types are resolved only then:
 
-- A nested include key that is not a relation or embedded property of the related entity, as TypeORM reads it: `Controller PostController route create relations.request key "author.bogus" is not a relation on UserEntity`.
+- A nested include key that is not a relation or embedded property of the related entity, as TypeORM reads it: `Controller PostController route create relations.request key "author.bogus" is not a relation on UserEntity. A nested include key names a relation or embedded property of UserEntity, as TypeORM reads find relations: remove "bogus", and set "author" to true or {} to load it without nested relations.`
 - An enabled include whose service is missing from the controller or is not an `ApiServiceBase`.
 
 `app.init()` and `app.listen()` reject with those messages. `SwaggerModule.createDocument` called before them does not run the bootstrap checks. Nest runs no bootstrap hook on a REQUEST-scoped controller, so for one of those the bootstrap checks surface at request time as `500`, with the cause in the server log. A lock on any other route stays a request-time check, because an outer transaction scope can provide the transaction: with no route transaction and no outer scope, the request fails with `Request relation locks require an active transaction`.
@@ -121,6 +121,26 @@ From 5.0.0, a configuration that breaks these rules fails startup. Before 5.0.0 
 
 - CREATE, UPDATE, PARTIAL_UPDATE, and custom routes with a body answered with `500`.
 - GET, GET_LIST, DELETE, and custom routes without a body ignored it. Fix or remove the block on those routes too.
+
+### Response Relation Startup Checks
+
+`relations.response.load.include` passes its keys to TypeORM as find relations, so the same rule holds below each top-level relation: every nested key, enabled or not, is a relation or embedded property of the related entity. A column is neither. The check runs at application bootstrap on every enabled generated route and every `@ApiRouteCustom`, beside the request bootstrap checks and with the same message shape:
+
+```text
+Controller PostController route get relations.response key "author.id" is not a relation on UserEntity. A nested include key names a relation or embedded property of UserEntity, as TypeORM reads find relations: remove "id", and set "author" to true or {} to load it without nested relations.
+```
+
+| Include                                 | Startup                                           |
+| --------------------------------------- | ------------------------------------------------- |
+| `{ author: true }`                      | starts                                            |
+| `{ author: {} }`                        | starts, and keeps the join                        |
+| `{ author: { profile: true } }`         | starts when `profile` is a relation of the author |
+| `{ author: { id: true } }`              | fails: `id` is a column                           |
+| `{ author: { profile: { id: true } } }` | fails: names `"author.profile.id"`                |
+
+The check reads the metadata TypeORM builds, so it waits for an initialized `DataSource`: a `DataSource` the application starts later, and a REQUEST-scoped controller, which gets no bootstrap hook, are checked on the first request of the route, before it reads or writes anything. That request answers `500` with the same message in the server log, and a CREATE or update writes nothing. `relations.response.load` has no `locks`.
+
+From 5.5.1 such a route fails startup. Before 5.5.1 it started, and then every request of the route answered `500` (`EntityPropertyNotFoundError`).
 
 ### Reference Projection Shapes
 
@@ -157,7 +177,7 @@ Every other relation is loaded as before, by a join or by the `relationLoadStrat
 | `null`, or any of composite `null` | `null`                                 | `null`                                                   |
 | Names no row (no foreign key)      | `null`                                 | `{ "id": "a1" }`                                         |
 
-From 5.5.0, a relation read from its join columns that names no row, which a table without a foreign key allows, is published as its reference `{ id }` instead of `null`. A client that read `null` as "the related row does not exist" must read the related row to know. Subscribers and transformers that run before the projection (function `onAfterGet`, `onAfterGetList` and `onAfterGetMany`, route `AFTER`, `response` transformers) now see the relation as the object of its referenced columns, such as `{ id }` or `{ code, region }`, not as a loaded row, so a subscriber that read another column of the related row must load it itself, or the route must leave the relation to a join: give the include an object instead of `true`, such as `{ author: {} }`. A nested key must name a relation of the related entity, so `{ author: { id: true } }` fails every request.
+From 5.5.0, a relation read from its join columns that names no row, which a table without a foreign key allows, is published as its reference `{ id }` instead of `null`. A client that read `null` as "the related row does not exist" must read the related row to know. Subscribers and transformers that run before the projection (function `onAfterGet`, `onAfterGetList` and `onAfterGetMany`, route `AFTER`, `response` transformers) now see the relation as the object of its referenced columns, such as `{ id }` or `{ code, region }`, not as a loaded row, so a subscriber that read another column of the related row must load it itself, or the route must leave the relation to a join: give the include an object instead of `true`, such as `{ author: {} }`. A nested key must name a relation of the related entity, so `{ author: { id: true } }` fails startup, see [Response Relation Startup Checks](#response-relation-startup-checks).
 
 ### Response Schema
 

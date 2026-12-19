@@ -238,10 +238,10 @@ describe("ApiControllerRequestRelationsValidator", () => {
 			ApiControllerGeneratedDisabledFunction.define(readless, EApiFunctionType.GET);
 			ApiControllerGeneratedDisabledFunction.define(readOnly, EApiFunctionType.CREATE);
 
-			expect(() => ApiControllerRequestRelationsValidator.assertResponseLoaded({ service: readless }, OWNER)).toThrow(RESPONSE_MESSAGE);
-			expect(() => ApiControllerRequestRelationsValidator.assertResponseLoaded({ service: readOnly }, OWNER)).not.toThrow();
-			expect(() => ApiControllerRequestRelationsValidator.assertResponseLoaded({}, OWNER)).not.toThrow();
-			expect(() => ApiControllerRequestRelationsValidator.assertResponseLoaded(undefined, OWNER)).not.toThrow();
+			expect(() => ApiControllerRequestRelationsValidator.assertResponseLoaded({ service: readless }, OWNER, undefined, true)).toThrow(RESPONSE_MESSAGE);
+			expect(() => ApiControllerRequestRelationsValidator.assertResponseLoaded({ service: readOnly }, OWNER, undefined, true)).not.toThrow();
+			expect(() => ApiControllerRequestRelationsValidator.assertResponseLoaded({}, OWNER, undefined, true)).not.toThrow();
+			expect(() => ApiControllerRequestRelationsValidator.assertResponseLoaded(undefined, OWNER, undefined, true)).not.toThrow();
 		});
 
 		it("runs the response check from the one bootstrap hook it shares with the request checks", async () => {
@@ -255,7 +255,7 @@ describe("ApiControllerRequestRelationsValidator", () => {
 				}
 			}
 
-			ApiControllerRequestRelationsValidator.registerResponse(Controller.prototype, OWNER, { load: { include: { owner: true } } } as never);
+			ApiControllerRequestRelationsValidator.registerResponse(Controller.prototype, OWNER, { load: { include: { owner: true } } } as never, true);
 			const hook: unknown = Controller.prototype.onApplicationBootstrap;
 			ApiControllerRequestRelationsValidator.register(Controller.prototype, ValidatorItemEntity as never, OWNER, config({ include: { owner: false } }));
 
@@ -273,12 +273,86 @@ describe("ApiControllerRequestRelationsValidator", () => {
 			expect(calls).toEqual(["controller"]);
 		});
 
+		it("leaves the GET function of the controller service to the generated route checks on a generated route", () => {
+			const readless: ValidatorOwnerService = new ValidatorOwnerService(undefined);
+
+			ApiControllerGeneratedDisabledFunction.define(readless, EApiFunctionType.GET);
+
+			expect(() => ApiControllerRequestRelationsValidator.assertResponseLoaded({ service: readless }, OWNER, { load: { include: { owner: true } } } as never, false)).not.toThrow();
+		});
+
 		it.each([undefined, { load: { include: {} } }, { load: {} }])("adds no hook without a response include: %j", (relationConfig: unknown) => {
 			class Controller {}
 
-			ApiControllerRequestRelationsValidator.registerResponse(Controller.prototype, OWNER, relationConfig as never);
+			ApiControllerRequestRelationsValidator.registerResponse(Controller.prototype, OWNER, relationConfig as never, true);
 
 			expect("onApplicationBootstrap" in Controller.prototype).toBe(false);
+		});
+	});
+	describe("assertResponseKeys", () => {
+		let dataSource: DataSource;
+		let itemService: ValidatorOwnerService;
+		let ownerService: ValidatorOwnerService;
+
+		beforeAll(async () => {
+			dataSource = new DataSource({ database: ":memory:", entities: [ValidatorItemEntity, ValidatorOwnerEntity, ValidatorProfileEntity], synchronize: true, type: "better-sqlite3" });
+			await dataSource.initialize();
+			itemService = new ValidatorOwnerService(dataSource.getRepository(ValidatorItemEntity) as never);
+			ownerService = new ValidatorOwnerService(dataSource.getRepository(ValidatorOwnerEntity));
+		});
+
+		afterAll(async () => {
+			await dataSource.destroy();
+		});
+
+		const response = (include: Record<string, unknown>): never => ({ load: { include }, reference: SCALAR_REFERENCE }) as never;
+
+		it("accepts top-level relations set to true, false or {}, nested relations and embedded relations", () => {
+			for (const include of [{ owner: true }, { owner: false }, { owner: {} }, { owner: { profile: true } }, { owner: { embedded: { profile: {} }, profile: false } }]) {
+				expect(() => ApiControllerRequestRelationsValidator.assertResponseKeys(itemService.repository, OWNER, response(include))).not.toThrow();
+			}
+
+			expect(() => ApiControllerRequestRelationsValidator.assertResponseKeys(ownerService.repository, OWNER, response({ embedded: { profile: true } }))).not.toThrow();
+		});
+
+		it("rejects a nested key that is a column, not a relation, with the request check's message", () => {
+			expect(() => ApiControllerRequestRelationsValidator.assertResponseKeys(itemService.repository, OWNER, response({ owner: { id: true } }))).toThrow(`Route relations.response key "owner.id" is not a relation on ${ValidatorOwnerEntity.name}. A nested include key names a relation or embedded property of ${ValidatorOwnerEntity.name}, as TypeORM reads find relations: remove "id", and set "owner" to true or {} to load it without nested relations.`);
+			expect(() => ApiControllerRequestRelationsValidator.assertResponseKeys(itemService.repository, OWNER, response({ owner: { bogus: false } }))).toThrow('Route relations.response key "owner.bogus" is not a relation');
+		});
+
+		it("walks nested relations and embedded properties, top-level embedded properties included", () => {
+			expect(() => ApiControllerRequestRelationsValidator.assertResponseKeys(itemService.repository, OWNER, response({ owner: { profile: { id: true } } }))).toThrow(`Route relations.response key "owner.profile.id" is not a relation on ${ValidatorProfileEntity.name}`);
+			expect(() => ApiControllerRequestRelationsValidator.assertResponseKeys(itemService.repository, OWNER, response({ owner: { embedded: { note: true } } }))).toThrow('Route relations.response key "owner.embedded.note" is not a relation');
+			expect(() => ApiControllerRequestRelationsValidator.assertResponseKeys(ownerService.repository, OWNER, response({ embedded: { note: true } }))).toThrow(`Route relations.response key "embedded.note" is not a relation on ${ValidatorOwnerEntity.name}`);
+		});
+
+		it("walks again for another include and stays quiet for one it already walked", () => {
+			const include: Record<string, unknown> = { owner: { profile: true } };
+
+			ApiControllerRequestRelationsValidator.assertResponseKeys(itemService.repository, OWNER, response(include));
+			expect(() => ApiControllerRequestRelationsValidator.assertResponseKeys(itemService.repository, OWNER, response(include))).not.toThrow();
+			expect(() => ApiControllerRequestRelationsValidator.assertResponseKeys(itemService.repository, OWNER, response({ owner: { id: true } }))).toThrow('"owner.id"');
+		});
+
+		it("leaves the walk to the first request without a repository or before its data source starts", () => {
+			const pending: DataSource = new DataSource({ database: ":memory:", entities: [ValidatorItemEntity, ValidatorOwnerEntity, ValidatorProfileEntity], type: "better-sqlite3" });
+
+			expect(() => ApiControllerRequestRelationsValidator.assertResponseKeys(undefined, OWNER, response({ owner: { id: true } }))).not.toThrow();
+			expect(() => ApiControllerRequestRelationsValidator.assertResponseKeys(pending.getRepository(ValidatorItemEntity), OWNER, response({ owner: { id: true } }))).not.toThrow();
+		});
+
+		it("rejects from the bootstrap hook registerResponse adds, on generated and custom routes", async () => {
+			for (const isCustomRoute of [false, true]) {
+				class Controller {
+					public service?: ValidatorOwnerService;
+				}
+
+				ApiControllerRequestRelationsValidator.registerResponse(Controller.prototype, OWNER, response({ owner: { id: true } }), isCustomRoute);
+
+				const controller: Controller = new Controller();
+				controller.service = itemService;
+				await expect((controller as unknown as { onApplicationBootstrap: () => Promise<void> }).onApplicationBootstrap()).rejects.toThrow('Route relations.response key "owner.id" is not a relation');
+			}
 		});
 	});
 });

@@ -169,6 +169,7 @@ export class ApiControllerFactory<E extends IApiBaseEntity, M extends EApiContro
 			let queryPlan: IApiControllerGetListQueryPlan | undefined;
 
 			ApiControllerRequestRelationsValidator.register<E>(this.targetPrototype, this.properties.entity, `Controller ${this.target.name} route ${method}`, routeConfig.relations?.request, routeConfig.transaction?.mode, method);
+			ApiControllerRequestRelationsValidator.registerResponse<E>(this.targetPrototype, `Controller ${this.target.name} route ${method}`, routeConfig.relations?.response, false);
 
 			this.pathPlan ??= ApiControllerPathPlanCompiler.compile(this.target, this.properties.path, this.ENTITY, this.properties, method);
 			const pathPlan: IApiControllerPathPlan = this.pathPlan;
