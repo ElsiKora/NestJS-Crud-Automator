@@ -144,10 +144,14 @@ From 5.5.1 such a route fails startup. Before 5.5.1 it started, and then every r
 
 ### Reference Projection Shapes
 
+A response reference is the target's primary key. A target keyed by the single column `id` is sent as `{ id }`. A target with any other primary key, such as a ledger keyed by `(id, createdAt)`, is sent with every primary key column, `{ "id": "l1", "createdAt": "2026-12-18T10:00:00.123Z" }`. This holds for eager relations and for `include`, to-one and each element of a to-many. `reference.key` left out or set to `id` means the primary key. Any other `reference.key` must name a unique column of each included target, its single-column primary key or a column with a single-column unique constraint or index, and is sent alone.
+
+On a single table inheritance root, a relation that only a `@ChildEntity` declares is sent by the primary key of that child's target, row by row, as the child's response schema describes it. A reference to a target with a primary key column inside an embedded entity, such as `key.at`, is not supported: the application fails at startup, naming the controller, the route, the relation and the column.
+
 Automator supports two destructive relation reference projections:
 
-- `SCALAR` replaces a loaded relation with the configured key value;
-- `OBJECT` replaces it with an object containing the configured key.
+- `SCALAR` replaces a loaded relation with the value of its reference, which must be one column;
+- `OBJECT` replaces it with an object holding the columns of its reference.
 
 To-many relations (`OneToMany`, `ManyToMany`) are projected element by element, so the array stays an array:
 
@@ -166,7 +170,7 @@ A to-one relation that a route publishes only as its reference often needs no jo
 
 - it is a top-level `include` entry set to `true`;
 - it is a `@ManyToOne`, or a `@OneToOne` with `@JoinColumn` on this side;
-- the reference key, `id` by default, is a column its join columns reference, such as `id` for `authorId → id`, or `code` for a composite `(pairCode → code, pairRegion → region)`;
+- every column of the reference is a column its join columns reference, such as `id` for `authorId → id`, or `code` and `region` for a composite `(pairCode → code, pairRegion → region)`;
 - it is not `eager`, its target has no `@DeleteDateColumn`, and its target is not part of a single-table hierarchy (`@TableInheritance` or `@ChildEntity`), so the reference stays whatever the join reads for a row of another subtype.
 
 Every other relation is loaded as before, by a join or by the `relationLoadStrategy`. GET, GET_LIST on PAGE and CURSOR, the reads that answer generated `POST`, `PUT` and `PATCH`, and custom routes that load `relations.response` follow the same rule.
@@ -183,18 +187,19 @@ From 5.5.0, a relation read from its join columns that names no row, which a tab
 
 The generated response DTO of a route describes each relation exactly as that route sends it, and Swagger is generated from the same DTO, so the schema matches the wire for every reference shape and key, to-one and to-many:
 
-| Relation on the route                                    | Swagger                                                                                        |
-| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| In `include`, `OBJECT` on `id`                           | `{ id }` with the type of `id` on the related entity, or an array of it                        |
-| In `include`, `OBJECT` on another key                    | an object with only that key, described as on the related entity, or an array of it            |
-| In `include`, `SCALAR` on `id`                           | the value of `id`, described as on the related entity, or an array of them                     |
-| In `include`, `SCALAR` on another key                    | the value of that key, described as on the related entity, or an array of them                 |
-| Not in `include`, eager or lazy                          | the relation DTO, `{ id }`, or an array of it                                                  |
-| Not in `include`, eager, on a target with no `id` column | an object with every primary key column, described as on the related entity, or an array of it |
+| Relation on the route                                           | Swagger                                                                                        |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| In `include`, `OBJECT` on `id`, target keyed by `id`            | `{ id }` with the type of `id` on the related entity, or an array of it                        |
+| In `include`, `OBJECT` on `id`, target with another primary key | an object with every primary key column, described as on the related entity, or an array of it |
+| In `include`, `OBJECT` on another unique key                    | an object with only that key, described as on the related entity, or an array of it            |
+| In `include`, `SCALAR` on `id`, target keyed by `id`            | the value of `id`, described as on the related entity, or an array of them                     |
+| In `include`, `SCALAR` on another unique key                    | the value of that key, described as on the related entity, or an array of them                 |
+| Not in `include`, eager or lazy, target keyed by `id`           | the relation DTO, `{ id }`, or an array of it                                                  |
+| Not in `include`, eager, target with another primary key        | an object with every primary key column, described as on the related entity, or an array of it |
 
-This applies whatever describes the relation property, `RELATION` or `OBJECT` with a `dataType`, because the projection replaces any included relation with its reference. The reference key, `id` included, must be described with `@ApiPropertyDescribe` on the related entity as a non-nullable scalar, since the reference identifies the related row. A target whose `id` is an integer or text publishes that type, not a UUID. `id` on a target with a composite primary key does not identify a row, so set `reference.key` to a described, unique scalar. To-many arrays have `minItems: 0` and no `maxItems`.
+This applies whatever describes the relation property, `RELATION` or `OBJECT` with a `dataType`, because the projection replaces any included relation with its reference. Each column of the reference, `id` included, must be described with `@ApiPropertyDescribe` on the related entity as a non-nullable scalar, since the reference identifies the related row. A target whose `id` is an integer or text publishes that type, not a UUID. To-many arrays have `minItems: 0` and no `maxItems`.
 
-The application fails at startup, with an error that names the relation, the key, the controller and the route, when the key breaks this rule. It also fails at startup when a route has `load` without `reference`, or when a TypeORM `lazy: true` relation is in `include`, because a lazy relation would reach the wire as `{}`.
+The application fails at startup, with an error that names the relation, the key, the controller and the route, when the key breaks this rule. It also fails when `reference.key` names a column that is not unique on an included target, such as `createdAt` of a ledger keyed by `(id, createdAt)`: remove `reference.key`, so the reference sends the primary key, or name a unique column. `SCALAR` on a target whose primary key has several columns fails the same way: set the shape to `OBJECT`, which sends every primary key column, or set `reference.key` to a unique column. It also fails at startup when a route has `load` without `reference`, or when a TypeORM `lazy: true` relation is in `include`, because a lazy relation would reach the wire as `{}`.
 
 A relation property is required when the route always sends it: it is in `include` with a truthy value, or it is eager. Every other relation is optional, because a route that does not load it leaves the key out. This rule replaces an explicit `isRequired` in the `@ApiPropertyDescribe` properties of a relation. A to-one relation is nullable when TypeORM can return `null` for it: the inverse side of a one-to-one relation always; a target with a `@DeleteDateColumn` always, even on a `nullable: false` relation, because a soft-deleted target is left out of the join; otherwise the owner side unless the relation is `nullable: false` or every join column is a non-null or primary column. A to-many relation is never `null`; an empty set is `[]`.
 
@@ -325,7 +330,7 @@ The library uses these injected services to hydrate request relation references.
 
 ### Eager Loading
 
-Relations marked as eager are always loaded. A route that does not include an eager relation sends it through the relation DTO, `{ "id": "..." }` or `null`, and the response schema marks it required. When the target has no `id` column, such as one keyed by a composite `(region, code)` or by `code` alone, that DTO holds every primary key column instead, `{ "region": "eu", "code": "one" }`, each required and described as on the target. Each of those columns must be described with `@ApiPropertyDescribe` on the target as a non-nullable scalar, or the application fails at startup with an error that names the column, the relation and the route:
+Relations marked as eager are always loaded. A route that does not include an eager relation sends it through the relation DTO, `{ "id": "..." }` or `null`, and the response schema marks it required. When the primary key of the target is not the single column `id`, such as one keyed by a composite `(region, code)`, by `(id, createdAt)` or by `code` alone, that DTO holds every primary key column instead, `{ "region": "eu", "code": "one" }`, each required and described as on the target. Each of those columns must be described with `@ApiPropertyDescribe` on the target as a non-nullable scalar, or the application fails at startup with an error that names the column, the relation and the route:
 
 ```typescript
 @ManyToOne(() => UserEntity, { eager: true })
@@ -570,7 +575,7 @@ export class PostEntity {
 
 ## Reference Shapes and Keys
 
-Request relation loading supports scalar references and object references. Configure `reference.key` when consumers identify related records by a key other than `id`:
+Request relation loading supports scalar references and object references. Configure `reference.key` when consumers identify related records by a key other than `id`. In a response, that key must be a unique column of the target, here `code` with `@Column({ unique: true })`:
 
 ```typescript
 routes: {
@@ -596,6 +601,8 @@ routes: {
 ```
 
 With that configuration, `{ author: { code: "author-001" } }` is validated and hydrated before the service call, and the response returns `{ "author": "author-001" }`. If the request uses `SCALAR`, sending an object reference fails fast with a bad request.
+
+A request reference names one key column. Request references to a target whose primary key has several columns, such as a ledger keyed by `(id, createdAt)`, are not supported: the rule that a reference is the whole primary key applies to responses only.
 
 The generated request DTO of a `RELATION` is a single UUID property. With a global `ValidationPipe` that example request is rejected with `400` before hydration, because `{ author: { code: "author-001" } }` is not a UUID. Under a global pipe, send `{ author: "<uuid>" }` with a `SCALAR` request reference on `id`, or declare a manual body DTO that accepts the object reference.
 
@@ -820,6 +827,22 @@ The same holds for every other relation the update does not name: an eager `Many
 
 ## Migration Notes
 
+### 5.5.1
+
+From 5.5.1, a response reference is the target's primary key (see [Reference Projection Shapes](#reference-projection-shapes)):
+
+| Relation                                                                                                                                   | Before                                                                                      | From 5.5.1                                                                                    |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Eager, to a target keyed by `(id, createdAt)` or another primary key that is not `id`, also when `id` is a unique column                   | `{ id }` on the wire and in Swagger                                                         | every primary key column, such as `{ id, createdAt }` or `{ regionCode, siteCode }`, required |
+| `include` with `reference.key` left out or `"id"`, OBJECT or SCALAR, to a target keyed by one column other than `id`, such as `code`       | `{ id }` or the `id` value when the target had a unique `id` column; startup failed without | `{ code }` or the `code` value                                                                |
+| `include` with `reference.key` left out or `"id"`, OBJECT, to a target keyed by several columns, such as `(id, createdAt)`                 | `{ id }` when `id` was a unique column; startup failed otherwise                            | `{ id, createdAt }`, every primary key column required                                        |
+| `include` with `reference.key` left out or `"id"`, SCALAR, to a target keyed by several columns                                            | startup failed, or the `id` value when `id` was a unique column                             | startup fails: use OBJECT, or name a unique column in `reference.key`                         |
+| `include` with a `reference.key` that is not unique on the target, such as `createdAt`                                                     | the application started and sent that column                                                | startup fails, naming the controller, the route, the relation and the key                     |
+| `include` or eager, to a target with a primary key column inside an embedded entity, such as `key.at`                                      | `{ id }`, which does not identify the row                                                   | startup fails, naming the controller, the route, the relation and the column: not supported   |
+| `include` of a relation only a `@ChildEntity` of a single table inheritance root declares, to a target whose primary key is not `id` alone | `{ id }` on the wire, every primary key column in Swagger                                   | every primary key column on the wire, as in Swagger                                           |
+
+Regenerate clients from the new OpenAPI document where a relation gains or changes reference keys. For a route that fails startup, remove `reference.key`, so the reference sends the primary key, or name a unique column of the target; use OBJECT for a target keyed by several columns; key a target with an embedded primary key column by columns of its own.
+
 ### 5.5.0
 
 From 5.5.0, an eager relation outside `include` whose target has no `id` column is sent and described by the target's primary key:
@@ -830,7 +853,7 @@ From 5.5.0, an eager relation outside `include` whose target has no `id` column 
 | Swagger                                                            | `{ id }`, required, a UUID | `{ region, code }`, both required, as on the target |
 | A primary key column of the target not described                   | the application started    | startup fails, naming the column and the relation   |
 
-Regenerate clients from the new OpenAPI document: a client that read `id` from such a relation read nothing, and now reads the key columns. Describe each primary key column of such a target, or make the relation not eager. A target with an `id` column, as its primary key, part of it or a unique column, keeps `{ id }`.
+Regenerate clients from the new OpenAPI document: a client that read `id` from such a relation read nothing, and now reads the key columns. Describe each primary key column of such a target, or make the relation not eager. In 5.5.0 a target with an `id` column, as its primary key, part of it or a unique column, kept `{ id }`; from 5.5.1 only a target keyed by `id` alone does, as the 5.5.1 notes above describe.
 
 ### 5.3.1
 

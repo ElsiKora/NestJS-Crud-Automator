@@ -52,7 +52,7 @@ function expectationOf(entry: IE2eJoinReferenceCase): IE2eJoinReferenceExpectati
 	}
 
 	if (entry.relation === "pair") {
-		return { dangling: wrap("gone-pair"), isJoined: false, live: wrap("live-pair"), table: "e2e_join_reference_pairs" };
+		return { dangling: { code: "gone-pair", region: "eu" }, isJoined: false, live: { code: "live-pair", region: "eu" }, table: "e2e_join_reference_pairs" };
 	}
 
 	if (entry.key === "code") {

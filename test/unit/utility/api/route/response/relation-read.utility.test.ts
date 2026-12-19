@@ -112,6 +112,10 @@ describe("ApiRouteResponseRelationRead", () => {
 		expect(ApiRouteResponseRelationRead(dataSource.getRepository(RelationReadUnitRowEntity), reference({ pair: true }, "code")).referenceRelations).toEqual(["pair"]);
 	});
 
+	it.each([undefined, "id"])("reads the reference of a composite primary key from join columns that reference every key column, for key %s", (key?: string) => {
+		expect(ApiRouteResponseRelationRead(dataSource.getRepository(RelationReadUnitRowEntity), reference({ pair: true }, key)).referenceRelations).toEqual(["pair"]);
+	});
+
 	it("keeps the join for a target in a single-table hierarchy, whose join leaves a row of another subtype out", () => {
 		const repository = dataSource.getRepository(RelationReadUnitRowEntity);
 

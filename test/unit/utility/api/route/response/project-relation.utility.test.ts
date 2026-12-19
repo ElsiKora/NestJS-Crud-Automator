@@ -2,7 +2,7 @@ import "reflect-metadata";
 
 import { EApiControllerRelationReferenceShape, EApiRouteType } from "@enum/decorator/api";
 import { ApiRouteProjectRelationResponse } from "@utility/api/route/response/project-relation.utility";
-import { Column, Entity, PrimaryColumn } from "typeorm";
+import { Column, Entity, ManyToMany, ManyToOne, PrimaryColumn, PrimaryGeneratedColumn, type Relation } from "typeorm";
 import { describe, expect, it } from "vitest";
 
 @Entity("project_relation_with_items")
@@ -14,6 +14,42 @@ class EntityWithItemsColumn {
 	public id!: string;
 }
 
+@Entity("project_relation_ledgers")
+class ProjectRelationLedgerEntity {
+	@PrimaryColumn({ type: "varchar" })
+	public id!: string;
+
+	@PrimaryColumn({ type: "varchar" })
+	public createdAt!: string;
+
+	@Column({ type: "varchar" })
+	public amount!: string;
+}
+
+@Entity("project_relation_accounts")
+class ProjectRelationAccountEntity {
+	@PrimaryGeneratedColumn("uuid")
+	public id!: string;
+
+	@Column({ type: "varchar" })
+	public name!: string;
+}
+
+@Entity("project_relation_entries")
+class ProjectRelationEntryEntity {
+	@ManyToOne(() => ProjectRelationAccountEntity)
+	public account!: Relation<ProjectRelationAccountEntity>;
+
+	@PrimaryGeneratedColumn("uuid")
+	public id!: string;
+
+	@ManyToOne(() => ProjectRelationLedgerEntity)
+	public ledger!: Relation<ProjectRelationLedgerEntity> | null;
+
+	@ManyToMany(() => ProjectRelationLedgerEntity)
+	public ledgers!: Array<ProjectRelationLedgerEntity>;
+}
+
 const buildConfig = (shape: EApiControllerRelationReferenceShape, key?: string): never =>
 	({
 		load: { include: { children: true, owner: true } },
@@ -21,6 +57,37 @@ const buildConfig = (shape: EApiControllerRelationReferenceShape, key?: string):
 	}) as never;
 
 describe("ApiRouteProjectRelationResponse", () => {
+	describe("the primary key reference", () => {
+		const config = (shape: EApiControllerRelationReferenceShape, key?: string): never => ({ load: { include: { account: true, ledger: true, ledgers: true } }, reference: { key, shape } }) as never;
+		const row = (): Record<string, unknown> => ({
+			account: { id: "a1", name: "Account" },
+			id: "e1",
+			ledger: { amount: "10", createdAt: "2026-12-18T00:00:00.000Z", id: "l1" },
+			ledgers: [{ amount: "20", createdAt: "2026-12-18T00:00:01.000Z", id: "l2" }, null],
+		});
+
+		it.each([undefined, "id"])("sends every primary key column of a composite target and { id } of a target keyed by id, for key %s", (key?: string) => {
+			expect(ApiRouteProjectRelationResponse(config(EApiControllerRelationReferenceShape.OBJECT, key), row(), EApiRouteType.GET, ProjectRelationEntryEntity)).toEqual({
+				account: { id: "a1" },
+				id: "e1",
+				ledger: { createdAt: "2026-12-18T00:00:00.000Z", id: "l1" },
+				ledgers: [{ createdAt: "2026-12-18T00:00:01.000Z", id: "l2" }, null],
+			});
+		});
+
+		it("keeps a null to-one relation null", () => {
+			expect(ApiRouteProjectRelationResponse(config(EApiControllerRelationReferenceShape.OBJECT), { ...row(), ledger: null }, EApiRouteType.GET, ProjectRelationEntryEntity)).toMatchObject({ ledger: null });
+		});
+
+		it("sends only the configured key other than id", () => {
+			expect(ApiRouteProjectRelationResponse(config(EApiControllerRelationReferenceShape.OBJECT, "createdAt"), { id: "e1", ledger: { amount: "10", createdAt: "t", id: "l1" } }, EApiRouteType.GET, ProjectRelationEntryEntity)).toEqual({ id: "e1", ledger: { createdAt: "t" } });
+		});
+
+		it("sends id without the route entity", () => {
+			expect(ApiRouteProjectRelationResponse(config(EApiControllerRelationReferenceShape.OBJECT), { id: "e1", ledger: { createdAt: "t", id: "l1" } })).toEqual({ id: "e1", ledger: { id: "l1" } });
+		});
+	});
+
 	describe("to-many relations", () => {
 		it("projects every array element into an object reference", () => {
 			const response = {

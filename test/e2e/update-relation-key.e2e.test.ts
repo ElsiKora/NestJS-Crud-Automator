@@ -655,6 +655,11 @@ describe.each<{ database: TDatabase; databaseName: string }>([
 			expect(response.json()).toMatchObject({ owner: { id: OWNER_B }, ownerId: OWNER_B, reviewer: { id: REVIEWER_A }, reviewerId: REVIEWER_A });
 		});
 
+		it("sends the eager site, keyed by (regionCode, siteCode) with a unique id column, as its primary key on GET and after a write", async () => {
+			expect((await fastify.inject({ method: "GET", url: `/${ITEMS}/${ITEM}` })).json()).toMatchObject({ regionCode: "r1", site: { regionCode: "r1", siteCode: "s1" }, siteCode: "s1" });
+			expect((await send("PATCH", ITEMS, { regionCode: "r2", siteCode: "s2" })).json().site).toEqual({ regionCode: "r2", siteCode: "s2" });
+		});
+
 		it("answers with the relation a route includes", async () => {
 			const response = await send("PATCH", "update-relation-key/included-items", { categoryId: CATEGORY_B, ownerId: OWNER_B });
 

@@ -20,7 +20,8 @@ export const E2E_JOIN_REFERENCE_CASES: ReadonlyArray<IE2eJoinReferenceCase> = [
 	{ key: "id", path: "join-reference-target-id", relation: "target", shape: EApiControllerRelationReferenceShape.OBJECT },
 	{ key: "id", path: "join-reference-target-id-scalar", relation: "target", shape: EApiControllerRelationReferenceShape.SCALAR },
 	{ key: "code", path: "join-reference-target-code", relation: "target", shape: EApiControllerRelationReferenceShape.OBJECT },
-	{ key: "code", path: "join-reference-pair-code", relation: "pair", shape: EApiControllerRelationReferenceShape.OBJECT },
+	// The pair is keyed by (code, region), so its reference is both columns, read from both join columns.
+	{ key: "id", path: "join-reference-pair-key", relation: "pair", shape: EApiControllerRelationReferenceShape.OBJECT },
 	{ key: "id", path: "join-reference-image-id", relation: "image", shape: EApiControllerRelationReferenceShape.OBJECT },
 ];
 

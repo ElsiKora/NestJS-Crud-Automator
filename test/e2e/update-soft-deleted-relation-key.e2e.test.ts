@@ -782,7 +782,7 @@ describe.each<{ database: TDatabase; databaseName: string }>([
 		it("answers with the relation null and the stored key, as GET does", async () => {
 			const response = await send("PATCH", ITEMS, { label: "changed" });
 
-			expect(response.json()).toMatchObject({ owner: { id: TARGET_A }, ownerId: TARGET_A, profile: null, profileId: PROFILE_GONE, reviewer: null, reviewerId: TARGET_GONE, site: { id: "1" }, sponsor: null, zone: null });
+			expect(response.json()).toMatchObject({ owner: { id: TARGET_A }, ownerId: TARGET_A, profile: null, profileId: PROFILE_GONE, reviewer: null, reviewerId: TARGET_GONE, site: { regionCode: "r1", siteCode: "s1" }, sponsor: null, zone: null });
 			expect((await fastify.inject({ method: "GET", url: `/${ITEMS}/${ITEM}` })).json()).toEqual(response.json());
 		});
 
@@ -792,7 +792,7 @@ describe.each<{ database: TDatabase; databaseName: string }>([
 			const pickRelations = (body: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(["ghost", "owner", "profile", "reviewer", "site", "sponsor", "zone"].map((key: string): [string, unknown] => [key, body[key]]));
 
 			expect(pickRelations(response.json())).toEqual(pickRelations(before));
-			expect(pickRelations(before)).toEqual({ ghost: null, owner: { id: TARGET_A }, profile: null, reviewer: null, site: { id: "1" }, sponsor: null, zone: null });
+			expect(pickRelations(before)).toEqual({ ghost: null, owner: { id: TARGET_A }, profile: null, reviewer: null, site: { regionCode: "r1", siteCode: "s1" }, sponsor: null, zone: null });
 		});
 
 		it("answers with a required relation null and its stored key, as GET does", async () => {

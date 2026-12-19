@@ -5,18 +5,20 @@ import type { Type } from "@nestjs/common";
 
 import { EApiControllerRelationReferenceShape } from "@enum/decorator/api";
 import { ApiRouteResponseIsListEnvelope } from "@utility/api/route/response/is-list-envelope.utility";
+import { ApiRouteResponseRelationReferenceKeys } from "@utility/api/route/response/reference-keys.utility";
 import { EnumIsValue } from "@utility/enum/is-value.utility";
 import { ErrorException } from "@utility/error/exception.utility";
 
 /**
  * Projects loaded relation objects into the configured response reference shape.
+ * A reference is the target's primary key: `{ id }` for a target keyed by `id` alone, every primary key column for any other target, or the one column `reference.key` names when it is not `id`.
  * To-many relations are projected element by element, so the array itself is preserved.
  * @template E - Entity type that owns the relation configuration.
  * @template R - Response value type.
  * @param {IApiControllerPropertiesRouteBaseRelationsResponse<E> | undefined} relationConfig - Response relation projection configuration.
  * @param {R} response - Response value to project.
  * @param {EApiRouteType} [routeType] - Declared type of the route producing the response.
- * @param {Type<unknown>} [entity] - Entity of the route producing the response.
+ * @param {Type<unknown>} [entity] - Entity of the route producing the response, whose relation targets, or those of the child entity a row belongs to, give the primary key; without it, a reference publishes the configured key, `id` by default.
  * @returns {R} Response value with projected relation references.
  */
 export function ApiRouteProjectRelationResponse<E extends IApiBaseEntity, R>(relationConfig: IApiControllerPropertiesRouteBaseRelationsResponse<E> | undefined, response: R, routeType?: EApiRouteType, entity?: Type<unknown>): R {
@@ -27,7 +29,6 @@ export function ApiRouteProjectRelationResponse<E extends IApiBaseEntity, R>(rel
 	validateResponseReferenceConfig(relationConfig.reference);
 
 	const relationNames: Array<string> = Object.keys(relationConfig.load.include);
-	const referenceKey: string = relationConfig.reference.key ?? "id";
 	const responses: Array<Record<string, unknown>> = [];
 
 	if (Array.isArray(response)) {
@@ -62,7 +63,10 @@ export function ApiRouteProjectRelationResponse<E extends IApiBaseEntity, R>(rel
 				continue;
 			}
 
-			projectedResponse[relationName] = Array.isArray(relationValue) ? relationValue.map((relationItem: unknown): unknown => projectRelationReference(relationConfig.reference, referenceKey, relationItem)) : projectRelationReference(relationConfig.reference, referenceKey, relationValue);
+			// Each row names the entity that owns the relation, which differs between the child entities of a table inheritance root.
+			const referenceKeys: ReadonlyArray<string> = ApiRouteResponseRelationReferenceKeys(entity, relationName, relationConfig.reference.key, projectedResponse);
+
+			projectedResponse[relationName] = Array.isArray(relationValue) ? relationValue.map((relationItem: unknown): unknown => projectRelationReference(relationConfig.reference, referenceKeys, relationItem)) : projectRelationReference(relationConfig.reference, referenceKeys, relationValue);
 		}
 	}
 
@@ -72,18 +76,22 @@ export function ApiRouteProjectRelationResponse<E extends IApiBaseEntity, R>(rel
 /**
  * Projects one loaded relation object into the configured reference shape.
  * @param {IApiControllerPropertiesRouteBaseRelationsResponse<IApiBaseEntity>["reference"]} referenceConfig - Response relation reference config.
- * @param {string} referenceKey - Relation key exposed by the reference.
+ * @param {ReadonlyArray<string>} referenceKeys - Properties the reference publishes; SCALAR publishes the first, since startup refuses SCALAR on a reference of several.
  * @param {unknown} relationValue - Loaded relation object, or a value that is returned unchanged.
  * @returns {unknown} Projected relation reference.
  */
-function projectRelationReference(referenceConfig: IApiControllerPropertiesRouteBaseRelationsResponse<IApiBaseEntity>["reference"], referenceKey: string, relationValue: unknown): unknown {
+function projectRelationReference(referenceConfig: IApiControllerPropertiesRouteBaseRelationsResponse<IApiBaseEntity>["reference"], referenceKeys: ReadonlyArray<string>, relationValue: unknown): unknown {
 	if (relationValue === null || relationValue === undefined || typeof relationValue !== "object") {
 		return relationValue;
 	}
 
-	const referenceValue: unknown = (relationValue as Record<string, unknown>)[referenceKey];
+	const relationRecord: Record<string, unknown> = relationValue as Record<string, unknown>;
 
-	return referenceConfig.shape === EApiControllerRelationReferenceShape.SCALAR ? referenceValue : { [referenceKey]: referenceValue };
+	if (referenceConfig.shape === EApiControllerRelationReferenceShape.SCALAR) {
+		return relationRecord[referenceKeys[0] ?? "id"];
+	}
+
+	return Object.fromEntries(referenceKeys.map((referenceKey: string): [string, unknown] => [referenceKey, relationRecord[referenceKey]]));
 }
 
 /**

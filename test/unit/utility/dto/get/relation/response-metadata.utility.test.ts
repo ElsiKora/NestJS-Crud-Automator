@@ -10,7 +10,7 @@ import { EApiControllerRelationReferenceShape, EApiDtoType, EApiPropertyDescribe
 import { DtoGenerate } from "@utility/dto/generate/core.utility";
 import { GenerateEntityInformation } from "@utility/generate-entity-information.utility";
 import { plainToInstance } from "class-transformer";
-import { Column, DeleteDateColumn, Entity, JoinColumn, JoinTable, ManyToMany, ManyToOne, OneToOne, PrimaryColumn, PrimaryGeneratedColumn, type Relation } from "typeorm";
+import { Column, DeleteDateColumn, Entity, Index, JoinColumn, JoinTable, ManyToMany, ManyToOne, OneToOne, PrimaryColumn, PrimaryGeneratedColumn, type Relation, Unique } from "typeorm";
 import { describe, expect, it } from "vitest";
 
 const CODE_DESCRIBE = {
@@ -29,7 +29,7 @@ class RelationReferenceUnitAuthorEntity {
 	@ApiPropertyDescribe({ description: "id", type: EApiPropertyDescribeType.UUID })
 	public id!: string;
 
-	@Column({ type: "varchar" })
+	@Column({ type: "varchar", unique: true })
 	@ApiPropertyDescribe(CODE_DESCRIBE)
 	public code!: string;
 
@@ -52,6 +52,7 @@ class RelationReferenceUnitTagEntity {
 	public id!: string;
 
 	@Column({ type: "varchar" })
+	@Index({ unique: true })
 	@ApiPropertyDescribe(CODE_DESCRIBE)
 	public code!: string;
 }
@@ -176,6 +177,23 @@ class RelationReferenceUnitCompositeTargetEntity {
 	public code!: string;
 }
 
+// A ledger keyed by (id, region) whose code is unique on its own through a class-level constraint.
+@Entity("relation_reference_unit_unique_code_targets")
+@Unique(["code"])
+class RelationReferenceUnitUniqueCodeTargetEntity {
+	@PrimaryColumn({ type: "varchar" })
+	@ApiPropertyDescribe({ description: "id", type: EApiPropertyDescribeType.UUID })
+	public id!: string;
+
+	@PrimaryColumn({ type: "varchar" })
+	@ApiPropertyDescribe({ ...CODE_DESCRIBE, description: "region" })
+	public region!: string;
+
+	@Column({ type: "varchar" })
+	@ApiPropertyDescribe(CODE_DESCRIBE)
+	public code!: string;
+}
+
 @Entity("relation_reference_unit_soft_targets")
 class RelationReferenceUnitSoftTargetEntity {
 	@PrimaryGeneratedColumn("uuid")
@@ -230,6 +248,10 @@ class RelationReferenceUnitKindsEntity {
 
 	@Column({ nullable: true, type: "varchar" })
 	public compositeId?: null | string;
+
+	@ManyToOne(() => RelationReferenceUnitUniqueCodeTargetEntity)
+	@ApiPropertyDescribe({ description: "unique code target", type: EApiPropertyDescribeType.RELATION })
+	public uniqueCodeTarget?: null | RelationReferenceUnitUniqueCodeTargetEntity;
 
 	@Column({ type: "varchar" })
 	public compositeCode!: string;
@@ -313,6 +335,63 @@ class RelationReferenceUnitEagerUndescribedEntity {
 	@ManyToOne(() => RelationReferenceUnitEagerUndescribedTargetEntity, { eager: true, nullable: false })
 	@ApiPropertyDescribe({ description: "target", type: EApiPropertyDescribeType.RELATION })
 	public target!: RelationReferenceUnitEagerUndescribedTargetEntity;
+}
+
+class RelationReferenceUnitEmbeddedKey {
+	@PrimaryColumn({ type: "varchar" })
+	@ApiPropertyDescribe(CODE_DESCRIBE)
+	public at!: string;
+}
+
+class RelationReferenceUnitEmbeddedOuterKey {
+	@Column(() => RelationReferenceUnitEmbeddedKey)
+	public inner!: RelationReferenceUnitEmbeddedKey;
+}
+
+@Entity("relation_reference_unit_embedded_targets")
+class RelationReferenceUnitEmbeddedTargetEntity {
+	@PrimaryColumn({ type: "varchar" })
+	@ApiPropertyDescribe({ ...CODE_DESCRIBE, description: "id" })
+	public id!: string;
+
+	@Column(() => RelationReferenceUnitEmbeddedKey)
+	public key!: RelationReferenceUnitEmbeddedKey;
+}
+
+@Entity("relation_reference_unit_nested_embedded_targets")
+class RelationReferenceUnitNestedEmbeddedTargetEntity {
+	@PrimaryColumn({ type: "varchar" })
+	@ApiPropertyDescribe({ ...CODE_DESCRIBE, description: "id" })
+	public id!: string;
+
+	@Column(() => RelationReferenceUnitEmbeddedOuterKey)
+	public outer!: RelationReferenceUnitEmbeddedOuterKey;
+}
+
+@Entity("relation_reference_unit_embedded_owners")
+class RelationReferenceUnitEmbeddedOwnerEntity {
+	@PrimaryGeneratedColumn("uuid")
+	@ApiPropertyDescribe({ description: "id", type: EApiPropertyDescribeType.UUID })
+	public id!: string;
+
+	@ManyToOne(() => RelationReferenceUnitEmbeddedTargetEntity, { nullable: false })
+	@ApiPropertyDescribe({ description: "target", type: EApiPropertyDescribeType.RELATION })
+	public target!: RelationReferenceUnitEmbeddedTargetEntity;
+
+	@ManyToOne(() => RelationReferenceUnitNestedEmbeddedTargetEntity, { nullable: false })
+	@ApiPropertyDescribe({ description: "nested target", type: EApiPropertyDescribeType.RELATION })
+	public nestedTarget!: RelationReferenceUnitNestedEmbeddedTargetEntity;
+}
+
+@Entity("relation_reference_unit_embedded_eager_owners")
+class RelationReferenceUnitEmbeddedEagerOwnerEntity {
+	@PrimaryGeneratedColumn("uuid")
+	@ApiPropertyDescribe({ description: "id", type: EApiPropertyDescribeType.UUID })
+	public id!: string;
+
+	@ManyToOne(() => RelationReferenceUnitEmbeddedTargetEntity, { eager: true, nullable: false })
+	@ApiPropertyDescribe({ description: "target", type: EApiPropertyDescribeType.RELATION })
+	public target!: RelationReferenceUnitEmbeddedTargetEntity;
 }
 
 interface ISwaggerProperty {
@@ -513,23 +592,51 @@ describe("DtoGetRelationResponseMetadata through DtoGenerate", () => {
 			expect(property(dto, "textTarget").format).not.toBe("uuid");
 		});
 
-		it.each([
-			["undescribedTarget", "must be described with @ApiPropertyDescribe on RelationReferenceUnitUndescribedTargetEntity"],
-			["noIdTarget", "must be described with @ApiPropertyDescribe on RelationReferenceUnitNoIdTargetEntity"],
-			["compositeTarget", "cannot identify a row of RelationReferenceUnitCompositeTargetEntity, because its primary key has 2 columns"],
-		])("refuses %s at startup, naming the controller and the route", (name: string, message: string) => {
+		it("refuses an undescribed id at startup, naming the controller and the route", () => {
 			for (const shape of [EApiControllerRelationReferenceShape.OBJECT, EApiControllerRelationReferenceShape.SCALAR]) {
-				const generateRefused = (): unknown => generateKinds({ [name]: true }, shape, undefined, `RelationReferenceUnitRefused${name}${shape}`);
+				const generateRefused = (): unknown => generateKinds({ undescribedTarget: true }, shape, undefined, `RelationReferenceUnitRefusedUndescribed${shape}`);
 
-				expect(generateRefused).toThrow(message);
-				expect(generateRefused).toThrow(`the get response DTO of controller prefix "RelationReferenceUnitRefused${name}${shape}"`);
+				expect(generateRefused).toThrow("must be described with @ApiPropertyDescribe on RelationReferenceUnitUndescribedTargetEntity");
+				expect(generateRefused).toThrow(`the get response DTO of controller prefix "RelationReferenceUnitRefusedUndescribed${shape}"`);
 			}
 		});
 
-		it("allows a described key other than id on a composite target", () => {
-			const dto: Type<unknown> = generateKinds({ compositeTarget: true }, EApiControllerRelationReferenceShape.SCALAR, "code", "RelationReferenceUnitCompositeCode");
+		it.each([undefined, "id"])("publishes the one primary key column of a target with no id column, for key %s", (key?: string) => {
+			const object: Type<unknown> = generateKinds({ noIdTarget: true }, EApiControllerRelationReferenceShape.OBJECT, key, `RelationReferenceUnitNoIdObject${String(key)}`);
+			const scalar: Type<unknown> = generateKinds({ noIdTarget: true }, EApiControllerRelationReferenceShape.SCALAR, key, `RelationReferenceUnitNoIdScalar${String(key)}`);
+			const nested: Type<unknown> = property(object, "noIdTarget").type as Type<unknown>;
 
-			expect(property(dto, "compositeTarget").type).toBe("string");
+			expect(property(nested, "code")).toMatchObject({ pattern: "^[a-z-]+$", required: true, type: "string" });
+			expect(property(nested, "id")).toBeUndefined();
+			expect(property(scalar, "noIdTarget")).toMatchObject({ pattern: "^[a-z-]+$", type: "string" });
+		});
+
+		it.each([undefined, "id"])("publishes every primary key column of a composite target as an OBJECT, each required, for key %s", (key?: string) => {
+			const dto: Type<unknown> = generateKinds({ compositeTarget: true }, EApiControllerRelationReferenceShape.OBJECT, key, `RelationReferenceUnitCompositeObject${String(key)}`);
+			const nested: Type<unknown> = property(dto, "compositeTarget").type as Type<unknown>;
+
+			expect(property(dto, "compositeTarget")).toMatchObject({ nullable: true, required: true });
+			expect(property(nested, "id")).toMatchObject({ format: "uuid", required: true });
+			expect(property(nested, "code")).toMatchObject({ pattern: "^[a-z-]+$", required: true });
+			expect(plainToInstance(dto, { compositeTarget: { code: "one", id: "c1", name: "dropped" }, id: "kind" }, { excludeExtraneousValues: true })).toMatchObject({ compositeTarget: { code: "one", id: "c1" } });
+		});
+
+		it.each([undefined, "id"])("refuses SCALAR on a composite target at startup for key %s, saying to use OBJECT or a unique key", (key?: string) => {
+			expect(() => generateKinds({ compositeTarget: true }, EApiControllerRelationReferenceShape.SCALAR, key, `RelationReferenceUnitCompositeScalar${String(key)}`)).toThrow(
+				`Response relation RelationReferenceUnitKindsEntity.compositeTarget in the get response DTO of controller prefix "RelationReferenceUnitCompositeScalar${String(key)}" cannot be sent as a SCALAR reference, because the primary key of RelationReferenceUnitCompositeTargetEntity has 2 columns (id, code) and a reference is the primary key. Set relations.response.reference.shape to OBJECT, which sends every primary key column, or set relations.response.reference.key to a unique column of RelationReferenceUnitCompositeTargetEntity`,
+			);
+		});
+
+		it.each([EApiControllerRelationReferenceShape.OBJECT, EApiControllerRelationReferenceShape.SCALAR])("refuses a %s key that is only part of a composite primary key, saying to drop it or name a unique column", (shape: EApiControllerRelationReferenceShape) => {
+			expect(() => generateKinds({ compositeTarget: true }, shape, "code", `RelationReferenceUnitCompositeCode${shape}`)).toThrow(
+				`Response relation reference key "code" of RelationReferenceUnitKindsEntity.compositeTarget in the get response DTO of controller prefix "RelationReferenceUnitCompositeCode${shape}" does not identify a row of RelationReferenceUnitCompositeTargetEntity: it is not the single-column primary key of RelationReferenceUnitCompositeTargetEntity and has no single-column unique constraint or index. Remove relations.response.reference.key, so the reference sends the primary key of RelationReferenceUnitCompositeTargetEntity, or name a unique column`,
+			);
+		});
+
+		it("accepts a key with a single-column unique constraint on a composite target", () => {
+			const dto: Type<unknown> = generateKinds({ uniqueCodeTarget: true }, EApiControllerRelationReferenceShape.SCALAR, "code", "RelationReferenceUnitUniqueCode");
+
+			expect(property(dto, "uniqueCodeTarget")).toMatchObject({ pattern: "^[a-z-]+$", type: "string" });
 		});
 	});
 
@@ -583,16 +690,55 @@ describe("DtoGetRelationResponseMetadata through DtoGenerate", () => {
 			expect(property(nested, "code").type).toBe("string");
 		});
 
-		it("keeps the id object of an eager target with an id column, composite key or not, and of a relation that is not eager", () => {
+		it("keeps the id object of an eager target keyed by id alone and of a relation that is not eager", () => {
 			const dto: Type<unknown> = generateEager("RelationReferenceUnitEagerId");
 
 			expect(nestedKeys(dto, "author")).toEqual(["id"]);
-			expect(nestedKeys(dto, "idCompositeTarget")).toEqual(["id"]);
 			expect(nestedKeys(dto, "undescribedTarget")).toEqual(["id"]);
+		});
+
+		it("describes an eager composite-key target that has an id column by every primary key column, each required", () => {
+			const dto: Type<unknown> = generateEager("RelationReferenceUnitEagerIdComposite");
+			const nested: Type<unknown> = property(dto, "idCompositeTarget").type as unknown as Type<unknown>;
+
+			expect(nestedKeys(dto, "idCompositeTarget")).toEqual(["code", "id"]);
+			expect(property(nested, "id").required).toBe(true);
+			expect(property(nested, "code").required).toBe(true);
 		});
 
 		it("names the column when a primary key column of an eager target is not described", () => {
 			expect(() => DtoGenerate(RelationReferenceUnitEagerUndescribedEntity, GenerateEntityInformation<RelationReferenceUnitEagerUndescribedEntity>(RelationReferenceUnitEagerUndescribedEntity), EApiRouteType.GET, EApiDtoType.RESPONSE, "RelationReferenceUnitEagerUndescribed")).toThrow('Response relation reference key "code" of RelationReferenceUnitEagerUndescribedEntity.target in');
+		});
+	});
+
+	describe("targets with a primary key column inside an embedded entity", () => {
+		const embeddedMetadata: IApiEntity<RelationReferenceUnitEmbeddedOwnerEntity> = GenerateEntityInformation<RelationReferenceUnitEmbeddedOwnerEntity>(RelationReferenceUnitEmbeddedOwnerEntity);
+		const generateEmbedded = (relation: "nestedTarget" | "target", shape: EApiControllerRelationReferenceShape, key: string | undefined, schemaPrefix: string): unknown => DtoGenerate(RelationReferenceUnitEmbeddedOwnerEntity, embeddedMetadata, EApiRouteType.GET, EApiDtoType.RESPONSE, schemaPrefix, undefined, undefined, undefined, undefined, undefined, undefined, { load: { include: { [relation]: true } }, reference: { key, shape } });
+
+		it.each([
+			[EApiControllerRelationReferenceShape.OBJECT, undefined],
+			[EApiControllerRelationReferenceShape.SCALAR, undefined],
+			[EApiControllerRelationReferenceShape.OBJECT, "id"],
+			[EApiControllerRelationReferenceShape.SCALAR, "id"],
+		])("refuses an included %s reference with key %s at startup, naming the controller, the route, the relation and the column", (shape: EApiControllerRelationReferenceShape, key: string | undefined) => {
+			const generateRefused = (): unknown => generateEmbedded("target", shape, key, `RelationReferenceUnitEmbedded${shape}${String(key)}`);
+
+			expect(generateRefused).toThrow(`Response relation RelationReferenceUnitEmbeddedOwnerEntity.target in the get response DTO of controller prefix "RelationReferenceUnitEmbedded${shape}${String(key)}" cannot be sent as a reference, because primary key column "key.at" of RelationReferenceUnitEmbeddedTargetEntity is inside an embedded entity, and references to a target with an embedded primary key column are not supported`);
+			expect(generateRefused).toThrow("or remove target from relations.response.load.include");
+		});
+
+		it("finds a primary key column of an embedded entity nested in another", () => {
+			expect(() => generateEmbedded("nestedTarget", EApiControllerRelationReferenceShape.OBJECT, undefined, "RelationReferenceUnitNestedEmbedded")).toThrow('primary key column "outer.inner.at" of RelationReferenceUnitNestedEmbeddedTargetEntity is inside an embedded entity');
+		});
+
+		it("refuses an eager reference at startup", () => {
+			expect(() => DtoGenerate(RelationReferenceUnitEmbeddedEagerOwnerEntity, GenerateEntityInformation<RelationReferenceUnitEmbeddedEagerOwnerEntity>(RelationReferenceUnitEmbeddedEagerOwnerEntity), EApiRouteType.GET, EApiDtoType.RESPONSE, "RelationReferenceUnitEmbeddedEager")).toThrow(
+				/RelationReferenceUnitEmbeddedEagerOwnerEntity\.target in the get response DTO of controller prefix "RelationReferenceUnitEmbeddedEager" cannot be sent as a reference, because primary key column "key\.at" .* or make the relation non-eager/,
+			);
+		});
+
+		it("does not refuse such a relation when the route neither includes it nor loads it eagerly", () => {
+			expect(() => DtoGenerate(RelationReferenceUnitEmbeddedOwnerEntity, embeddedMetadata, EApiRouteType.GET, EApiDtoType.RESPONSE, "RelationReferenceUnitEmbeddedOutside")).not.toThrow();
 		});
 	});
 
