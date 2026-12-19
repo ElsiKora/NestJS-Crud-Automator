@@ -11,9 +11,10 @@ import { Test } from "@nestjs/testing";
 import { getDataSourceToken, TypeOrmModule } from "@nestjs/typeorm";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import { DataSource } from "typeorm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiAuthorizationModule, ApiSubscriberModule, AuthorizationResolveDefaultPrincipal, EApiAuthorizationPrincipalType, EApiPolicyEffect, EApiPolicySourceType } from "../../src/index";
+import { LoggerUtility } from "../../src/utility/logger.utility";
 import { createMsKeyBatchController, createMsKeyController, createMsKeyLedgerEntities, createMsKeyService, E2E_MS_KEY_USER, E2eMsKeyAccountEntity, E2eMsKeyGuard } from "./temporal-key-same-millisecond";
 
 type TItem = { account?: { id: string } | null; createdAt: string; id: string; name: string };
@@ -38,6 +39,7 @@ const ITEMS: ReadonlyArray<TItem> = [
 	{ createdAt: "2026-01-01T12:00:08.000Z", id: "Y", name: "Q" },
 ];
 const ACCOUNTS: Readonly<Record<string, string>> = { P1: "A1", P2: "A2", Q: "A1" };
+const KEY_PAGE_ALIAS: string = '"crud_automator_key_page"';
 const DAY_FILTER: string = "createdAt[operator]=between&createdAt[values]=2026-01-01T00:00:00.000Z&createdAt[values]=2026-01-01T23:59:59.999Z";
 
 /**
@@ -122,6 +124,33 @@ describe("lists over a (id, createdAt timestamptz) key with two rows of one id i
 		expect(response.statusCode, JSON.stringify(response.json())).toBe(HttpStatus.OK);
 
 		return response.json() as TPage;
+	};
+
+	/**
+	 * Runs one list request and sorts the statements that read the given table into the key page, the count and the row load.
+	 * @param {() => Promise<T>} read - The request
+	 * @param {string} table - Table the statements read
+	 * @returns {Promise<{ count: Array<string>; keyPage: Array<string>; result: T; rows: Array<string> }>} The result and the statements of each kind
+	 */
+	const recordList = async <T>(read: () => Promise<T>, table: string): Promise<{ count: Array<string>; keyPage: Array<string>; result: T; rows: Array<string> }> => {
+		logger.statements.length = 0;
+		logger.isRecording = true;
+		let result: T;
+
+		try {
+			result = await read();
+		} finally {
+			logger.isRecording = false;
+		}
+
+		const statements: Array<string> = logger.statements.map((statement: TStatement): string => statement.query).filter((query: string): boolean => /^\s*SELECT\b/iu.test(query) && query.includes(`"${table}"`));
+
+		return {
+			count: statements.filter((query: string): boolean => /\bCOUNT\(/u.test(query)),
+			keyPage: statements.filter((query: string): boolean => query.includes(KEY_PAGE_ALIAS)),
+			result,
+			rows: statements.filter((query: string): boolean => !query.includes(KEY_PAGE_ALIAS) && !/\bCOUNT\(/u.test(query)),
+		};
 	};
 
 	const withAccounts = (items: ReadonlyArray<TItem>): Array<TItem> => items.map((item: TItem): TItem => ({ ...item, account: { id: ACCOUNTS[item.name] ?? "" } }));
@@ -242,6 +271,72 @@ describe("lists over a (id, createdAt timestamptz) key with two rows of one id i
 			});
 		});
 
+		it.each([
+			["a reference read from the join columns", "reference-entries"],
+			["a reference read through the join", "joined-entries"],
+		])("joins the account of %s only in the statement that loads the rows, with the same items and totalCount", async (_label, route) => {
+			const { count, keyPage, result, rows } = await recordList(async (): Promise<TPage> => await getPage(`/${prefix}-${route}?limit=2&page=1`), table);
+
+			expect(result).toMatchObject({ items: withAccounts(ITEMS.slice(0, 2)), totalCount: 3 });
+			expect(keyPage).toHaveLength(1);
+			expect(count).toHaveLength(1);
+			expect(rows).toHaveLength(1);
+			expect(keyPage[0]).not.toContain(`"${ACCOUNT_RELATION}"`);
+			expect(count[0]).not.toContain(`"${ACCOUNT_RELATION}"`);
+			expect(rows[0]).toContain(`LEFT JOIN "${ACCOUNT_RELATION}"`);
+		});
+
+		it("keeps the account join a relation filter needs in the key page and the count, and lists only the filtered row", async () => {
+			const { count, keyPage, result } = await recordList(async (): Promise<TPage> => await getPage(`/${prefix}-reference-entries?limit=10&page=1&account.id[operator]=eq&account.id[value]=A2`), table);
+
+			expect(result).toMatchObject({ items: withAccounts([ITEMS[1] as TItem]), totalCount: 1 });
+			expect(keyPage[0]).toContain(`JOIN "${ACCOUNT_RELATION}"`);
+			expect(count[0]).toContain(`JOIN "${ACCOUNT_RELATION}"`);
+		});
+
+		it("keeps the account join an IAM scope over the account needs in the key page and the count", async () => {
+			allowedAccounts = ["A2"];
+
+			const { count, keyPage, result } = await recordList(async (): Promise<TPage> => await getPage(`/${prefix}-scoped-entries?limit=10&page=1`), table);
+
+			expect(result).toMatchObject({ items: [ITEMS[1]], totalCount: 1 });
+			expect(keyPage[0]).toContain(`JOIN "${ACCOUNT_RELATION}"`);
+			expect(count[0]).toContain(`JOIN "${ACCOUNT_RELATION}"`);
+		});
+
+		it("orders a service page by a to-one relation through a join of the key page alone", async () => {
+			const service = app?.get(VARIANTS.find((variant) => variant.prefix === prefix)?.service as typeof PLAIN_SERVICE) as unknown as { getList: (properties: object) => Promise<{ items: Array<TItem>; totalCount: number }> };
+			const { count, keyPage, result } = await recordList(async () => await service.getList({ order: { account: { label: "DESC" }, name: "ASC" }, relations: { account: true }, skip: 0, take: 2 }), table);
+
+			// Account A2 ("second") sorts first, then the rows of account A1 ("first") by name.
+			expect(result.items.map((item: TItem): string => item.name)).toEqual(["P2", "P1"]);
+			expect(result.totalCount).toBe(3);
+			expect(keyPage[0]).toContain(`LEFT JOIN "${ACCOUNT_RELATION}"`);
+			expect(count[0]).not.toContain(`"${ACCOUNT_RELATION}"`);
+		});
+
+		it("still refuses a service page ordered through a to-many relation", async () => {
+			const service = app?.get(VARIANTS.find((variant) => variant.prefix === prefix)?.batchService as typeof PLAIN_SERVICE) as unknown as { getList: (properties: object) => Promise<unknown> };
+
+			const error = vi.spyOn(LoggerUtility.prototype, "error").mockImplementation((): void => undefined);
+
+			try {
+				await expect(service.getList({ order: { entries: { name: "ASC" } }, relations: { entries: true }, skip: 0, take: 2 })).rejects.toThrow("FETCHING_LIST_ERROR");
+				expect(error).toHaveBeenCalledWith(expect.stringContaining('cannot order by to-many relation path "entries"'));
+			} finally {
+				error.mockRestore();
+			}
+		});
+
+		it("joins the one-to-many entries of a batch page only in the statement that loads the rows, with the same totalCount", async () => {
+			const { count, keyPage, result, rows } = await recordList(async (): Promise<TPage> => await getPage(`/${prefix}-batches?limit=1&page=1`), `${table}_batches`);
+
+			expect(result.totalCount).toBe(2);
+			expect(keyPage[0]).not.toContain(`"${table}"`);
+			expect(count[0]).not.toContain(`"${table}"`);
+			expect(rows[0]).toContain(`LEFT JOIN "${table}"`);
+		});
+
 		it("an IAM-scoped list keeps both rows of the millisecond, and only the row of an allowed account", async () => {
 			expect(await getPage(`/${prefix}-scoped-entries?limit=10&page=1`)).toMatchObject({ items: ITEMS, totalCount: 3 });
 
@@ -252,6 +347,7 @@ describe("lists over a (id, createdAt timestamptz) key with two rows of one id i
 
 		it.runIf(table === DAY_TABLE).each([
 			["without a relation", "entries"],
+			["with a reference read from the join columns", "reference-entries"],
 			["with a reference read through the join", "joined-entries"],
 			["scoped by IAM through the account", "scoped-entries"],
 		])("a list filtered to one UTC day %s scans only that day's partition", async (_label, route) => {

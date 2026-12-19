@@ -40,7 +40,7 @@ export const createMsKeyService = (entity: new () => object): new () => ApiServi
 };
 
 /**
- * Creates a PAGE GET_LIST controller over a ledger, ordered by name, that filters by createdAt.
+ * Creates a PAGE GET_LIST controller over a ledger, ordered by name, that filters by createdAt and by the account's id.
  * @param {object} options - Controller options
  * @param {new () => object} options.entity - The ledger entity
  * @param {Record<string, unknown>} [options.include] - The account include, if the route publishes the account
@@ -88,7 +88,7 @@ export const createMsKeyController = (options: { entity: new () => object; inclu
 				...(options.include ? { relations: { response: { load: { include: options.include }, reference: { key: "id", shape: EApiControllerRelationReferenceShape.OBJECT } } } } : {}),
 				request: {
 					[EApiControllerRequestTarget.QUERY]: {
-						filter: { fields: { createdAt: { allowedOperations: [EFilterOperation.BETWEEN], isEnabled: true } }, unlistedFields: EApiControllerGetListQueryUnlistedFields.REJECT },
+						filter: { fields: { "account.id": { allowedOperations: [EFilterOperation.EQ], isEnabled: true }, createdAt: { allowedOperations: [EFilterOperation.BETWEEN], isEnabled: true } }, unlistedFields: EApiControllerGetListQueryUnlistedFields.REJECT },
 						order: { defaultOrder: [{ direction: EFilterOrderDirection.ASC, field: "name" }], fields: {}, unlistedFields: EApiControllerGetListQueryUnlistedFields.REJECT },
 						pagination: { mode: EApiControllerGetListQueryPaginationMode.PAGE },
 					},

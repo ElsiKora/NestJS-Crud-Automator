@@ -1,4 +1,4 @@
-import type { IApiFunctionKeyPageLoaderExactPage, IApiFunctionKeyPageLoaderKeyPage, IApiFunctionKeyPageLoaderRead, IApiFunctionKeyPageLoaderSole, IApiFunctionKeyPageLoaderWalk } from "@interface/class/api/function/key-page-loader";
+import type { IApiFunctionKeyPageLoaderExactPage, IApiFunctionKeyPageLoaderKeyPage, IApiFunctionKeyPageLoaderOrder, IApiFunctionKeyPageLoaderRead, IApiFunctionKeyPageLoaderSole, IApiFunctionKeyPageLoaderWalk } from "@interface/class/api/function/key-page-loader";
 import type { TTypeOrmColumnMetadata } from "@type/utility/typeorm";
 import type { TTypeOrmJoinAttribute } from "@type/utility/typeorm/join-attribute.type";
 import type { DataSource, Driver, EntityMetadata, FindManyOptions, FindOneOptions, FindOperator, ObjectLiteral, QueryRunner, RelationMetadata, Repository, SelectQueryBuilder } from "typeorm";
@@ -40,6 +40,7 @@ const LOCKED_ROW_READ_ATTEMPTS: number = 3;
  * TypeORM pages such reads in two steps and binds the parsed `Date` keys of the first step into the second one.
  * pg serializes a `Date` through a local offset truncated to whole minutes, so keys in historic zone offsets match no row.
  * The loader reads the page keys as PostgreSQL text and binds that text back, which keeps every instant exact.
+ * The key page and the count carry only the joins their filter or their order needs, and inner joins that may drop rows; the statement that loads the rows of the page keeps every join.
  * Other drivers, entities without a temporal primary key and reads without joins or paging keep the repository methods.
  */
 export class ApiFunctionKeyPageLoader {
@@ -122,7 +123,11 @@ export class ApiFunctionKeyPageLoader {
 
 		return this.withQueryRunner(repository, async (queryRunner: QueryRunner): Promise<[Array<E>, number]> => {
 			const items: Array<E> = await this.loadPage(repository, options, queryRunner);
-			const totalCount: number = await this.createBuilder(repository, options, queryRunner).getCount();
+			const countBuilder: SelectQueryBuilder<E> = this.createBuilder(repository, this.override(options, { skip: undefined, take: undefined }), queryRunner);
+
+			// The count deduplicates the keys of a joined read, so a left join that neither filters nor sorts changes no total.
+			this.keepNeededJoins(repository, countBuilder, options, false);
+			const totalCount: number = await countBuilder.getCount();
 
 			return [items, totalCount];
 		});
@@ -687,6 +692,34 @@ export class ApiFunctionKeyPageLoader {
 	}
 
 	/**
+	 * Finds the alias of the join that reaches the column of an order, through its to-one relations.
+	 * The key page builder sorts by the find order, so TypeORM has joined every relation of the path; a relation joined twice, as an eager relation and for the order, gives the same value through either join, and the join the order needs is taken.
+	 * @param {SelectQueryBuilder<ObjectLiteral>} builder - Key page builder with its joins kept
+	 * @param {IApiFunctionKeyPageLoaderOrder} order - Order of the key page
+	 * @param {ReadonlySet<string>} neededAliases - Aliases of the joins the where clause and the order need
+	 * @returns {string} Alias of the entity that holds the order column
+	 * @throws {Error} When the builder holds no join for a relation of the path
+	 */
+	private static findOrderAlias(builder: SelectQueryBuilder<ObjectLiteral>, order: IApiFunctionKeyPageLoaderOrder, neededAliases: ReadonlySet<string>): string {
+		let alias: string = builder.alias;
+
+		for (const relation of order.relations) {
+			const parentAlias: string = alias;
+			// TypeORM 1 internal: `expressionMap.joinAttributes` holds the joins the find order added.
+			const candidates: Array<TTypeOrmJoinAttribute> = builder.expressionMap.joinAttributes.filter((join: TTypeOrmJoinAttribute): boolean => join.parentAlias === parentAlias && join.relation?.propertyPath === relation.propertyPath);
+			const join: TTypeOrmJoinAttribute | undefined = candidates.find((candidate: TTypeOrmJoinAttribute): boolean => neededAliases.has(candidate.alias.name)) ?? candidates[0];
+
+			if (!join) {
+				throw ErrorException(`Paged read of entity "${builder.expressionMap.mainAlias?.metadata.name ?? builder.alias}" found no join for relation "${relation.propertyPath}" of its order`);
+			}
+
+			alias = join.alias.name;
+		}
+
+		return alias;
+	}
+
+	/**
 	 * Finds the temporal column that a separate relation query binds from the loaded entities.
 	 * The query filters by the primary key of the loaded entities, or by the join values on either side of the relation.
 	 * @template E The entity type
@@ -976,6 +1009,34 @@ export class ApiFunctionKeyPageLoader {
 	}
 
 	/**
+	 * Tells from metadata whether an inner join of a relation finds exactly one row for every row it hangs off, so it neither drops nor repeats one.
+	 * That holds for a many-to-one or owning one-to-one join whose join columns are all non-nullable and that a foreign key constraint backs, checked at once (not deferrable), to a target without a soft-delete column, a discriminator or another table type, with no extra condition on the join.
+	 * An inverse one-to-one joins on the other side's foreign key, so a row may have no match; it is never such a join.
+	 * @param {TTypeOrmJoinAttribute} join - Inner join of a key page or count statement
+	 * @returns {boolean} Whether the join cannot change which rows the statement reads
+	 */
+	private static isUnfilteringInnerJoin(join: TTypeOrmJoinAttribute): boolean {
+		const relation: RelationMetadata | undefined = join.relation;
+
+		if (!relation || (!relation.isManyToOne && !relation.isOneToOneOwner) || join.condition || relation.joinColumns.length === 0) {
+			return false;
+		}
+
+		const target: EntityMetadata = relation.inverseEntityMetadata;
+
+		if (target.tableType !== "regular" || target.discriminatorColumn || target.deleteDateColumn) {
+			return false;
+		}
+
+		if (relation.joinColumns.some((column: TTypeOrmColumnMetadata): boolean => column.isNullable)) {
+			return false;
+		}
+
+		// TypeORM registers the foreign key of a relation only when it creates the constraint (`createForeignKeyConstraints` not false).
+		return relation.foreignKeys.some((foreignKey: RelationMetadata["foreignKeys"][number]): boolean => foreignKey.deferrable === undefined && foreignKey.columns.length === relation.joinColumns.length && relation.joinColumns.every((column: TTypeOrmColumnMetadata): boolean => foreignKey.columns.includes(column)));
+	}
+
+	/**
 	 * Tells whether a read takes a pessimistic row lock on a driver whose row lock refuses a row limit, so it must not read through TypeORM's `findOne`.
 	 * An optimistic lock checks the version after the read and `dirty_read` takes no row lock, so both keep `findOne`.
 	 * @template E The entity type
@@ -987,6 +1048,51 @@ export class ApiFunctionKeyPageLoader {
 		const mode: string | undefined = options.lock?.mode;
 
 		return (mode === "pessimistic_read" || mode === "pessimistic_write") && DATABASE_DRIVER_TYPE_CONSTANT.ROW_LOCK_REFUSES_ROW_LIMIT.has(repository.manager.dataSource.options.type);
+	}
+
+	/**
+	 * Drops every join of a key page or count statement that the statement does not need, and keeps the rest as TypeORM built them.
+	 * A join stays when the where clause of the read joins it (a relation filter, an authorization scope or a relation condition), when the order joins it and the statement sorts, when it is an inner join that may drop rows, or when a join that stays hangs off it.
+	 * Every other join hydrates a relation for the response, eager or requested: a left join, which can only repeat a row of the read entity, read once by the distinct key page and the distinct count, or an inner join whose metadata proves that every row has its one match (`isUnfilteringInnerJoin`). Dropping it changes neither the keys nor the total.
+	 * The joins the where clause and the order need are the ones TypeORM itself adds for them on a builder without relations; TypeORM names the join of a relation path the same way whether a relation, a condition or an order adds it, so the names match.
+	 * TypeORM 1 internal: the joins sit in `expressionMap.joinAttributes`, and a find option builder keeps no record of which option added a join; no public API removes a join.
+	 * @template E The entity type
+	 * @param {Repository<E>} repository - Repository of the read
+	 * @param {SelectQueryBuilder<ObjectLiteral>} builder - Key page or count builder with the find options of the read applied
+	 * @param {FindManyOptions<E>} options - Find options of the read
+	 * @param {boolean} isOrdered - Whether the statement sorts by the find order, so the joins of the order stay
+	 * @returns {ReadonlySet<string>} Aliases of the joins TypeORM adds for the where clause and, when sorted, the order
+	 */
+	private static keepNeededJoins<E extends ObjectLiteral>(repository: Repository<E>, builder: SelectQueryBuilder<ObjectLiteral>, options: FindManyOptions<E>, isOrdered: boolean): ReadonlySet<string> {
+		// eslint-disable-next-line @elsikora/typescript/naming-convention -- TypeORM owns this fixed FindManyOptions field.
+		const neededBuilder: SelectQueryBuilder<E> = repository.manager.createQueryBuilder<E>(repository.metadata.target, repository.metadata.name).setFindOptions({ loadEagerRelations: false, order: isOrdered ? options.order : undefined, where: options.where, withDeleted: options.withDeleted });
+		const neededAliases: Set<string> = new Set<string>(neededBuilder.expressionMap.joinAttributes.map((join: TTypeOrmJoinAttribute): string => join.alias.name));
+		const joins: Array<TTypeOrmJoinAttribute> = builder.expressionMap.joinAttributes;
+		const joinsByAlias: Map<string, TTypeOrmJoinAttribute> = new Map<string, TTypeOrmJoinAttribute>(joins.map((join: TTypeOrmJoinAttribute): [string, TTypeOrmJoinAttribute] => [join.alias.name, join]));
+		const keptAliases: Set<string> = new Set<string>();
+
+		const keep = (join: TTypeOrmJoinAttribute | undefined): void => {
+			if (!join || keptAliases.has(join.alias.name)) {
+				return;
+			}
+
+			keptAliases.add(join.alias.name);
+			keep(join.parentAlias === undefined ? undefined : joinsByAlias.get(join.parentAlias));
+		};
+
+		for (const join of joins) {
+			if (neededAliases.has(join.alias.name) || (join.direction === "INNER" && !this.isUnfilteringInnerJoin(join))) {
+				keep(join);
+			}
+		}
+
+		const droppedAliases: Array<string> = joins.filter((join: TTypeOrmJoinAttribute): boolean => !keptAliases.has(join.alias.name)).map((join: TTypeOrmJoinAttribute): string => join.alias.name);
+
+		builder.expressionMap.joinAttributes = joins.filter((join: TTypeOrmJoinAttribute): boolean => keptAliases.has(join.alias.name));
+		// A count of a read that names its selection counts the distinct selected columns, so no selection may name a dropped join.
+		builder.expressionMap.selects = builder.expressionMap.selects.filter((select: SelectQueryBuilder<ObjectLiteral>["expressionMap"]["selects"][number]): boolean => !droppedAliases.some((alias: string): boolean => select.selection === alias || select.selection.startsWith(`${alias}.`)));
+
+		return neededAliases;
 	}
 
 	/**
@@ -1108,16 +1214,21 @@ export class ApiFunctionKeyPageLoader {
 		const metadata: EntityMetadata = repository.metadata;
 		const alias: string = metadata.name;
 		const primaryColumns: Array<TTypeOrmColumnMetadata> = metadata.primaryColumns;
-		const orders: Array<{ column: TTypeOrmColumnMetadata; direction: "ASC" | "DESC"; nulls?: "NULLS FIRST" | "NULLS LAST" }> = this.resolveOrders(metadata, options.order);
-		// Primary columns break ties in both steps; a column the find order already sorts keeps that direction.
-		const tieBreakerColumns: Array<TTypeOrmColumnMetadata> = primaryColumns.filter((column: TTypeOrmColumnMetadata): boolean => !orders.some((order: { column: TTypeOrmColumnMetadata }): boolean => order.column === column));
+		const orders: Array<IApiFunctionKeyPageLoaderOrder> = this.resolveOrders(metadata, options.order);
+		// Primary columns break ties in both steps; a column of the entity the find order already sorts keeps that direction.
+		const tieBreakerColumns: Array<TTypeOrmColumnMetadata> = primaryColumns.filter((column: TTypeOrmColumnMetadata): boolean => !orders.some((order: IApiFunctionKeyPageLoaderOrder): boolean => order.relations.length === 0 && order.column === column));
 		const pageBuilder: SelectQueryBuilder<ObjectLiteral> = repository.manager.createQueryBuilder(queryRunner) as SelectQueryBuilder<ObjectLiteral>;
 		const pageColumn: (name: string) => string = (name: string): string => `${pageBuilder.escape(KEY_PAGE_ALIAS)}.${pageBuilder.escape(name)}`;
 
 		pageBuilder
 			.from((subQuery: SelectQueryBuilder<ObjectLiteral>): SelectQueryBuilder<ObjectLiteral> => {
-				const keyBuilder: SelectQueryBuilder<ObjectLiteral> = subQuery.from(metadata.target, alias).setFindOptions(this.override(options, { order: undefined, skip: undefined, take: undefined }));
-				const entityColumn: (column: TTypeOrmColumnMetadata) => string = (column: TTypeOrmColumnMetadata): string => `${keyBuilder.escape(alias)}.${keyBuilder.escape(column.databaseName)}`;
+				// The find order stays on the key builder so TypeORM joins the relations an order names; the outer statement sorts, so the subquery's own sort goes.
+				const keyBuilder: SelectQueryBuilder<ObjectLiteral> = subQuery
+					.from(metadata.target, alias)
+					.setFindOptions(this.override(options, { skip: undefined, take: undefined }))
+					.orderBy();
+				const entityColumn: (column: TTypeOrmColumnMetadata, columnAlias?: string) => string = (column: TTypeOrmColumnMetadata, columnAlias: string = alias): string => `${keyBuilder.escape(columnAlias)}.${keyBuilder.escape(column.databaseName)}`;
+				const neededAliases: ReadonlySet<string> = this.keepNeededJoins(repository, keyBuilder, options, true);
 
 				keyBuilder.select([]);
 
@@ -1126,7 +1237,7 @@ export class ApiFunctionKeyPageLoader {
 				}
 
 				for (const [index, order] of orders.entries()) {
-					keyBuilder.addSelect(entityColumn(order.column), `order_${index}`);
+					keyBuilder.addSelect(entityColumn(order.column, this.findOrderAlias(keyBuilder, order, neededAliases)), `order_${index}`);
 				}
 
 				return keyBuilder;
@@ -1176,15 +1287,18 @@ export class ApiFunctionKeyPageLoader {
 	}
 
 	/**
-	 * Resolves the find order into entity columns the way TypeORM reads it.
-	 * @param {EntityMetadata} metadata - Metadata of the entity
-	 * @param {unknown} order - Find order or an embedded part of it
-	 * @param {string} [embedPrefix] - Property path of the embedded part
-	 * @returns {Array<{ column: TTypeOrmColumnMetadata; direction: "ASC" | "DESC"; nulls?: "NULLS FIRST" | "NULLS LAST" }>} Ordered entity columns
-	 * @throws {Error} When the order uses a relation, which a key page cannot order by
+	 * Resolves the find order into the columns the key page sorts by, the way TypeORM reads it: columns of the entity and its embedded parts, and columns at the end of to-one relation paths.
+	 * A to-one relation holds at most one row for a row of the entity, so its join repeats no key and its value is one sort value per key.
+	 * @param {EntityMetadata} metadata - Metadata of the entity of this level
+	 * @param {unknown} order - Find order or a part of it
+	 * @param {string} [embedPrefix] - Property path of the embedded part of this level
+	 * @param {ReadonlyArray<RelationMetadata>} [relations] - To-one relations from the read entity to this level
+	 * @param {string} [rootName] - Name of the read entity, named in the error
+	 * @returns {Array<IApiFunctionKeyPageLoaderOrder>} Ordered columns
+	 * @throws {Error} When the order passes a to-many relation, which holds several values for one key
 	 */
-	private static resolveOrders(metadata: EntityMetadata, order: unknown, embedPrefix?: string): Array<{ column: TTypeOrmColumnMetadata; direction: "ASC" | "DESC"; nulls?: "NULLS FIRST" | "NULLS LAST" }> {
-		const orders: Array<{ column: TTypeOrmColumnMetadata; direction: "ASC" | "DESC"; nulls?: "NULLS FIRST" | "NULLS LAST" }> = [];
+	private static resolveOrders(metadata: EntityMetadata, order: unknown, embedPrefix?: string, relations: ReadonlyArray<RelationMetadata> = [], rootName: string = metadata.name): Array<IApiFunctionKeyPageLoaderOrder> {
+		const orders: Array<IApiFunctionKeyPageLoaderOrder> = [];
 
 		if (typeof order !== "object" || order === null) {
 			return orders;
@@ -1208,18 +1322,30 @@ export class ApiFunctionKeyPageLoader {
 					direction: direction === "DESC" || direction === "desc" || direction === -1 ? "DESC" : "ASC",
 					...(normalizedNulls === "first" ? { nulls: "NULLS FIRST" } : {}),
 					...(normalizedNulls === "last" ? { nulls: "NULLS LAST" } : {}),
+					relations,
 				});
 
 				continue;
 			}
 
 			if (metadata.findEmbeddedWithPropertyPath(propertyPath)) {
-				orders.push(...this.resolveOrders(metadata, value, propertyPath));
+				orders.push(...this.resolveOrders(metadata, value, propertyPath, relations, rootName));
 
 				continue;
 			}
 
-			const message: string = `Paged read of entity "${metadata.name}" cannot order by relation path "${propertyPath}": a paged joined read of an entity with a temporal primary key, or of an entity that joins a key stored below the millisecond, pages only by its own columns`;
+			const relation: RelationMetadata | undefined = metadata.findRelationWithPropertyPath(propertyPath);
+			const relationPath: string = [...relations.map((pathRelation: RelationMetadata): string => pathRelation.propertyPath), propertyPath].join(".");
+
+			if (relation && (relation.isManyToOne || relation.isOneToOne)) {
+				orders.push(...this.resolveOrders(relation.inverseEntityMetadata, value, undefined, [...relations, relation], rootName));
+
+				continue;
+			}
+
+			const message: string = relation
+				? `Paged read of entity "${rootName}" cannot order by to-many relation path "${relationPath}": a to-many relation holds several values for one row of the page, so a paged read of an entity with a temporal primary key, or of an entity that joins a key stored below the millisecond, orders only by its own columns and to-one relation paths`
+				: `Paged read of entity "${rootName}" cannot order by "${relationPath}", which names no column or relation`;
 
 			LoggerUtility.getLogger("ApiFunctionKeyPageLoader").error(message);
 

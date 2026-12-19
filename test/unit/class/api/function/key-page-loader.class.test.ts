@@ -3,6 +3,8 @@ import type { DataSourceOptions, FindManyOptions, ObjectLiteral, Repository } fr
 import { ApiFunctionBoundOperator } from "@class/api/function/bound-operator.class";
 import { ApiFunctionKeyPageLoader } from "@class/api/function/key-page-loader.class";
 import { KeyPageAccountEntity } from "@test/unit/class/api/function/fixture/key-page-account.entity";
+import { KeyPageAgentEntity } from "@test/unit/class/api/function/fixture/key-page-agent.entity";
+import { KeyPageArchiveEntity } from "@test/unit/class/api/function/fixture/key-page-archive.entity";
 import { KeyPageAuditorEntity } from "@test/unit/class/api/function/fixture/key-page-auditor.entity";
 import { KeyPageBatchEntity } from "@test/unit/class/api/function/fixture/key-page-batch.entity";
 import { KEY_PAGE_CALENDAR_INPUTS, KeyPageCalendarEntity } from "@test/unit/class/api/function/fixture/key-page-calendar.entity";
@@ -13,10 +15,15 @@ import { KeyPageHolderEntity } from "@test/unit/class/api/function/fixture/key-p
 import { KEY_PAGE_INSTANT_INPUTS, KeyPageInstantEntity } from "@test/unit/class/api/function/fixture/key-page-instant.entity";
 import { KeyPageJournalEntity } from "@test/unit/class/api/function/fixture/key-page-journal.entity";
 import { KeyPageLedgerEntity } from "@test/unit/class/api/function/fixture/key-page-ledger.entity";
+import { KeyPageMicroBranchEntity } from "@test/unit/class/api/function/fixture/key-page-micro-branch.entity";
+import { KeyPageMicroCheckEntity } from "@test/unit/class/api/function/fixture/key-page-micro-check.entity";
 import { KeyPageMicroHolderEntity } from "@test/unit/class/api/function/fixture/key-page-micro-holder.entity";
 import { KeyPageMicroLedgerEntity } from "@test/unit/class/api/function/fixture/key-page-micro-ledger.entity";
 import { KeyPageMicroLocalEntity } from "@test/unit/class/api/function/fixture/key-page-micro-local.entity";
+import { KeyPageMicroTransferEntity } from "@test/unit/class/api/function/fixture/key-page-micro-transfer.entity";
 import { KeyPageMssqlEntity } from "@test/unit/class/api/function/fixture/key-page-mssql.entity";
+import { KeyPagePartyEntity } from "@test/unit/class/api/function/fixture/key-page-party.entity";
+import { KeyPageProfileEntity } from "@test/unit/class/api/function/fixture/key-page-profile.entity";
 import { KeyPageReceiptEntity } from "@test/unit/class/api/function/fixture/key-page-receipt.entity";
 import { KeyPageWalletEntity } from "@test/unit/class/api/function/fixture/key-page-wallet.entity";
 import { AuthorizationScopeMergeWhere } from "@utility/authorization/scope-merge-where.utility";
@@ -31,7 +38,34 @@ const HISTORIC_KEY: string = "1800-06-01 14:30:17+02:30:17";
 const LEDGER_ID: string = "00000000-0000-4000-8000-000000000001";
 
 const createDataSource = async (relationLoadStrategy?: "join" | "query"): Promise<DataSource> => {
-	const dataSource: DataSource = new DataSource({ entities: [KeyPageAccountEntity, KeyPageAuditorEntity, KeyPageBatchEntity, KeyPageCalendarEntity, KeyPageDayEntity, KeyPageEntryEntity, KeyPageHolderEntity, KeyPageInstantEntity, KeyPageJournalEntity, KeyPageLedgerEntity, KeyPageMicroHolderEntity, KeyPageMicroLedgerEntity, KeyPageMicroLocalEntity, KeyPageReceiptEntity, KeyPageWalletEntity], type: "postgres", ...(relationLoadStrategy ? { relationLoadStrategy } : {}) });
+	const dataSource: DataSource = new DataSource({
+		entities: [
+			KeyPageAccountEntity,
+			KeyPageAgentEntity,
+			KeyPageArchiveEntity,
+			KeyPageAuditorEntity,
+			KeyPageBatchEntity,
+			KeyPageCalendarEntity,
+			KeyPageDayEntity,
+			KeyPageEntryEntity,
+			KeyPageHolderEntity,
+			KeyPageInstantEntity,
+			KeyPageJournalEntity,
+			KeyPageLedgerEntity,
+			KeyPageMicroBranchEntity,
+			KeyPageMicroCheckEntity,
+			KeyPageMicroHolderEntity,
+			KeyPageMicroLedgerEntity,
+			KeyPageMicroLocalEntity,
+			KeyPageMicroTransferEntity,
+			KeyPagePartyEntity,
+			KeyPageProfileEntity,
+			KeyPageReceiptEntity,
+			KeyPageWalletEntity,
+		],
+		type: "postgres",
+		...(relationLoadStrategy ? { relationLoadStrategy } : {}),
+	});
 
 	// Metadata is enough to build SQL; the tests never connect.
 	await (dataSource as unknown as { buildMetadatas: () => Promise<void> }).buildMetadatas();
@@ -119,7 +153,9 @@ describe("ApiFunctionKeyPageLoader", () => {
 		expect(keyQuery?.sql).toContain("SELECT DISTINCT");
 		expect(keyQuery?.sql).toContain('"KeyPageLedgerEntity"."postedAt"::text AS "key_1"');
 		expect(keyQuery?.sql).toContain('"KeyPageLedgerEntity"."id"::text AS "key_0"');
-		expect(keyQuery?.sql).toContain("LEFT JOIN");
+		// The response-only relation joins the statement that loads the rows, never the key page.
+		expect(keyQuery?.sql).not.toContain("JOIN");
+		expect(entityQuery?.sql).toContain("LEFT JOIN");
 		expect(keyQuery?.sql).toContain('ORDER BY "crud_automator_key_page"."order_0" DESC, "crud_automator_key_page"."primary_0" ASC, "crud_automator_key_page"."primary_1" ASC');
 		expect(keyQuery?.sql).toMatch(/LIMIT 2 OFFSET 2$/u);
 		expect(keyQuery?.parameters).toEqual(["account-a"]);
@@ -300,11 +336,27 @@ describe("ApiFunctionKeyPageLoader", () => {
 		expect(entityQueries).toHaveLength(1);
 	});
 
-	it("fails closed when a joined temporal-key page orders by a relation", async () => {
+	it("fails closed when a joined temporal-key page orders by a to-many relation", async () => {
 		stubQueries();
 
-		await expect(ApiFunctionKeyPageLoader.findMany(ledgers, { order: { account: { name: "ASC" } }, take: 2 })).rejects.toThrow('Paged read of entity "KeyPageLedgerEntity" cannot order by relation path "account": a paged joined read of an entity with a temporal primary key, or of an entity that joins a key stored below the millisecond, pages only by its own columns');
+		await expect(ApiFunctionKeyPageLoader.findMany(ledgers, { order: { watchers: { name: "ASC" } }, take: 2 })).rejects.toThrow('Paged read of entity "KeyPageLedgerEntity" cannot order by to-many relation path "watchers": a to-many relation holds several values for one row of the page, so a paged read of an entity with a temporal primary key, or of an entity that joins a key stored below the millisecond, orders only by its own columns and to-one relation paths');
 		expect(rawQueries).toEqual([]);
+	});
+
+	it("orders a joined temporal-key page by a to-one relation through the join the order needs", async () => {
+		stubQueries();
+
+		await ApiFunctionKeyPageLoader.findAndCount(ledgers, { order: { account: { name: { direction: "DESC", nulls: "last" } } }, relations: { account: true }, take: 2 });
+
+		const [keyQuery]: Array<TCapturedQuery> = rawQueries;
+		const orderAlias: string | undefined = /"(?<alias>[^"]+)"\."name" AS "order_0"/u.exec(keyQuery?.sql ?? "")?.groups?.alias;
+
+		expect(orderAlias).toBeDefined();
+		expect(keyQuery?.sql).toContain(`LEFT JOIN "key_page_accounts" "${String(orderAlias)}"`);
+		expect(keyQuery?.sql).toContain('ORDER BY "crud_automator_key_page"."order_0" DESC NULLS LAST, "crud_automator_key_page"."primary_0" ASC, "crud_automator_key_page"."primary_1" ASC LIMIT 2');
+		expect(entityQueries[0]?.sql).toMatch(/ORDER BY "[^"]+"\."name" DESC NULLS LAST, "KeyPageLedgerEntity"\."id" ASC, "KeyPageLedgerEntity"\."postedAt" ASC$/u);
+		// A count needs no sort, so it needs no join for one.
+		expect(countQueries[0]?.sql).not.toContain("JOIN");
 	});
 
 	it.each([
@@ -506,8 +558,8 @@ describe("ApiFunctionKeyPageLoader", () => {
 
 		const error = vi.spyOn(LoggerUtility.prototype, "error");
 
-		await expect(ApiFunctionKeyPageLoader.findMany(ledgers, { order: { account: { name: "ASC" } }, take: 2 })).rejects.toThrow("relation path");
-		expect(error).toHaveBeenCalledExactlyOnceWith('Paged read of entity "KeyPageLedgerEntity" cannot order by relation path "account": a paged joined read of an entity with a temporal primary key, or of an entity that joins a key stored below the millisecond, pages only by its own columns');
+		await expect(ApiFunctionKeyPageLoader.findMany(ledgers, { order: { watchers: { name: "ASC" } }, take: 2 })).rejects.toThrow("relation path");
+		expect(error).toHaveBeenCalledExactlyOnceWith('Paged read of entity "KeyPageLedgerEntity" cannot order by to-many relation path "watchers": a to-many relation holds several values for one row of the page, so a paged read of an entity with a temporal primary key, or of an entity that joins a key stored below the millisecond, orders only by its own columns and to-one relation paths');
 	});
 
 	it("fails every read with a relation load over temporal values before any query runs", async () => {
@@ -946,7 +998,7 @@ describe("ApiFunctionKeyPageLoader", () => {
 		it("refuses a relation order in a paged read of an entity that joins a key stored below the millisecond", async () => {
 			const holders: Repository<KeyPageMicroHolderEntity> = dataSource.getRepository(KeyPageMicroHolderEntity);
 
-			await expect(ApiFunctionKeyPageLoader.findAndCount(holders, { order: { ledgers: { id: "ASC" } }, relations: { ledgers: true }, take: 2 })).rejects.toThrow('Paged read of entity "KeyPageMicroHolderEntity" cannot order by relation path "ledgers": a paged joined read of an entity with a temporal primary key, or of an entity that joins a key stored below the millisecond, pages only by its own columns');
+			await expect(ApiFunctionKeyPageLoader.findAndCount(holders, { order: { ledgers: { id: "ASC" } }, relations: { ledgers: true }, take: 2 })).rejects.toThrow('Paged read of entity "KeyPageMicroHolderEntity" cannot order by to-many relation path "ledgers"');
 		});
 
 		it("leaves the paged joined read of an entity without a temporal key, that joins no key stored below the millisecond, to TypeORM", async () => {
@@ -1002,6 +1054,198 @@ describe("ApiFunctionKeyPageLoader", () => {
 
 			expect(Object.hasOwn(later, "loadRawResults")).toBe(false);
 			expect(later.getQuery()).not.toContain("crud_automator_key_text");
+		});
+	});
+
+	describe("carrying only the joins the key page and the count need", () => {
+		const HOLDER_ID: string = "00000000-0000-4000-8000-0000000000aa";
+		const ACCOUNT_ID: string = "00000000-0000-4000-8000-0000000000cc";
+
+		const countTables = (sql: string | undefined, table: string): number => (sql ?? "").split(`JOIN "${table}"`).length - 1;
+
+		it("joins a response-only to-one reference of a microsecond-key ledger only in the statement that loads the rows", async () => {
+			stubQueries();
+			const microLedgers: Repository<KeyPageMicroLedgerEntity> = dataSource.getRepository(KeyPageMicroLedgerEntity);
+
+			await ApiFunctionKeyPageLoader.findAndCount(microLedgers, { relations: { holder: true }, skip: 2, take: 2 });
+
+			expect(rawQueries[0]?.sql).toContain('"crud_automator_key_page"');
+			expect(rawQueries[0]?.sql).not.toContain("JOIN");
+			expect(countQueries[0]?.sql).not.toContain("JOIN");
+			expect(countTables(entityQueries[0]?.sql, "key_page_micro_holders")).toBe(1);
+			expect(entityQueries[0]?.sql).toContain('LEFT JOIN "key_page_micro_holders"');
+		});
+
+		it("drops a to-many left join from the key page and the count, which both read every key once", async () => {
+			stubQueries();
+			const holders: Repository<KeyPageMicroHolderEntity> = dataSource.getRepository(KeyPageMicroHolderEntity);
+
+			await ApiFunctionKeyPageLoader.findAndCount(holders, { relations: { ledgers: true }, take: 2 });
+
+			expect(rawQueries[0]?.sql).toContain("SELECT DISTINCT");
+			expect(rawQueries[0]?.sql).not.toContain("JOIN");
+			expect(countQueries[0]?.sql).not.toContain("JOIN");
+			expect(entityQueries[0]?.sql).toContain('LEFT JOIN "key_page_micro_ledgers"');
+		});
+
+		it("drops eager and requested left joins, and a required reference a foreign key backs", async () => {
+			stubQueries();
+			const transfers: Repository<KeyPageMicroTransferEntity> = dataSource.getRepository(KeyPageMicroTransferEntity);
+
+			await ApiFunctionKeyPageLoader.findAndCount(transfers, { relations: { account: true, branch: true }, take: 2 });
+
+			for (const sql of [rawQueries[0]?.sql, countQueries[0]?.sql]) {
+				expect(sql).not.toContain("JOIN");
+				expect(countTables(sql, "key_page_micro_holders")).toBe(0);
+				expect(countTables(sql, "key_page_micro_branches")).toBe(0);
+			}
+
+			expect(entityQueries[0]?.sql).toContain('INNER JOIN "key_page_accounts"');
+			expect(entityQueries[0]?.sql).toContain('LEFT JOIN "key_page_micro_holders"');
+			expect(entityQueries[0]?.sql).toContain('LEFT JOIN "key_page_micro_branches"');
+		});
+
+		it("keeps the join a where condition on an eager relation needs", async () => {
+			stubQueries();
+			const transfers: Repository<KeyPageMicroTransferEntity> = dataSource.getRepository(KeyPageMicroTransferEntity);
+
+			await ApiFunctionKeyPageLoader.findAndCount(transfers, { take: 2, where: { holder: { id: HOLDER_ID } } });
+
+			for (const query of [rawQueries[0], countQueries[0]]) {
+				const whereAlias: string | undefined = /WHERE \(+"(?<alias>[^"]+)"\."id" = \$1\)+/u.exec(query?.sql ?? "")?.groups?.alias;
+
+				expect(whereAlias).toBeDefined();
+				expect(countTables(query?.sql, "key_page_micro_holders")).toBe(1);
+				expect(query?.sql).toContain(`JOIN "key_page_micro_holders" "${String(whereAlias)}"`);
+				expect(query?.parameters).toEqual([HOLDER_ID]);
+			}
+
+			// TypeORM hydrates the eager relation through the join of the condition.
+			expect(countTables(entityQueries[0]?.sql, "key_page_micro_holders")).toBe(1);
+		});
+
+		it("keeps every join of the path an authorization scope over a nested relation needs", async () => {
+			stubQueries();
+			const transfers: Repository<KeyPageMicroTransferEntity> = dataSource.getRepository(KeyPageMicroTransferEntity);
+			const where = AuthorizationScopeMergeWhere<KeyPageMicroTransferEntity & { id: string }>({ id: LEDGER_ID }, { branch: { account: { id: In([ACCOUNT_ID]) } } });
+
+			await ApiFunctionKeyPageLoader.findAndCount(transfers, { relations: { branch: true }, take: 2, where: where as FindManyOptions<KeyPageMicroTransferEntity>["where"] });
+
+			for (const query of [rawQueries[0], countQueries[0]]) {
+				expect(countTables(query?.sql, "key_page_micro_branches")).toBe(1);
+				expect(countTables(query?.sql, "key_page_accounts")).toBe(1);
+				expect(countTables(query?.sql, "key_page_micro_holders")).toBe(0);
+				expect(query?.parameters).toEqual([LEDGER_ID, ACCOUNT_ID]);
+			}
+		});
+
+		it("orders by a column two to-one relations deep through the joins of that path only", async () => {
+			stubQueries();
+			const transfers: Repository<KeyPageMicroTransferEntity> = dataSource.getRepository(KeyPageMicroTransferEntity);
+
+			await ApiFunctionKeyPageLoader.findAndCount(transfers, { order: { branch: { account: { name: "DESC" } } }, take: 2 });
+
+			const orderAlias: string | undefined = /"(?<alias>[^"]+)"\."name" AS "order_0"/u.exec(rawQueries[0]?.sql ?? "")?.groups?.alias;
+
+			expect(orderAlias).toBeDefined();
+			expect(rawQueries[0]?.sql).toContain(`LEFT JOIN "key_page_accounts" "${String(orderAlias)}"`);
+			expect(countTables(rawQueries[0]?.sql, "key_page_micro_branches")).toBe(1);
+			expect(countTables(rawQueries[0]?.sql, "key_page_micro_holders")).toBe(0);
+			expect(rawQueries[0]?.sql).toContain('ORDER BY "crud_automator_key_page"."order_0" DESC, "crud_automator_key_page"."primary_0" ASC, "crud_automator_key_page"."primary_1" ASC LIMIT 2');
+			expect(countQueries[0]?.sql).not.toContain("JOIN");
+		});
+
+		describe("an inner join of a required reference", () => {
+			let checks: Repository<KeyPageMicroCheckEntity>;
+			const isUnfilteringInnerJoin = (join: unknown): boolean => (ApiFunctionKeyPageLoader as unknown as { isUnfilteringInnerJoin: (join: unknown) => boolean }).isUnfilteringInnerJoin(join);
+			const joinOn = (column: string): string => `="KeyPageMicroCheckEntity"."${column}"`;
+
+			beforeEach(() => {
+				checks = dataSource.getRepository(KeyPageMicroCheckEntity);
+			});
+
+			it("is dropped for a many-to-one and an owning one-to-one with non-null join columns, an immediate foreign key and a plain target", async () => {
+				stubQueries();
+
+				await ApiFunctionKeyPageLoader.findAndCount(checks, { relations: { account: true, profile: true }, take: 2 });
+
+				expect(rawQueries[0]?.sql).not.toContain("JOIN");
+				expect(countQueries[0]?.sql).not.toContain("JOIN");
+				expect(entityQueries[0]?.sql).toContain(`INNER JOIN "key_page_accounts"`);
+				expect(entityQueries[0]?.sql).toContain(`INNER JOIN "key_page_profiles"`);
+			});
+
+			it.each([
+				["without a foreign key constraint", "looseAccount", "looseAccountId"],
+				["with a deferrable foreign key", "deferredAccount", "deferredAccountId"],
+				["over a join column that allows null", "nullableColumnAccount", "nullableColumnAccountId"],
+				["to a single-table child", "agent", "agentId"],
+			] as const)("stays in the key page and the count %s", async (_label, relation, column) => {
+				stubQueries();
+
+				await ApiFunctionKeyPageLoader.findAndCount(checks, { relations: { [relation]: true }, take: 2 });
+
+				for (const sql of [rawQueries[0]?.sql, countQueries[0]?.sql]) {
+					expect(sql).toContain("INNER JOIN");
+					expect(sql).toContain(joinOn(column));
+				}
+			});
+
+			it("stays in the key page and the count to a soft-deletable target, which TypeORM joins inner when the read includes deleted rows", async () => {
+				stubQueries();
+
+				await ApiFunctionKeyPageLoader.findAndCount(checks, { relations: { archive: true }, take: 2, withDeleted: true });
+
+				expect(rawQueries[0]?.sql).toContain(`INNER JOIN "key_page_archives"`);
+				expect(countQueries[0]?.sql).toContain(`INNER JOIN "key_page_archives"`);
+
+				stubQueries();
+
+				await ApiFunctionKeyPageLoader.findAndCount(checks, { relations: { archive: true }, take: 2 });
+
+				// Without deleted rows TypeORM joins it left, which repeats no row and is dropped.
+				expect(rawQueries[0]?.sql).not.toContain("JOIN");
+				expect(entityQueries[0]?.sql).toContain(`LEFT JOIN "key_page_archives"`);
+			});
+
+			it("stays in the key page and the count when the where clause names the relation", async () => {
+				stubQueries();
+
+				await ApiFunctionKeyPageLoader.findAndCount(checks, { relations: { account: true }, take: 2, where: { account: { name: "first" } } });
+
+				for (const query of [rawQueries[0], countQueries[0]]) {
+					expect(query?.sql).toContain(`INNER JOIN "key_page_accounts"`);
+					expect(query?.parameters).toEqual(["first"]);
+				}
+			});
+
+			it("stays in the key page when the order names the relation, and leaves the count", async () => {
+				stubQueries();
+
+				await ApiFunctionKeyPageLoader.findAndCount(checks, { order: { account: { name: "ASC" } }, relations: { account: true }, take: 2 });
+
+				expect(rawQueries[0]?.sql).toContain(`INNER JOIN "key_page_accounts"`);
+				expect(rawQueries[0]?.sql).toMatch(/"[^"]+"\."name" AS "order_0"/u);
+				expect(countQueries[0]?.sql).not.toContain("JOIN");
+			});
+
+			it("never counts as unfiltering for an inverse one-to-one or a join with its own condition", () => {
+				const profileJoin = dataSource.getRepository(KeyPageProfileEntity).createQueryBuilder("profile").innerJoin("profile.check", "check").expressionMap.joinAttributes[0];
+				const conditionedJoin = checks.createQueryBuilder("check").innerJoin("check.account", "account", "account.name = :name", { name: "first" }).expressionMap.joinAttributes[0];
+				const plainJoin = checks.createQueryBuilder("check").innerJoin("check.account", "account").expressionMap.joinAttributes[0];
+
+				expect(isUnfilteringInnerJoin(profileJoin)).toBe(false);
+				expect(isUnfilteringInnerJoin(conditionedJoin)).toBe(false);
+				expect(isUnfilteringInnerJoin(plainJoin)).toBe(true);
+			});
+		});
+
+		it("still refuses an order that passes a to-many relation after a to-one one", async () => {
+			stubQueries();
+			const transfers: Repository<KeyPageMicroTransferEntity> = dataSource.getRepository(KeyPageMicroTransferEntity);
+
+			await expect(ApiFunctionKeyPageLoader.findAndCount(transfers, { order: { holder: { ledgers: { id: "ASC" } } }, take: 2 })).rejects.toThrow('Paged read of entity "KeyPageMicroTransferEntity" cannot order by to-many relation path "holder.ledgers"');
+			expect(rawQueries).toEqual([]);
 		});
 	});
 });
