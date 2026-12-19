@@ -1,3 +1,17 @@
+## [5.5.1](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v5.5.0...v5.5.1) (2026-12-19)
+
+### Bug Fixes
+
+- **api:** carry only the needed joins in the key page and the count ([d82991a](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/d82991a792f11cc0a64d31e78fa2ab944033c8f8))
+- **api:** hydrate rows of one id in one millisecond by their key text ([894624d](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/894624d358ada0575f610f1ee5e769a132848de1))
+- **api:** read references of microsecond-key rows through the join ([e4c9217](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/e4c9217ef4a0d656631dcc65d643e790e9aa6afb))
+- **database:** hydrate sqlite datetime text with any fraction as utc ([242155d](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/242155d9fbe365250f5b7c856a6ecedb5f1e6de1))
+- **database:** lock one oracle row without a row limit ([a7298e6](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/a7298e695979b59650423687a5bf5604ef9c5ce2))
+- **database:** refuse oracle foreign key and unique violations as on postgresql ([fa65d03](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/fa65d03116aabbd0a510b453eeb4aa285687a0e0))
+- **relations:** check nested response include keys at startup ([71fa7db](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/71fa7db65aad8b3b3c67c2698e937acd804cd2b0))
+- **relations:** send the target's primary key as a response reference ([379c6c6](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/379c6c699351610fcbfce43f4ff9c3baaaa3071d))
+- **route:** register the self-listing parent of a subclass nested in a route schema ([87bcf83](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/87bcf83bcd605a2d0a36780c9dd3af67116b04cb))
+
 # [5.5.0](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v5.4.1...v5.5.0) (2026-12-18)
 
 ### Bug Fixes
