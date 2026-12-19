@@ -86,10 +86,31 @@ class RelationReadUnitChildEntity {
 	public row!: Relation<RelationReadUnitRowEntity>;
 }
 
+@Entity("relation_read_unit_ledger")
+class RelationReadUnitLedgerEntity {
+	@PrimaryColumn({ type: "datetime" })
+	public createdAt!: Date;
+
+	@PrimaryColumn({ type: "varchar" })
+	public id!: string;
+
+	@ManyToOne(() => RelationReadUnitTargetEntity)
+	public target!: Relation<RelationReadUnitTargetEntity>;
+}
+
+@Entity("relation_read_unit_days")
+class RelationReadUnitDayEntity {
+	@PrimaryColumn({ type: "date" })
+	public day!: string;
+
+	@ManyToOne(() => RelationReadUnitTargetEntity)
+	public target!: Relation<RelationReadUnitTargetEntity>;
+}
+
 const reference = (include: Record<string, unknown>, key?: string): never => ({ load: { include, relationLoadStrategy: "join" }, reference: { key, shape: EApiControllerRelationReferenceShape.OBJECT } }) as never;
 
 describe("ApiRouteResponseRelationRead", () => {
-	const dataSource: DataSource = new DataSource({ database: ":memory:", entities: [RelationReadUnitAssetEntity, RelationReadUnitChildEntity, RelationReadUnitImageEntity, RelationReadUnitPairEntity, RelationReadUnitRowEntity, RelationReadUnitSoftTargetEntity, RelationReadUnitTargetEntity], synchronize: true, type: "better-sqlite3" });
+	const dataSource: DataSource = new DataSource({ database: ":memory:", entities: [RelationReadUnitAssetEntity, RelationReadUnitChildEntity, RelationReadUnitDayEntity, RelationReadUnitImageEntity, RelationReadUnitLedgerEntity, RelationReadUnitPairEntity, RelationReadUnitRowEntity, RelationReadUnitSoftTargetEntity, RelationReadUnitTargetEntity], synchronize: true, type: "better-sqlite3" });
 
 	beforeAll(async () => {
 		await dataSource.initialize();
@@ -143,6 +164,14 @@ describe("ApiRouteResponseRelationRead", () => {
 
 		expect(read.properties.relations).toEqual({ children: true });
 		expect(read.referenceRelations).toEqual(["target"]);
+	});
+
+	it("keeps the join for an entity whose primary key has a date-time column, which TypeORM maps back to its rows by a millisecond Date", () => {
+		expect(ApiRouteResponseRelationRead(dataSource.getRepository(RelationReadUnitLedgerEntity), reference({ target: true }))).toEqual({ properties: { relationLoadStrategy: "join", relations: { target: true } }, referenceRelations: [] });
+	});
+
+	it("reads the reference from join columns for an entity keyed by a calendar date", () => {
+		expect(ApiRouteResponseRelationRead(dataSource.getRepository(RelationReadUnitDayEntity), reference({ target: true })).referenceRelations).toEqual(["target"]);
 	});
 
 	it("keeps the configured load of a route without a reference", () => {

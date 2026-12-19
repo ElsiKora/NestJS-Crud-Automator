@@ -172,6 +172,7 @@ A to-one relation that a route publishes only as its reference often needs no jo
 - it is a `@ManyToOne`, or a `@OneToOne` with `@JoinColumn` on this side;
 - every column of the reference is a column its join columns reference, such as `id` for `authorId → id`, or `code` and `region` for a composite `(pairCode → code, pairRegion → region)`;
 - it is not `eager`, its target has no `@DeleteDateColumn`, and its target is not part of a single-table hierarchy (`@TableInheritance` or `@ChildEntity`), so the reference stays whatever the join reads for a row of another subtype.
+- the entity that holds it has no primary key column that may store below the millisecond: a date-time or instant column with precision 4 to 6 or none, such as a `timestamptz` `createdAt` that `now()` fills, a MySQL `datetime(6)` or a SQL Server `datetime2`; on the SQLite family any `datetime` key counts, because SQLite keeps the text a writer gives. TypeORM maps the ids back to the rows by the key as a JavaScript `Date` holds it, so two rows of one id in one millisecond would share one reference. Such an entity loads the relation through the join, which reads each row's own related row; this depends only on the entity metadata, so every route of it does the same. A `date` key, or a `timestamptz(3)` key, keeps the join columns.
 
 Every other relation is loaded as before, by a join or by the `relationLoadStrategy`. GET, GET_LIST on PAGE and CURSOR, the reads that answer generated `POST`, `PUT` and `PATCH`, and custom routes that load `relations.response` follow the same rule.
 
@@ -842,6 +843,8 @@ From 5.5.1, a response reference is the target's primary key (see [Reference Pro
 | `include` of a relation only a `@ChildEntity` of a single table inheritance root declares, to a target whose primary key is not `id` alone | `{ id }` on the wire, every primary key column in Swagger                                   | every primary key column on the wire, as in Swagger                                           |
 
 Regenerate clients from the new OpenAPI document where a relation gains or changes reference keys. For a route that fails startup, remove `reference.key`, so the reference sends the primary key, or name a unique column of the target; use OBJECT for a target keyed by several columns; key a target with an embedded primary key column by columns of its own.
+
+From 5.5.1, a reference to a `@ManyToOne` or owning `@OneToOne` of an entity whose primary key has a column that may store below the millisecond (a date-time or instant column with precision 4 to 6 or none, or any `datetime` on the SQLite family) is read through the join, not from the join columns. Before, two rows of one id in one millisecond with different related rows answered both with the reference of one of them. A join column that names no row now publishes `null` for such an entity, as a join does, instead of a reference built from the join columns, and subscribers before the projection see the loaded related row. See [References Read From Join Columns](#references-read-from-join-columns).
 
 ### 5.5.0
 

@@ -5,6 +5,7 @@ import type { FindOptionsRelations, RelationMetadata } from "typeorm";
 
 import { ApiRouteResponseReferenceKeys } from "@utility/api/route/response/reference-keys.utility";
 import { DatabaseTypeOrmIsRepository } from "@utility/database/typeorm/is/repository.utility";
+import { DatabaseTypeOrmIsSubMillisecondKey } from "@utility/database/typeorm/is/sub-millisecond-key.utility";
 
 /**
  * Builds the relation options of a read whose result a route answers with its `relations.response` config.
@@ -12,7 +13,9 @@ import { DatabaseTypeOrmIsRepository } from "@utility/database/typeorm/is/reposi
  * only as its reference. Its target must have no soft-delete column and no single-table-inheritance discriminator, since a join leaves a soft-deleted row, or a row of another subtype, out and the reference must stay null for it. When its join columns reference every column the reference publishes (the target's primary key, or the one `reference.key` names), the row's own join column values
  * already hold the reference, so the read takes it from them through TypeORM `loadRelationIds`, without a join. The value
  * is then an object of the referenced columns, such as `{ id }` or `{ id, createdAt }`, which names a row even when no
- * related row exists. Every other relation, every relation of a route without a `reference`, and every relation of a repository whose metadata is unavailable, is loaded as `include` says.
+ * related row exists. TypeORM maps such ids back to the rows by their primary key as it hydrates it, a JavaScript `Date` for a date-time column, so an entity whose primary key
+ * has a column that may store below the millisecond (`DatabaseTypeOrmIsSubMillisecondKey`) loads every relation through the join instead: two rows of one id
+ * in one millisecond would otherwise share one reference. That depends only on the entity metadata. Every other relation, every relation of a route without a `reference`, and every relation of a repository whose metadata is unavailable, is loaded as `include` says.
  * @template E - Entity type of the read.
  * @param {unknown} repository - Repository of the service that reads, as the service exposes it.
  * @param {IApiControllerPropertiesRouteBaseRelationsResponse<E> | undefined} responseRelations - Response relation config of the route.
@@ -26,7 +29,7 @@ export function ApiRouteResponseRelationRead<E>(repository: unknown, responseRel
 	// A route with no reference, such as a custom route that only loads, publishes no relation as a reference.
 	const reference: IApiControllerPropertiesRouteBaseRelationsResponse<E>["reference"] | undefined = responseRelations?.reference;
 
-	if (!include || !reference || !DatabaseTypeOrmIsRepository(repository) || !repository.manager.dataSource.isInitialized) {
+	if (!include || !reference || !DatabaseTypeOrmIsRepository(repository) || !repository.manager.dataSource.isInitialized || repository.metadata.primaryColumns.some((column: TTypeOrmColumnMetadata): boolean => DatabaseTypeOrmIsSubMillisecondKey(repository.manager.dataSource.driver, column))) {
 		return unchanged;
 	}
 
