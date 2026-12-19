@@ -13,11 +13,15 @@ import { KeyPageHolderEntity } from "@test/unit/class/api/function/fixture/key-p
 import { KEY_PAGE_INSTANT_INPUTS, KeyPageInstantEntity } from "@test/unit/class/api/function/fixture/key-page-instant.entity";
 import { KeyPageJournalEntity } from "@test/unit/class/api/function/fixture/key-page-journal.entity";
 import { KeyPageLedgerEntity } from "@test/unit/class/api/function/fixture/key-page-ledger.entity";
+import { KeyPageMicroHolderEntity } from "@test/unit/class/api/function/fixture/key-page-micro-holder.entity";
+import { KeyPageMicroLedgerEntity } from "@test/unit/class/api/function/fixture/key-page-micro-ledger.entity";
+import { KeyPageMicroLocalEntity } from "@test/unit/class/api/function/fixture/key-page-micro-local.entity";
 import { KeyPageMssqlEntity } from "@test/unit/class/api/function/fixture/key-page-mssql.entity";
 import { KeyPageReceiptEntity } from "@test/unit/class/api/function/fixture/key-page-receipt.entity";
 import { KeyPageWalletEntity } from "@test/unit/class/api/function/fixture/key-page-wallet.entity";
 import { AuthorizationScopeMergeWhere } from "@utility/authorization/scope-merge-where.utility";
 import { LoggerUtility } from "@utility/logger.utility";
+import { DriverUtils } from "typeorm/driver/DriverUtils.js";
 import { And, Between, DataSource, Equal, In, IsNull, LessThan, LessThanOrEqual, MoreThan, MoreThanOrEqual, Not, SelectQueryBuilder } from "typeorm";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -27,7 +31,7 @@ const HISTORIC_KEY: string = "1800-06-01 14:30:17+02:30:17";
 const LEDGER_ID: string = "00000000-0000-4000-8000-000000000001";
 
 const createDataSource = async (relationLoadStrategy?: "join" | "query"): Promise<DataSource> => {
-	const dataSource: DataSource = new DataSource({ entities: [KeyPageAccountEntity, KeyPageAuditorEntity, KeyPageBatchEntity, KeyPageCalendarEntity, KeyPageDayEntity, KeyPageEntryEntity, KeyPageHolderEntity, KeyPageInstantEntity, KeyPageJournalEntity, KeyPageLedgerEntity, KeyPageReceiptEntity, KeyPageWalletEntity], type: "postgres", ...(relationLoadStrategy ? { relationLoadStrategy } : {}) });
+	const dataSource: DataSource = new DataSource({ entities: [KeyPageAccountEntity, KeyPageAuditorEntity, KeyPageBatchEntity, KeyPageCalendarEntity, KeyPageDayEntity, KeyPageEntryEntity, KeyPageHolderEntity, KeyPageInstantEntity, KeyPageJournalEntity, KeyPageLedgerEntity, KeyPageMicroHolderEntity, KeyPageMicroLedgerEntity, KeyPageMicroLocalEntity, KeyPageReceiptEntity, KeyPageWalletEntity], type: "postgres", ...(relationLoadStrategy ? { relationLoadStrategy } : {}) });
 
 	// Metadata is enough to build SQL; the tests never connect.
 	await (dataSource as unknown as { buildMetadatas: () => Promise<void> }).buildMetadatas();
@@ -144,7 +148,7 @@ describe("ApiFunctionKeyPageLoader", () => {
 			});
 		};
 
-		it("selects the exact UTC text in the single statement of an unjoined read and records it by primary key", async () => {
+		it("selects the exact UTC text in the single statement of an unjoined read and records it item by item", async () => {
 			stubExactQueries();
 
 			const page = await ApiFunctionKeyPageLoader.findManyExact(ledgers, { order: { postedAt: "DESC" }, take: 3, where: { accountId: "account-a" } }, ["postedAt"]);
@@ -155,10 +159,10 @@ describe("ApiFunctionKeyPageLoader", () => {
 			expect(exactQuery?.sql).toContain(EXACT_SELECTION);
 			expect(exactQuery?.sql).toContain('"KeyPageLedgerEntity"."id" AS "crud_automator_exact_key_0"');
 			expect(exactQuery?.sql).toContain('"KeyPageLedgerEntity"."postedAt" AS "crud_automator_exact_key_1"');
+			expect(exactQuery?.sql).not.toContain("crud_automator_key_text");
 			expect(exactQuery?.sql).toMatch(/LIMIT 3$/u);
 			expect(page.items).toBe(entities);
-			expect(page.values.get(page.keyOf(entities[0] as KeyPageLedgerEntity))).toEqual(["2026-01-01T12:00:00.123400Z"]);
-			expect(page.values.size).toBe(1);
+			expect(page.values).toEqual([["2026-01-01T12:00:00.123400Z"]]);
 		});
 
 		it("selects the exact UTC text in the entity step of a joined temporal-key page, not in its key step", async () => {
@@ -172,7 +176,7 @@ describe("ApiFunctionKeyPageLoader", () => {
 			expect(exactQuery?.sql).toContain(EXACT_SELECTION);
 			expect(exactQuery?.sql).toContain('(("KeyPageLedgerEntity"."id" = $1 AND "KeyPageLedgerEntity"."postedAt" = $2))');
 			expect(entityQueries).toEqual([]);
-			expect(page.values.get(page.keyOf(entities[0] as KeyPageLedgerEntity))).toEqual(["2026-01-01T12:00:00.123400Z"]);
+			expect(page.values).toEqual([["2026-01-01T12:00:00.123400Z"]]);
 		});
 
 		it("reads nothing more and records nothing for an empty joined page", async () => {
@@ -183,7 +187,7 @@ describe("ApiFunctionKeyPageLoader", () => {
 
 			expect(exactQueries).toEqual([]);
 			expect(page.items).toEqual([]);
-			expect(page.values.size).toBe(0);
+			expect(page.values).toEqual([]);
 		});
 
 		it("keeps the era of a value before the common era, which no cursor token value accepts", async () => {
@@ -192,7 +196,7 @@ describe("ApiFunctionKeyPageLoader", () => {
 
 			const page = await ApiFunctionKeyPageLoader.findManyExact(ledgers, { take: 3 }, ["postedAt"]);
 
-			expect(page.values.get(page.keyOf(entities[0] as KeyPageLedgerEntity))).toEqual(["0044-03-15T12:00:00.123456ZBC"]);
+			expect(page.values).toEqual([["0044-03-15T12:00:00.123456ZBC"]]);
 		});
 
 		it("records a row once when joins repeat it with the same text", async () => {
@@ -201,7 +205,24 @@ describe("ApiFunctionKeyPageLoader", () => {
 
 			const page = await ApiFunctionKeyPageLoader.findManyExact(ledgers, { take: 3 }, ["postedAt"]);
 
-			expect(page.values.size).toBe(1);
+			expect(page.values).toEqual([["2026-01-01T12:00:00.123400Z"]]);
+		});
+
+		it("records two rows of one id in one millisecond as two items, in statement order, by the text of a microsecond key", async () => {
+			stubExactQueries();
+			const microLedgers: Repository<KeyPageMicroLedgerEntity> = dataSource.getRepository(KeyPageMicroLedgerEntity);
+			const pair: Array<KeyPageMicroLedgerEntity> = [Object.assign(new KeyPageMicroLedgerEntity(), { createdAt: POSTED_AT, id: LEDGER_ID }), Object.assign(new KeyPageMicroLedgerEntity(), { createdAt: POSTED_AT, id: LEDGER_ID })];
+
+			entities = pair as unknown as Array<KeyPageLedgerEntity>;
+			rawRows = [
+				{ crud_automator_exact_key_0: POSTED_AT, crud_automator_exact_key_1: LEDGER_ID, crud_automator_exact_value_0: "2026-01-01T12:00:00.123400ZAD", crud_automator_key_text_0: "2026-01-01T12:00:00.123400ZAD" },
+				{ crud_automator_exact_key_0: POSTED_AT, crud_automator_exact_key_1: LEDGER_ID, crud_automator_exact_value_0: "2026-01-01T12:00:00.123900ZAD", crud_automator_key_text_0: "2026-01-01T12:00:00.123900ZAD" },
+			];
+
+			const page = await ApiFunctionKeyPageLoader.findManyExact(microLedgers, { take: 3 }, ["createdAt"]);
+
+			expect(exactQueries[0]?.sql).toContain(`to_char("KeyPageMicroLedgerEntity"."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"BC') AS "crud_automator_key_text_0"`);
+			expect(page.values).toEqual([["2026-01-01T12:00:00.123400Z"], ["2026-01-01T12:00:00.123900Z"]]);
 		});
 
 		it.each([
@@ -282,7 +303,7 @@ describe("ApiFunctionKeyPageLoader", () => {
 	it("fails closed when a joined temporal-key page orders by a relation", async () => {
 		stubQueries();
 
-		await expect(ApiFunctionKeyPageLoader.findMany(ledgers, { order: { account: { name: "ASC" } }, take: 2 })).rejects.toThrow('Paged read of entity "KeyPageLedgerEntity" cannot order by relation path "account": an entity with a temporal primary key and joined relations pages only by its own columns');
+		await expect(ApiFunctionKeyPageLoader.findMany(ledgers, { order: { account: { name: "ASC" } }, take: 2 })).rejects.toThrow('Paged read of entity "KeyPageLedgerEntity" cannot order by relation path "account": a paged joined read of an entity with a temporal primary key, or of an entity that joins a key stored below the millisecond, pages only by its own columns');
 		expect(rawQueries).toEqual([]);
 	});
 
@@ -486,7 +507,7 @@ describe("ApiFunctionKeyPageLoader", () => {
 		const error = vi.spyOn(LoggerUtility.prototype, "error");
 
 		await expect(ApiFunctionKeyPageLoader.findMany(ledgers, { order: { account: { name: "ASC" } }, take: 2 })).rejects.toThrow("relation path");
-		expect(error).toHaveBeenCalledExactlyOnceWith('Paged read of entity "KeyPageLedgerEntity" cannot order by relation path "account": an entity with a temporal primary key and joined relations pages only by its own columns');
+		expect(error).toHaveBeenCalledExactlyOnceWith('Paged read of entity "KeyPageLedgerEntity" cannot order by relation path "account": a paged joined read of an entity with a temporal primary key, or of an entity that joins a key stored below the millisecond, pages only by its own columns');
 	});
 
 	it("fails every read with a relation load over temporal values before any query runs", async () => {
@@ -768,6 +789,219 @@ describe("ApiFunctionKeyPageLoader", () => {
 			await ApiFunctionKeyPageLoader.findMany(cockroach.getRepository(KeyPageCreatedEntity), { where: { createdAt: INSTANT } });
 
 			expect(entityQueries[0]?.parameters).toEqual(["1800-06-01T12:00:00.000Z"]);
+		});
+	});
+
+	describe("hydrating a key that stores below the millisecond by its text", () => {
+		const CREATED_AT: Date = new Date("2026-01-01T12:00:07.200Z");
+		const HOLDER_ID: string = "00000000-0000-4000-8000-0000000000aa";
+		const KEY_TEXT: string = `to_char("KeyPageMicroLedgerEntity"."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"BC') AS "crud_automator_key_text_0"`;
+		let loaded: Array<Array<Record<string, unknown>>>;
+		let statements: Array<TCapturedQuery>;
+		let sourceRows: Array<Record<string, unknown>>;
+
+		/**
+		 * Runs each builder read through the instance's raw-row loading, with pg's raw rows stubbed, and records the rows TypeORM would hydrate.
+		 */
+		const stubRawRows = (): void => {
+			loaded = [];
+			statements = [];
+			sourceRows = [];
+			vi.spyOn(SelectQueryBuilder.prototype as unknown as { loadRawResults: () => Promise<Array<Record<string, unknown>>> }, "loadRawResults").mockImplementation(async (): Promise<Array<Record<string, unknown>>> => sourceRows.map((row: Record<string, unknown>): Record<string, unknown> => ({ ...row })));
+			const run = async function (this: SelectQueryBuilder<ObjectLiteral>): Promise<Array<Record<string, unknown>>> {
+				statements.push(capture(this));
+				const rows: Array<Record<string, unknown>> = await (Reflect.get(this, "loadRawResults") as (queryRunner: unknown) => Promise<Array<Record<string, unknown>>>)(undefined);
+
+				loaded.push(rows);
+
+				return rows;
+			};
+
+			vi.spyOn(SelectQueryBuilder.prototype, "getMany").mockImplementation(async function (this: SelectQueryBuilder<ObjectLiteral>): Promise<Array<never>> {
+				await run.call(this);
+
+				return [];
+			});
+			vi.spyOn(SelectQueryBuilder.prototype, "getOne").mockImplementation(async function (this: SelectQueryBuilder<ObjectLiteral>): Promise<never> {
+				await run.call(this);
+
+				return null as never;
+			});
+			vi.spyOn(SelectQueryBuilder.prototype, "getManyAndCount").mockImplementation(async function (this: SelectQueryBuilder<ObjectLiteral>): Promise<[Array<never>, number]> {
+				await run.call(this);
+
+				return [[], 0];
+			});
+			vi.spyOn(SelectQueryBuilder.prototype, "getRawAndEntities").mockImplementation(async function (this: SelectQueryBuilder<ObjectLiteral>): Promise<{ entities: Array<never>; raw: Array<never> }> {
+				return { entities: [], raw: (await run.call(this)) as Array<never> };
+			});
+		};
+
+		it("builds the statement of the repository read, without a key text selection, for an entity whose key keeps at most milliseconds", async () => {
+			stubRawRows();
+			const find = vi.spyOn(ledgers, "find").mockResolvedValue([]);
+			const findAndCount = vi.spyOn(ledgers, "findAndCount").mockResolvedValue([[], 0]);
+			const findOne = vi.spyOn(ledgers, "findOne").mockResolvedValue(null);
+
+			await ApiFunctionKeyPageLoader.findMany(ledgers, { relations: { account: true }, where: { accountId: "account-a" } });
+			await ApiFunctionKeyPageLoader.findAndCount(ledgers, { take: 2 });
+			await ApiFunctionKeyPageLoader.findOne(ledgers, { where: { accountId: "account-a" } });
+			await ApiFunctionKeyPageLoader.findSole(ledgers, { where: { accountId: "account-a" } });
+
+			expect(find).toHaveBeenCalledTimes(1);
+			expect(findAndCount).toHaveBeenCalledTimes(1);
+			expect(findOne).toHaveBeenCalledTimes(1);
+			expect(statements).toHaveLength(1);
+			expect(statements[0]?.sql).not.toContain("crud_automator_key_text");
+			expect(statements[0]?.sql).not.toContain("to_char");
+		});
+
+		it.each([
+			["findMany", (repository: Repository<KeyPageMicroLedgerEntity>): Promise<unknown> => ApiFunctionKeyPageLoader.findMany(repository, { where: { holderId: HOLDER_ID } })],
+			["findAndCount", (repository: Repository<KeyPageMicroLedgerEntity>): Promise<unknown> => ApiFunctionKeyPageLoader.findAndCount(repository, { skip: 1, take: 2 })],
+			["findOne", (repository: Repository<KeyPageMicroLedgerEntity>): Promise<unknown> => ApiFunctionKeyPageLoader.findOne(repository, { where: { holderId: HOLDER_ID } })],
+			["findSole", (repository: Repository<KeyPageMicroLedgerEntity>): Promise<unknown> => ApiFunctionKeyPageLoader.findSole(repository, { where: { holderId: HOLDER_ID } })],
+		] as const)("selects the key text and hands it to TypeORM in %s of a microsecond-key entity", async (_label, read) => {
+			stubRawRows();
+			const microLedgers: Repository<KeyPageMicroLedgerEntity> = dataSource.getRepository(KeyPageMicroLedgerEntity);
+			const find = vi.spyOn(microLedgers, "find");
+
+			sourceRows = [
+				{ crud_automator_key_text_0: "2026-01-01T12:00:07.200100ZAD", KeyPageMicroLedgerEntity_createdAt: CREATED_AT, KeyPageMicroLedgerEntity_id: LEDGER_ID },
+				{ crud_automator_key_text_0: "2026-01-01T12:00:07.200900ZAD", KeyPageMicroLedgerEntity_createdAt: CREATED_AT, KeyPageMicroLedgerEntity_id: LEDGER_ID },
+			];
+
+			await read(microLedgers);
+
+			expect(find).not.toHaveBeenCalled();
+			expect(statements[0]?.sql).toContain(KEY_TEXT);
+			expect(loaded[0]?.map((row: Record<string, unknown>): unknown => row.KeyPageMicroLedgerEntity_createdAt)).toEqual(["2026-01-01T12:00:07.200100Z", "2026-01-01T12:00:07.200900Z"]);
+		});
+
+		it("hands TypeORM the key text of a joined entity whose key stores below the millisecond, and keeps a join without a match", async () => {
+			stubRawRows();
+			const holders: Repository<KeyPageMicroHolderEntity> = dataSource.getRepository(KeyPageMicroHolderEntity);
+
+			await ApiFunctionKeyPageLoader.findMany(holders, { relations: { ledgers: true }, where: { id: HOLDER_ID } });
+
+			const joinAlias: string | undefined = /to_char\("(?<alias>[^"]+)"\."createdAt" AT TIME ZONE 'UTC', '[^']+'\) AS "crud_automator_key_text_j1_0"/u.exec(statements[0]?.sql ?? "")?.groups?.alias;
+			// TypeORM hashes a raw alias past the driver's alias length, as it does for this join.
+			const rawKey = (column: string): string => DriverUtils.buildAlias(dataSource.driver, undefined, String(joinAlias), column);
+
+			expect(joinAlias).toBeDefined();
+			expect(statements[0]?.sql).toContain(`AS "${rawKey("createdAt")}"`);
+			expect(statements[0]?.sql).not.toContain('AS "crud_automator_key_text_0"');
+
+			stubRawRows();
+			sourceRows = [
+				{ crud_automator_key_text_j1_0: "2026-01-01T12:00:07.200100ZAD", KeyPageMicroHolderEntity_id: HOLDER_ID, [rawKey("createdAt")]: CREATED_AT, [rawKey("id")]: LEDGER_ID },
+				{ crud_automator_key_text_j1_0: "2026-01-01T12:00:07.200900ZAD", KeyPageMicroHolderEntity_id: HOLDER_ID, [rawKey("createdAt")]: CREATED_AT, [rawKey("id")]: LEDGER_ID },
+				{ crud_automator_key_text_j1_0: null, KeyPageMicroHolderEntity_id: "00000000-0000-4000-8000-0000000000bb", [rawKey("createdAt")]: null, [rawKey("id")]: null },
+			];
+
+			await ApiFunctionKeyPageLoader.findMany(holders, { relations: { ledgers: true }, where: { id: HOLDER_ID } });
+
+			expect(loaded[0]?.map((row: Record<string, unknown>): unknown => row[rawKey("createdAt")])).toEqual(["2026-01-01T12:00:07.200100Z", "2026-01-01T12:00:07.200900Z", null]);
+		});
+
+		it.each([
+			["findAndCount", (repository: Repository<KeyPageMicroHolderEntity>): Promise<unknown> => ApiFunctionKeyPageLoader.findAndCount(repository, { relations: { ledgers: true }, take: 2 })],
+			["findOne", (repository: Repository<KeyPageMicroHolderEntity>): Promise<unknown> => ApiFunctionKeyPageLoader.findOne(repository, { relations: { ledgers: true }, where: { id: HOLDER_ID } })],
+			["findSole", (repository: Repository<KeyPageMicroHolderEntity>): Promise<unknown> => ApiFunctionKeyPageLoader.findSole(repository, { relations: { ledgers: true }, where: { id: HOLDER_ID } })],
+		] as const)("pages %s of an entity that joins a key stored below the millisecond through its key page, so the statement that loads the rows reads the key text", async (_label, read) => {
+			stubRawRows();
+			const holders: Repository<KeyPageMicroHolderEntity> = dataSource.getRepository(KeyPageMicroHolderEntity);
+			const keyPages: Array<TCapturedQuery> = [];
+
+			vi.spyOn(SelectQueryBuilder.prototype, "getRawMany").mockImplementation(async function (this: SelectQueryBuilder<ObjectLiteral>): Promise<Array<never>> {
+				keyPages.push(capture(this));
+
+				return [{ key_0: HOLDER_ID, primary_0: HOLDER_ID }] as Array<never>;
+			});
+			vi.spyOn(SelectQueryBuilder.prototype, "getCount").mockResolvedValue(1);
+
+			await read(holders);
+
+			const joinAlias: string | undefined = /to_char\("(?<alias>[^"]+)"\."createdAt" AT TIME ZONE 'UTC', '[^']+'\) AS "crud_automator_key_text_j1_0"/u.exec(statements[0]?.sql ?? "")?.groups?.alias;
+			const rawKey = (column: string): string => DriverUtils.buildAlias(dataSource.driver, undefined, String(joinAlias), column);
+
+			expect(keyPages[0]?.sql).toContain('"crud_automator_key_page"');
+			expect(statements).toHaveLength(1);
+			expect(joinAlias).toBeDefined();
+			expect(statements[0]?.sql).not.toMatch(/\b(?:LIMIT|OFFSET)\b/u);
+
+			stubRawRows();
+			vi.spyOn(SelectQueryBuilder.prototype, "getRawMany").mockResolvedValue([{ key_0: HOLDER_ID, primary_0: HOLDER_ID }]);
+			vi.spyOn(SelectQueryBuilder.prototype, "getCount").mockResolvedValue(1);
+			sourceRows = [
+				{ crud_automator_key_text_j1_0: "2026-01-01T12:00:07.200100ZAD", KeyPageMicroHolderEntity_id: HOLDER_ID, [rawKey("createdAt")]: CREATED_AT, [rawKey("id")]: LEDGER_ID },
+				{ crud_automator_key_text_j1_0: "2026-01-01T12:00:07.200900ZAD", KeyPageMicroHolderEntity_id: HOLDER_ID, [rawKey("createdAt")]: CREATED_AT, [rawKey("id")]: LEDGER_ID },
+			];
+
+			await read(holders);
+
+			expect(loaded[0]?.map((row: Record<string, unknown>): unknown => row[rawKey("createdAt")])).toEqual(["2026-01-01T12:00:07.200100Z", "2026-01-01T12:00:07.200900Z"]);
+		});
+
+		it("refuses a relation order in a paged read of an entity that joins a key stored below the millisecond", async () => {
+			const holders: Repository<KeyPageMicroHolderEntity> = dataSource.getRepository(KeyPageMicroHolderEntity);
+
+			await expect(ApiFunctionKeyPageLoader.findAndCount(holders, { order: { ledgers: { id: "ASC" } }, relations: { ledgers: true }, take: 2 })).rejects.toThrow('Paged read of entity "KeyPageMicroHolderEntity" cannot order by relation path "ledgers": a paged joined read of an entity with a temporal primary key, or of an entity that joins a key stored below the millisecond, pages only by its own columns');
+		});
+
+		it("leaves the paged joined read of an entity without a temporal key, that joins no key stored below the millisecond, to TypeORM", async () => {
+			const calendars: Repository<KeyPageCalendarEntity> = dataSource.getRepository(KeyPageCalendarEntity);
+			const findAndCount = vi.spyOn(calendars, "findAndCount").mockResolvedValue([[], 0]);
+
+			await ApiFunctionKeyPageLoader.findAndCount(calendars, { relations: { days: true }, take: 2 });
+
+			expect(findAndCount).toHaveBeenCalledOnce();
+		});
+
+		it("reads a timestamp key without a time zone as the wall-clock text pg also parses as local time", async () => {
+			stubRawRows();
+			const locals: Repository<KeyPageMicroLocalEntity> = dataSource.getRepository(KeyPageMicroLocalEntity);
+			const bookedAt: Date = new Date(2026, 0, 1, 12, 0, 7, 200);
+
+			sourceRows = [{ crud_automator_key_text_0: "2026-01-01T12:00:07.200100AD", KeyPageMicroLocalEntity_bookedAt: bookedAt, KeyPageMicroLocalEntity_id: LEDGER_ID }];
+
+			await ApiFunctionKeyPageLoader.findMany(locals, {});
+
+			expect(statements[0]?.sql).toContain(`to_char("KeyPageMicroLocalEntity"."bookedAt", 'YYYY-MM-DD"T"HH24:MI:SS.USBC') AS "crud_automator_key_text_0"`);
+			expect(loaded[0]?.[0]?.KeyPageMicroLocalEntity_bookedAt).toBe("2026-01-01T12:00:07.200100");
+		});
+
+		it("keeps the raw Date of a key before the common era", async () => {
+			stubRawRows();
+			const ancient: Date = new Date("-000043-03-15T12:00:00.123Z");
+
+			sourceRows = [{ crud_automator_key_text_0: "0044-03-15T12:00:00.123456ZBC", KeyPageMicroLedgerEntity_createdAt: ancient, KeyPageMicroLedgerEntity_id: LEDGER_ID }];
+
+			await ApiFunctionKeyPageLoader.findMany(dataSource.getRepository(KeyPageMicroLedgerEntity), {});
+
+			expect(loaded[0]?.[0]?.KeyPageMicroLedgerEntity_createdAt).toBe(ancient);
+		});
+
+		it.each([
+			["key text that hydrates to another instant", { crud_automator_key_text_0: "2026-01-01T12:00:07.300100ZAD", KeyPageMicroLedgerEntity_createdAt: CREATED_AT, KeyPageMicroLedgerEntity_id: LEDGER_ID }, "hydrates to another instant"],
+			["a row without the raw key value", { crud_automator_key_text_0: "2026-01-01T12:00:07.200100ZAD", KeyPageMicroLedgerEntity_id: LEDGER_ID }, 'found no raw value "KeyPageMicroLedgerEntity_createdAt"'],
+		] as const)("fails closed on %s", async (_label, row, message) => {
+			stubRawRows();
+			sourceRows = [row];
+
+			await expect(ApiFunctionKeyPageLoader.findMany(dataSource.getRepository(KeyPageMicroLedgerEntity), {})).rejects.toThrow(message);
+		});
+
+		it("keeps the swap on the one builder it read with", async () => {
+			stubRawRows();
+			const microLedgers: Repository<KeyPageMicroLedgerEntity> = dataSource.getRepository(KeyPageMicroLedgerEntity);
+
+			await ApiFunctionKeyPageLoader.findMany(microLedgers, {});
+
+			const later: SelectQueryBuilder<KeyPageMicroLedgerEntity> = microLedgers.createQueryBuilder("ledger");
+
+			expect(Object.hasOwn(later, "loadRawResults")).toBe(false);
+			expect(later.getQuery()).not.toContain("crud_automator_key_text");
 		});
 	});
 });

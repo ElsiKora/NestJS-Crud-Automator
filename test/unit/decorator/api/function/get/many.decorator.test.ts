@@ -151,13 +151,12 @@ describe("ApiFunctionGetMany", () => {
 		const service = new GetManyService(createGeneratedRepository(find));
 		const request = { order: { id: "ASC" as const }, take: 3, where: { id: "scope" } };
 		const capture: ApiControllerGeneratedExactOrderCapture = new ApiControllerGeneratedExactOrderCapture(["createdAt"]);
-		const keyOf = (item: object): string => String((item as GetManyEntity).id);
-		const findManyExact = vi.spyOn(ApiFunctionKeyPageLoader, "findManyExact").mockResolvedValue({ items: [{ id: "id-1" }], keyOf, values: new Map<string, ReadonlyArray<string>>([["id-1", ["2026-01-01T12:00:00.123400Z"]]]) });
+		const findManyExact = vi.spyOn(ApiFunctionKeyPageLoader, "findManyExact").mockResolvedValue({ items: [{ id: "id-1" }], values: [["2026-01-01T12:00:00.123400Z"]] });
 		const recordedBeforeAfter: Array<boolean> = [];
 
 		vi.spyOn(ApiSubscriberExecutor, "executeFunctionBeforeSubscribers").mockResolvedValue(undefined);
 		vi.spyOn(ApiSubscriberExecutor, "executeFunctionSubscribers").mockImplementation(async () => {
-			recordedBeforeAfter.push(capture.read({ id: "id-1" }).length === 1);
+			recordedBeforeAfter.push(capture.read(0, { id: "id-1" }).length === 1);
 
 			return undefined;
 		});

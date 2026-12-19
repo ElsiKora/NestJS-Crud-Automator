@@ -50,15 +50,13 @@ const compilePlan = (entity: typeof CompositeTimestampCursorQueryEntity | typeof
 	return ApiControllerGetListQueryPlanCompiler.compile(CursorQueryController, entity, metadata, routeConfig as never) as TApiControllerGetListQueryCompiledPlan<EApiControllerGetListQueryPaginationMode.CURSOR>;
 };
 
-const keyOf = (item: object): string => String((item as TExactRow).id);
-
 /**
  * Reads a window the way the built-in getMany does: it records the exact text of every row it read into the window capture.
  * @param {ReadonlyArray<{ exact: string; row: TExactRow }>} rows - Rows the statement reads, with their exact text
  * @returns {Array<TExactRow>} The rows
  */
 const readWindow = (rows: ReadonlyArray<{ exact: string; row: TExactRow }>): Array<TExactRow> => {
-	ApiControllerGeneratedGetManyContract.getExactOrderCapture()?.record(keyOf, new Map<string, ReadonlyArray<string>>(rows.map(({ exact, row }: { exact: string; row: TExactRow }): [string, ReadonlyArray<string>] => [row.id, [exact]])));
+	ApiControllerGeneratedGetManyContract.getExactOrderCapture()?.record(rows.map(({ exact }: { exact: string; row: TExactRow }): ReadonlyArray<string> => [exact]));
 
 	return rows.map(({ row }: { exact: string; row: TExactRow }): TExactRow => ({ ...row }));
 };
@@ -160,7 +158,25 @@ describe("ApiControllerGetListCursorRuntime over a microsecond timestamptz", () 
 
 				return [first as TExactRow, { createdAt: new Date("2026-01-01T12:00:00.123Z"), id: ID_B }, overflow as TExactRow];
 			}),
-		).rejects.toThrow("statement did not read");
+		).rejects.toThrow("returned 3 items but its statement read 2");
+	});
+
+	it("fails as an internal contract error when an AFTER getMany subscriber drops a row of the window", async () => {
+		// getMany records the statement's rows before AFTER subscribers run; the subscriber then drops one.
+		await expect(execute(exactPlan, async (): Promise<Array<TExactRow>> => readWindow(ROWS).slice(1))).rejects.toThrow("returned 2 items but its statement read 3");
+	});
+
+	it("fails as an internal contract error when an AFTER getMany subscriber moves a row of another millisecond onto a cursor position", async () => {
+		const rows: ReadonlyArray<{ exact: string; row: TExactRow }> = [ROWS[0] as { exact: string; row: TExactRow }, { exact: "2026-01-01T12:00:00.122100Z", row: { createdAt: new Date("2026-01-01T12:00:00.122Z"), id: ID_B } }, { exact: "2026-01-01T12:00:00.121100Z", row: { createdAt: new Date("2026-01-01T12:00:00.121Z"), id: ID_C } }];
+
+		await expect(
+			execute(exactPlan, async (): Promise<Array<TExactRow>> => {
+				const [first, ...rest] = readWindow(rows);
+
+				// The rotation puts the third row of the statement at the window's last position, which becomes the next cursor.
+				return [...rest, first as TExactRow];
+			}),
+		).rejects.toThrow("a function subscriber replaced or moved a row");
 	});
 
 	it("keeps a millisecond timestamptz on the Date path without a capture", async () => {
@@ -180,10 +196,17 @@ describe("ApiControllerGeneratedExactOrderCapture", () => {
 	it("records the window values once", () => {
 		const capture: ApiControllerGeneratedExactOrderCapture = new ApiControllerGeneratedExactOrderCapture(["createdAt"]);
 
-		capture.record(keyOf, new Map<string, ReadonlyArray<string>>([[ID_A, ["2026-01-01T12:00:00.123900Z"]]]));
+		const item: { createdAt: Date } = { createdAt: new Date("2026-01-01T12:00:00.123Z") };
 
-		expect(capture.read({ id: ID_A })).toEqual(["2026-01-01T12:00:00.123900Z"]);
-		expect(() => capture.record(keyOf, new Map<string, ReadonlyArray<string>>())).toThrow("recorded its exact order values twice");
+		expect(() => capture.read(0, item)).toThrow("did not record its exact order values");
+
+		capture.record([["2026-01-01T12:00:00.123900Z"]]);
+
+		expect(capture.read(0, item)).toEqual(["2026-01-01T12:00:00.123900Z"]);
+		expect(() => capture.read(1, item)).toThrow("returned an item its statement did not read");
+		expect(() => capture.read(0, { createdAt: new Date("2026-01-01T12:00:00.124Z") })).toThrow("a function subscriber replaced or moved a row");
+		expect(() => capture.assertWindow(2)).toThrow("returned 2 items but its statement read 1");
+		expect(() => capture.record([])).toThrow("recorded its exact order values twice");
 	});
 
 	it("asks for an active cursor session before a window can capture", () => {

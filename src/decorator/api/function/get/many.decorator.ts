@@ -165,7 +165,7 @@ async function executor<E extends IApiBaseEntity>(options: IApiFunctionGetManyEx
 		if (exactOrderCapture) {
 			const exactPage: IApiFunctionKeyPageLoaderExactPage<E> = await ApiFunctionKeyPageLoader.findManyExact(readRepository, properties, exactOrderCapture.fields);
 
-			exactOrderCapture.record(exactPage.keyOf, exactPage.values);
+			exactOrderCapture.record(exactPage.values);
 			items = exactPage.items;
 		} else {
 			items = await ApiFunctionKeyPageLoader.findMany(readRepository, properties);

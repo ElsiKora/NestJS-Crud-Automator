@@ -336,8 +336,8 @@ export class ApiControllerGetListCursorRuntime {
 		throw new BadRequestException("CURSOR_NOT_VALID");
 	}
 
-	private static encode(item: IApiBaseEntity, contextHash: string, plan: TApiControllerGetListQueryCompiledPlan<EApiControllerGetListQueryPaginationMode.CURSOR>, order: ReadonlyArray<IApiControllerGetListQueryPlanOrderEntry>, validateStorageValue: TApiControllerGetListCursorExecutionOptions<IApiBaseEntity>["validateStorageValue"], exactOrderCapture: ApiControllerGeneratedExactOrderCapture | undefined): string {
-		const values: ReadonlyArray<unknown> = this.extractValues(item, plan, order, validateStorageValue, exactOrderCapture);
+	private static encode(item: IApiBaseEntity, contextHash: string, plan: TApiControllerGetListQueryCompiledPlan<EApiControllerGetListQueryPaginationMode.CURSOR>, order: ReadonlyArray<IApiControllerGetListQueryPlanOrderEntry>, validateStorageValue: TApiControllerGetListCursorExecutionOptions<IApiBaseEntity>["validateStorageValue"], exactOrderCapture: ApiControllerGeneratedExactOrderCapture | undefined, position: number): string {
+		const values: ReadonlyArray<unknown> = this.extractValues(item, plan, order, validateStorageValue, exactOrderCapture, position);
 		// Cursor wire order is intentionally fixed as v, c, values.
 		// eslint-disable-next-line @elsikora/perfectionist/sort-objects
 		const json: string = JSON.stringify({ v: CURSOR_VERSION, c: contextHash, values });
@@ -372,6 +372,8 @@ export class ApiControllerGetListCursorRuntime {
 
 		options.onBeforeQuery();
 		const rawItems: Array<E> = await ApiControllerGeneratedGetManyContract.runWindow(mainWindowWhere, (): Promise<Array<E>> => options.run(mainProperties), exactOrderCapture);
+		// Exact values are read by position, which holds only while the window returns the rows its statement read.
+		exactOrderCapture?.assertWindow(rawItems.length);
 		const protectedOrderFields: Array<string> = options.order.map((entry: IApiControllerGetListQueryPlanOrderEntry): string => entry.field);
 		const protectedItemsSignature: string = this.createItemsInvariantSignature(rawItems, protectedOrderFields);
 		const isolatedItems: Array<E> = this.isolateItems(rawItems, protectedOrderFields);
@@ -380,11 +382,14 @@ export class ApiControllerGetListCursorRuntime {
 		const items: Array<E> = options.direction === "before" ? windowItems.toReversed() : windowItems;
 		const firstItem: E | undefined = items[0];
 		const lastItem: E | undefined = items.at(-1);
+		// Positions among the rows of the window statement, which a "before" window returns in reverse; the protected order tuples stay where the statement put them.
+		const firstPosition: number = options.direction === "before" ? windowItems.length - 1 : 0;
+		const lastPosition: number = options.direction === "before" ? 0 : windowItems.length - 1;
 
 		if (!options.cursor || !options.direction) {
 			return {
 				items,
-				nextCursor: hasOverflow && lastItem ? this.encode(lastItem, options.contextHash, options.plan, options.order, options.validateStorageValue, exactOrderCapture) : null,
+				nextCursor: hasOverflow && lastItem ? this.encode(lastItem, options.contextHash, options.plan, options.order, options.validateStorageValue, exactOrderCapture, lastPosition) : null,
 				previousCursor: null,
 			};
 		}
@@ -397,9 +402,9 @@ export class ApiControllerGetListCursorRuntime {
 		let probeValues: ReadonlyArray<unknown> = cursorValues;
 
 		if (options.direction === "after" && firstItem) {
-			probeValues = this.extractValues(firstItem, options.plan, options.order, options.validateStorageValue, exactOrderCapture);
+			probeValues = this.extractValues(firstItem, options.plan, options.order, options.validateStorageValue, exactOrderCapture, firstPosition);
 		} else if (options.direction === "before" && lastItem) {
-			probeValues = this.extractValues(lastItem, options.plan, options.order, options.validateStorageValue, exactOrderCapture);
+			probeValues = this.extractValues(lastItem, options.plan, options.order, options.validateStorageValue, exactOrderCapture, lastPosition);
 		}
 
 		const probeWindowWhere: TApiAuthorizationScopeWhere<E> = this.createWindowWhere<E>(options.plan, options.order, probeValues, probeDirection);
@@ -416,8 +421,8 @@ export class ApiControllerGetListCursorRuntime {
 
 		this.assertItemsInvariant(rawItems, protectedOrderFields, protectedItemsSignature);
 		const hasOppositeWindow: boolean = probeItems.length > 0;
-		const encodedFirstCursor: null | string = firstItem ? this.encode(firstItem, options.contextHash, options.plan, options.order, options.validateStorageValue, exactOrderCapture) : null;
-		const encodedLastCursor: null | string = lastItem ? this.encode(lastItem, options.contextHash, options.plan, options.order, options.validateStorageValue, exactOrderCapture) : null;
+		const encodedFirstCursor: null | string = firstItem ? this.encode(firstItem, options.contextHash, options.plan, options.order, options.validateStorageValue, exactOrderCapture, firstPosition) : null;
+		const encodedLastCursor: null | string = lastItem ? this.encode(lastItem, options.contextHash, options.plan, options.order, options.validateStorageValue, exactOrderCapture, lastPosition) : null;
 
 		if (options.direction === "after") {
 			return {
@@ -434,9 +439,9 @@ export class ApiControllerGetListCursorRuntime {
 		};
 	}
 
-	private static extractValues(item: IApiBaseEntity, plan: TApiControllerGetListQueryCompiledPlan<EApiControllerGetListQueryPaginationMode.CURSOR>, order: ReadonlyArray<IApiControllerGetListQueryPlanOrderEntry>, validateStorageValue: TApiControllerGetListCursorExecutionOptions<IApiBaseEntity>["validateStorageValue"], exactOrderCapture: ApiControllerGeneratedExactOrderCapture | undefined): ReadonlyArray<unknown> {
+	private static extractValues(item: IApiBaseEntity, plan: TApiControllerGetListQueryCompiledPlan<EApiControllerGetListQueryPaginationMode.CURSOR>, order: ReadonlyArray<IApiControllerGetListQueryPlanOrderEntry>, validateStorageValue: TApiControllerGetListCursorExecutionOptions<IApiBaseEntity>["validateStorageValue"], exactOrderCapture: ApiControllerGeneratedExactOrderCapture | undefined, position: number): ReadonlyArray<unknown> {
 		// A missing capture or row is an internal contract error with its own message, so it is read before the tuple checks.
-		const exactValues: ReadonlyArray<string> | undefined = exactOrderCapture?.read(item);
+		const exactValues: ReadonlyArray<string> | undefined = exactOrderCapture?.read(position, item);
 
 		try {
 			return Object.freeze(

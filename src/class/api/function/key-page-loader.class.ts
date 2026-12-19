@@ -1,8 +1,10 @@
 import type { IApiFunctionKeyPageLoaderExactPage, IApiFunctionKeyPageLoaderKeyPage, IApiFunctionKeyPageLoaderRead, IApiFunctionKeyPageLoaderSole, IApiFunctionKeyPageLoaderWalk } from "@interface/class/api/function/key-page-loader";
 import type { TTypeOrmColumnMetadata } from "@type/utility/typeorm";
+import type { TTypeOrmJoinAttribute } from "@type/utility/typeorm/join-attribute.type";
 import type { DataSource, Driver, EntityMetadata, FindManyOptions, FindOneOptions, FindOperator, ObjectLiteral, QueryRunner, RelationMetadata, Repository, SelectQueryBuilder } from "typeorm";
 
 import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 
 import { ApiFunctionBoundOperator } from "@class/api/function/bound-operator.class";
 import { ApiFunctionJoinColumnBound } from "@class/api/function/join-column-bound.class";
@@ -11,11 +13,14 @@ import { DATABASE_COLUMN_TYPE_CONSTANT } from "@constant/database-column-type.co
 import { DATABASE_DRIVER_TYPE_CONSTANT } from "@constant/database-driver-type.constant";
 import { DatabaseTypeOrmBindInstant } from "@utility/database/typeorm/bind/instant.utility";
 import { DatabaseTypeOrmHydrateUtcDatetime } from "@utility/database/typeorm/hydrate-utc-datetime.utility";
+import { DatabaseTypeOrmIsSubMillisecondKey } from "@utility/database/typeorm/is/sub-millisecond-key.utility";
 import { ErrorException } from "@utility/error/exception.utility";
 import { LoggerUtility } from "@utility/logger.utility";
 import { InstanceChecker } from "typeorm";
 
 const EXACT_KEY_ALIAS_PREFIX: string = "crud_automator_exact_key";
+const KEY_TEXT_ALIAS_PREFIX: string = "crud_automator_key_text";
+const KEY_TEXT_LOCAL_TIMESTAMP_FORMAT: string = 'YYYY-MM-DD"T"HH24:MI:SS.US';
 const EXACT_VALUE_ALIAS_PREFIX: string = "crud_automator_exact_value";
 // to_char writes a year before the common era without a sign, so the selection appends the era and keeps only text of the common era.
 const EXACT_VALUE_ERA_FORMAT: string = "BC";
@@ -104,7 +109,15 @@ export class ApiFunctionKeyPageLoader {
 		const options: FindManyOptions<E> = this.bindOptions(repository, readOptions);
 
 		if (!this.isRequired(repository, options)) {
-			return repository.findAndCount(options);
+			if (!this.isKeyTextRead(repository, options)) {
+				return repository.findAndCount(options);
+			}
+
+			const builder: SelectQueryBuilder<E> = this.createBuilder(repository, options);
+
+			this.hydrateByKeyText(builder);
+
+			return builder.getManyAndCount();
 		}
 
 		return this.withQueryRunner(repository, async (queryRunner: QueryRunner): Promise<[Array<E>, number]> => {
@@ -128,8 +141,16 @@ export class ApiFunctionKeyPageLoader {
 		const options: FindManyOptions<E> = this.bindOptions(repository, readOptions);
 
 		if (!this.isRequired(repository, options)) {
-			// eslint-disable-next-line @elsikora/unicorn/no-array-callback-reference -- Repository.find takes find options, not an array callback; a copy would drop inherited protected options.
-			return repository.find(options);
+			if (!this.isKeyTextRead(repository, options)) {
+				// eslint-disable-next-line @elsikora/unicorn/no-array-callback-reference -- Repository.find takes find options, not an array callback; a copy would drop inherited protected options.
+				return repository.find(options);
+			}
+
+			const builder: SelectQueryBuilder<E> = this.createBuilder(repository, options);
+
+			this.hydrateByKeyText(builder);
+
+			return builder.getMany();
 		}
 
 		return this.withQueryRunner(repository, (queryRunner: QueryRunner): Promise<Array<E>> => this.loadPage(repository, options, queryRunner));
@@ -137,13 +158,14 @@ export class ApiFunctionKeyPageLoader {
 
 	/**
 	 * Finds entities like `findMany` and reads, in the statement that loads them, the database's own UTC text of microsecond timestamptz fields.
-	 * The text is `to_char(<column> AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`, recorded per entity by primary key, so joins that repeat a row do not matter.
+	 * The text is `to_char(<column> AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`, recorded once per entity in the order of the entities, so joins that repeat a row do not matter.
+	 * Two rows of one id whose timestamptz key differs below the millisecond hydrate as two entities.
 	 * When the read pages in two steps, the selection sits in the step that loads the entities.
 	 * @template E The entity type
 	 * @param {Repository<E>} repository - Repository to read from
 	 * @param {FindManyOptions<E>} readOptions - Find options of the read
 	 * @param {ReadonlyArray<string>} fields - Property paths of the timestamptz columns to read as text, in order
-	 * @returns {Promise<IApiFunctionKeyPageLoaderExactPage<E>>} Entities of the page and the exact text of their fields by primary key
+	 * @returns {Promise<IApiFunctionKeyPageLoaderExactPage<E>>} Entities of the page and the exact text of their fields, item by item
 	 */
 	public static async findManyExact<E extends ObjectLiteral>(repository: Repository<E>, readOptions: FindManyOptions<E>, fields: ReadonlyArray<string>): Promise<IApiFunctionKeyPageLoaderExactPage<E>> {
 		this.assertRelationLoad(repository, readOptions);
@@ -177,7 +199,15 @@ export class ApiFunctionKeyPageLoader {
 		const pageOptions: FindManyOptions<E> = { ...options, take: 1 };
 
 		if (!this.isRequired(repository, pageOptions)) {
-			return repository.findOne(options);
+			if (!this.isKeyTextRead(repository, pageOptions)) {
+				return repository.findOne(options);
+			}
+
+			const builder: SelectQueryBuilder<E> = this.createBuilder(repository, this.override(options, { take: 1 }));
+
+			this.hydrateByKeyText(builder);
+
+			return builder.getOne();
 		}
 
 		const items: Array<E> = await this.withQueryRunner(repository, (queryRunner: QueryRunner): Promise<Array<E>> => this.loadPage(repository, pageOptions, queryRunner));
@@ -209,6 +239,7 @@ export class ApiFunctionKeyPageLoader {
 					return { isAmbiguous: keyPage.keyCount > 1, item: null };
 				}
 
+				this.hydrateByKeyText(keyPage.builder);
 				const [item]: Array<E> = await keyPage.builder.getMany();
 
 				return { isAmbiguous: false, item: item ?? null };
@@ -216,6 +247,8 @@ export class ApiFunctionKeyPageLoader {
 		}
 
 		const builder: SelectQueryBuilder<E> = this.createBuilder(repository, pageOptions);
+
+		this.hydrateByKeyText(builder);
 		const { entities, raw }: { entities: Array<E>; raw: Array<Record<string, unknown>> } = await builder.getRawAndEntities<Record<string, unknown>>();
 		const rowCount: number = builder.expressionMap.joinAttributes.length > 0 ? this.countRawKeys(repository, builder.alias, raw, entities.length) : raw.length;
 
@@ -572,6 +605,22 @@ export class ApiFunctionKeyPageLoader {
 	}
 
 	/**
+	 * Names the raw value of an entity column the way TypeORM 1 does (internal: `DriverUtils.buildAlias`, which the package exports map does not expose): `<alias>_<column>`, or past the driver's alias length the SHA-1 hex of that name cut to the length.
+	 * @param {Driver} driver - Driver of the read
+	 * @param {string} aliasName - Alias of the entity in the statement
+	 * @param {string} columnName - Database name of the column
+	 * @returns {string} Raw alias TypeORM reads the column from
+	 */
+	private static createRawAlias(driver: Driver, aliasName: string, columnName: string): string {
+		const alias: string = `${aliasName}_${columnName}`;
+		const maxAliasLength: number | undefined = driver.maxAliasLength;
+
+		// SHA-1 here only reproduces the name TypeORM gives the column; it guards nothing.
+		// eslint-disable-next-line @elsikora/sonar/hashing -- the raw alias must equal TypeORM's, which hashes with SHA-1
+		return maxAliasLength && maxAliasLength > 0 && alias.length > maxAliasLength ? createHash("sha1").update(alias).digest("hex").slice(0, maxAliasLength) : alias;
+	}
+
+	/**
 	 * Converts requested relations into the object form of TypeORM find options.
 	 * @param {unknown} relations - Requested relations as property paths or an object
 	 * @returns {Record<string, unknown>} Requested relations as an object
@@ -717,6 +766,129 @@ export class ApiFunctionKeyPageLoader {
 	}
 
 	/**
+	 * Walks the entities a read hydrates and tells whether one of them has a key that stores below the millisecond.
+	 * @param {Driver} driver - Driver of the read
+	 * @param {EntityMetadata} metadata - Entity of this level
+	 * @param {Record<string, unknown>} relationTree - Requested relations of this level
+	 * @param {boolean} isEager - Whether the read joins eager relations
+	 * @param {Set<EntityMetadata>} visited - Entities already walked through eager relations
+	 * @param {string} [embedPrefix] - Property path of the embedded part of this level
+	 * @returns {boolean} Whether a hydrated entity has such a key
+	 */
+	private static hasSubMillisecondKey(driver: Driver, metadata: EntityMetadata, relationTree: Record<string, unknown>, isEager: boolean, visited: Set<EntityMetadata>, embedPrefix?: string): boolean {
+		if (!embedPrefix && metadata.primaryColumns.some((column: TTypeOrmColumnMetadata): boolean => DatabaseTypeOrmIsSubMillisecondKey(driver, column))) {
+			return true;
+		}
+
+		for (const [key, value] of Object.entries(relationTree)) {
+			if (!value) {
+				continue;
+			}
+
+			const propertyPath: string = embedPrefix ? `${embedPrefix}.${key}` : key;
+			const relation: RelationMetadata | undefined = metadata.findRelationWithPropertyPath(propertyPath);
+			const childTree: Record<string, unknown> = typeof value === "object" ? (value as Record<string, unknown>) : {};
+
+			if (relation ? this.hasSubMillisecondKey(driver, relation.inverseEntityMetadata, childTree, isEager, visited) : metadata.findEmbeddedWithPropertyPath(propertyPath) !== undefined && this.hasSubMillisecondKey(driver, metadata, childTree, isEager, visited, propertyPath)) {
+				return true;
+			}
+		}
+
+		if (!isEager || embedPrefix || visited.has(metadata)) {
+			return false;
+		}
+
+		visited.add(metadata);
+
+		return metadata.eagerRelations.some((relation: RelationMetadata): boolean => this.hasSubMillisecondKey(driver, relation.inverseEntityMetadata, {}, isEager, visited));
+	}
+
+	/**
+	 * Makes TypeORM hydrate one entity per row of a node-postgres key that stores below the millisecond, by the database's own text of the key.
+	 * TypeORM groups the rows of a statement into entities, for the main alias and for every selected join, by the raw key values the driver returns. pg returns a timestamp as a `Date`, which drops what the column keeps below the millisecond, so two rows of one id in one millisecond would hydrate as one entity.
+	 * For every such key column of the main alias and of each selected join, the statement also selects the key as text with six fractional digits (UTC for an instant), and that text replaces the raw `Date` before TypeORM groups the rows. The swap lives on this builder only (TypeORM 1 internal: `SelectQueryBuilder.loadRawResults`; no public API runs between the query and the grouping), so no clone, later statement, scope or subscriber sees it.
+	 * The text replaces a key only after the driver hydrates it to the very `Date` pg returned; a value before the common era keeps its raw `Date`.
+	 * A read whose aliases have no such key column is left exactly as it was, without an extra selection.
+	 * @template E The entity type
+	 * @param {SelectQueryBuilder<E>} builder - Builder of the statement that loads the entities, with its find options applied
+	 * @returns {ReadonlyMap<number, string> | undefined} Alias of the selected key text of the main alias by primary column index, or undefined when the read has no key that stores below the millisecond
+	 * @throws {Error} When a raw row lacks the value TypeORM reads a key from, or the text of a key hydrates to another instant than pg returned
+	 */
+	private static hydrateByKeyText<E extends ObjectLiteral>(builder: SelectQueryBuilder<E>): ReadonlyMap<number, string> | undefined {
+		const driver: Driver = builder.dataSource.driver;
+
+		if (!DATABASE_DRIVER_TYPE_CONSTANT.NODE_POSTGRES.has(driver.options.type)) {
+			return undefined;
+		}
+
+		const mainAlias: SelectQueryBuilder<E>["expressionMap"]["mainAlias"] = builder.expressionMap.mainAlias;
+		// TypeORM 1 internal: the joins find options apply sit in `expressionMap.joinAttributes`; a join hydrates entities only when it selects them.
+		const aliases: Array<{ aliasName: string; metadata: EntityMetadata }> = [...(mainAlias?.hasMetadata ? [{ aliasName: mainAlias.name, metadata: mainAlias.metadata }] : []), ...builder.expressionMap.joinAttributes.filter((join: TTypeOrmJoinAttribute): boolean => join.isSelected && join.alias.hasMetadata).map((join: TTypeOrmJoinAttribute): { aliasName: string; metadata: EntityMetadata } => ({ aliasName: join.alias.name, metadata: join.alias.metadata }))];
+		const mainTextAliases: Map<number, string> = new Map<number, string>();
+		const textColumns: Array<{ alias: string; column: TTypeOrmColumnMetadata; entityName: string; rawAlias: string }> = [];
+
+		for (const [aliasIndex, { aliasName, metadata }] of aliases.entries()) {
+			for (const [index, column] of metadata.primaryColumns.entries()) {
+				if (!DatabaseTypeOrmIsSubMillisecondKey(driver, column)) {
+					continue;
+				}
+
+				const alias: string = aliasIndex === 0 && aliasName === mainAlias?.name ? `${KEY_TEXT_ALIAS_PREFIX}_${String(index)}` : `${KEY_TEXT_ALIAS_PREFIX}_j${String(aliasIndex)}_${String(index)}`;
+				const value: string = `${builder.escape(aliasName)}.${builder.escape(column.databaseName)}`;
+				const isInstant: boolean = DATABASE_COLUMN_TYPE_CONSTANT.INSTANT.has(driver.normalizeType(column));
+
+				// An instant reads as UTC text; a timestamp without a time zone reads as the wall-clock text pg also parses as local time.
+				builder.addSelect(isInstant ? `to_char(${value} AT TIME ZONE 'UTC', '${API_CONTROLLER_CURSOR_EXACT_TIMESTAMP_FORMAT}${EXACT_VALUE_ERA_FORMAT}')` : `to_char(${value}, '${KEY_TEXT_LOCAL_TIMESTAMP_FORMAT}${EXACT_VALUE_ERA_FORMAT}')`, alias);
+
+				if (aliasIndex === 0) {
+					mainTextAliases.set(index, alias);
+				}
+
+				textColumns.push({ alias, column, entityName: metadata.name, rawAlias: this.createRawAlias(driver, aliasName, column.databaseName) });
+			}
+		}
+
+		if (textColumns.length === 0) {
+			return undefined;
+		}
+
+		const loadRawResults: (queryRunner: QueryRunner) => Promise<Array<Record<string, unknown>>> = (Reflect.get(builder, "loadRawResults") as (queryRunner: QueryRunner) => Promise<Array<Record<string, unknown>>>).bind(builder);
+
+		Reflect.set(builder, "loadRawResults", async (queryRunner: QueryRunner): Promise<Array<Record<string, unknown>>> => {
+			const rows: Array<Record<string, unknown>> = await loadRawResults(queryRunner);
+
+			for (const row of rows) {
+				for (const { alias, column, entityName, rawAlias } of textColumns) {
+					if (!Object.hasOwn(row, rawAlias)) {
+						throw ErrorException(`Read of entity "${entityName}" found no raw value "${rawAlias}" of its primary key`);
+					}
+
+					const text: unknown = row[alias];
+					const key: unknown = row[rawAlias];
+
+					// A left join without a match, and a value before the common era, keep what pg returned.
+					if (!(key instanceof Date) || typeof text !== "string" || !text.endsWith(EXACT_VALUE_COMMON_ERA)) {
+						continue;
+					}
+
+					const exactText: string = text.slice(0, -EXACT_VALUE_COMMON_ERA.length);
+					const hydrated: unknown = driver.prepareHydratedValue(exactText, column);
+
+					if (!(hydrated instanceof Date) || hydrated.getTime() !== key.getTime()) {
+						throw ErrorException(`Read of entity "${entityName}" read key text "${exactText}" that hydrates to another instant than the driver returned for "${column.databaseName}"`);
+					}
+
+					row[rawAlias] = exactText;
+				}
+			}
+
+			return rows;
+		});
+
+		return mainTextAliases;
+	}
+
+	/**
 	 * Tells whether a condition is an operator over a list of operators, such as `And`, also under `Not`.
 	 * @param {unknown} condition - Condition of one column
 	 * @returns {boolean} Whether TypeORM would hand the column transformer an operator
@@ -733,6 +905,22 @@ export class ApiFunctionKeyPageLoader {
 	}
 
 	/**
+	 * Tells from metadata alone whether a node-postgres read hydrates an entity whose key stores below the millisecond: the read entity, a requested relation, or an eager relation they join.
+	 * A read that hydrates none goes through the repository method, which builds today's statement; the decision builds no query, so no value transformer runs twice.
+	 * @template E The entity type
+	 * @param {Repository<E>} repository - Repository to read from
+	 * @param {FindManyOptions<E>} options - Find options of the read
+	 * @returns {boolean} Whether the read must hydrate keys by their text
+	 */
+	private static isKeyTextRead<E extends ObjectLiteral>(repository: Repository<E>, options: FindManyOptions<E>): boolean {
+		if (!this.isNodePostgres(repository)) {
+			return false;
+		}
+
+		return this.hasSubMillisecondKey(repository.manager.dataSource.driver, repository.metadata, this.createRelationTree(options.relations), options.loadEagerRelations !== false, new Set<EntityMetadata>());
+	}
+
+	/**
 	 * Tells whether the repository reads through a driver that binds by node-postgres.
 	 * @template E The entity type
 	 * @param {Repository<E>} repository - Repository of the read
@@ -745,7 +933,7 @@ export class ApiFunctionKeyPageLoader {
 	}
 
 	/**
-	 * Tells whether TypeORM would page the read in two steps over parsed temporal keys.
+	 * Tells whether TypeORM would page the read in two steps over parsed temporal keys: the read entity's key is temporal, or the read hydrates a joined entity whose key stores below the millisecond.
 	 * @template E The entity type
 	 * @param {Repository<E>} repository - Repository to read from
 	 * @param {FindManyOptions<E>} options - Find options of the read
@@ -758,8 +946,13 @@ export class ApiFunctionKeyPageLoader {
 
 		const hasTemporalPrimaryColumn: boolean = repository.metadata.primaryColumns.some((column: TTypeOrmColumnMetadata): boolean => this.isTemporalColumn(repository, column));
 
+		// TypeORM's two-step page loads its rows through a clone, which reads no key text, so a read that hydrates a joined key below the millisecond pages here too.
+		if (!hasTemporalPrimaryColumn && !this.isKeyTextRead(repository, options)) {
+			return false;
+		}
+
 		// TypeORM 1 internal: SelectQueryBuilder pages in two steps exactly when `expressionMap.joinAttributes` is not empty; no public API exposes the joins applied by find options.
-		return hasTemporalPrimaryColumn && this.createBuilder(repository, options).expressionMap.joinAttributes.length > 0;
+		return this.createBuilder(repository, options).expressionMap.joinAttributes.length > 0;
 	}
 
 	/**
@@ -807,7 +1000,13 @@ export class ApiFunctionKeyPageLoader {
 	private static async loadPage<E extends ObjectLiteral>(repository: Repository<E>, options: FindManyOptions<E>, queryRunner: QueryRunner): Promise<Array<E>> {
 		const entityBuilder: SelectQueryBuilder<E> | undefined = await this.createPageBuilder(repository, options, queryRunner);
 
-		return entityBuilder ? entityBuilder.getMany() : [];
+		if (!entityBuilder) {
+			return [];
+		}
+
+		this.hydrateByKeyText(entityBuilder);
+
+		return entityBuilder.getMany();
 	}
 
 	/**
@@ -822,18 +1021,17 @@ export class ApiFunctionKeyPageLoader {
 	}
 
 	/**
-	 * Runs the statement that loads the entities with one named selection of exact UTC text per field and one per primary column, and records the text by primary key.
-	 * TypeORM keeps named selections in the statement that loads the entities, also when it pages a joined read in two steps.
+	 * Runs the statement that loads the entities with one named selection of exact UTC text per field and one per primary column, and records the text of each entity in statement order.
+	 * TypeORM keeps named selections in the statement that loads the entities, also when it pages a joined read in two steps, and hydrates one entity per primary key in the order its rows first appear (`hydrateByKeyText` makes a timestamptz key count by its text).
 	 * @template E The entity type
 	 * @param {Repository<E>} repository - Repository of the read
 	 * @param {SelectQueryBuilder<E> | undefined} builder - Builder of the statement that loads the entities, or undefined for an empty page
 	 * @param {ReadonlyArray<string>} fields - Property paths of the timestamptz columns to read as text, in order
-	 * @returns {Promise<IApiFunctionKeyPageLoaderExactPage<E>>} Entities of the statement and the exact text of their fields by primary key
-	 * @throws {Error} When a field is no column, a row has no exact text, or two rows of one key disagree
+	 * @returns {Promise<IApiFunctionKeyPageLoaderExactPage<E>>} Entities of the statement and the exact text of their fields, item by item
+	 * @throws {Error} When a field is no column, a row has no exact text, two rows of one key disagree, or the rows do not match the entities
 	 */
 	private static async readExact<E extends ObjectLiteral>(repository: Repository<E>, builder: SelectQueryBuilder<E> | undefined, fields: ReadonlyArray<string>): Promise<IApiFunctionKeyPageLoaderExactPage<E>> {
 		const metadata: EntityMetadata = repository.metadata;
-		const driver: Driver = repository.manager.dataSource.driver;
 		const primaryColumns: Array<TTypeOrmColumnMetadata> = metadata.primaryColumns;
 
 		const fieldColumns: Array<TTypeOrmColumnMetadata> = fields.map((field: string): TTypeOrmColumnMetadata => {
@@ -845,11 +1043,9 @@ export class ApiFunctionKeyPageLoader {
 
 			return column;
 		});
-		const keyOf: (item: object) => string = (item: object): string => this.createExactKey(primaryColumns.map((column: TTypeOrmColumnMetadata): unknown => column.getEntityValue(item)));
-		const values: Map<string, ReadonlyArray<string>> = new Map<string, ReadonlyArray<string>>();
 
 		if (!builder) {
-			return { items: [], keyOf, values };
+			return { items: [], values: [] };
 		}
 
 		const column: (databaseName: string) => string = (databaseName: string): string => `${builder.escape(builder.alias)}.${builder.escape(databaseName)}`;
@@ -862,11 +1058,15 @@ export class ApiFunctionKeyPageLoader {
 			builder.addSelect(column(primaryColumn.databaseName), `${EXACT_KEY_ALIAS_PREFIX}_${index}`);
 		}
 
+		const textAliases: ReadonlyMap<number, string> = this.hydrateByKeyText(builder) ?? new Map<number, string>();
+		// A timestamptz key counts by its text, as TypeORM now groups it; any other key column by its raw value.
+		const keyAliases: Array<string> = primaryColumns.map((_primaryColumn: TTypeOrmColumnMetadata, index: number): string => textAliases.get(index) ?? `${EXACT_KEY_ALIAS_PREFIX}_${String(index)}`);
 		const { entities, raw }: { entities: Array<E>; raw: Array<Record<string, unknown>> } = await builder.getRawAndEntities<Record<string, unknown>>();
+		const values: Map<string, ReadonlyArray<string>> = new Map<string, ReadonlyArray<string>>();
 
 		for (const row of raw) {
-			// The raw key hydrates through the driver exactly as TypeORM hydrates the primary key of the entity.
-			const key: string = this.createExactKey(primaryColumns.map((primaryColumn: TTypeOrmColumnMetadata, index: number): unknown => driver.prepareHydratedValue(row[`${EXACT_KEY_ALIAS_PREFIX}_${index}`], primaryColumn) as unknown));
+			// TypeORM groups the rows of one entity by the raw key it hydrates, the text of a timestamptz key included, in the order they first appear.
+			const key: string = this.createExactKey(keyAliases.map((keyAlias: string): unknown => row[keyAlias]));
 
 			const rowValues: ReadonlyArray<string> = Object.freeze(
 				fieldColumns.map((_fieldColumn: TTypeOrmColumnMetadata, index: number): string => {
@@ -886,10 +1086,14 @@ export class ApiFunctionKeyPageLoader {
 				throw ErrorException(`Exact page of entity "${metadata.name}" read two rows of one primary key with different exact text`);
 			}
 
-			values.set(key, rowValues);
+			values.set(key, recordedValues ?? rowValues);
 		}
 
-		return { items: entities, keyOf, values };
+		if (values.size !== entities.length) {
+			throw ErrorException(`Exact page of entity "${metadata.name}" read ${String(values.size)} primary keys but hydrated ${String(entities.length)} entities`);
+		}
+
+		return { items: entities, values: [...values.values()] };
 	}
 
 	/**
@@ -1015,7 +1219,7 @@ export class ApiFunctionKeyPageLoader {
 				continue;
 			}
 
-			const message: string = `Paged read of entity "${metadata.name}" cannot order by relation path "${propertyPath}": an entity with a temporal primary key and joined relations pages only by its own columns`;
+			const message: string = `Paged read of entity "${metadata.name}" cannot order by relation path "${propertyPath}": a paged joined read of an entity with a temporal primary key, or of an entity that joins a key stored below the millisecond, pages only by its own columns`;
 
 			LoggerUtility.getLogger("ApiFunctionKeyPageLoader").error(message);
 
