@@ -1,8 +1,12 @@
 import { QueryFailedError } from "typeorm";
 
+// The constraint Oracle names in parentheses after its owner on the ORA-00001 line, in any message language
+const ORACLE_CONSTRAINT_PATTERN: RegExp = /^ORA-00001: [^(]*\([^.()]+\.(?<constraint>[^()]+)\)/u;
+
 /**
  * Extracts best-effort details from a TypeORM UNIQUE constraint violation (QueryFailedError).
  * Works best with PostgreSQL (driverError.detail / driverError.constraint).
+ * For Oracle it reads only the constraint, after its owner, from the ORA-00001 line, and never the key values the rest of the message can quote.
  * @param {unknown} error - Error thrown by TypeORM
  * @returns {{ constraint?: string; detail?: string; field?: string; table?: string; value?: string } | undefined}
  * Unique violation details, when available.
@@ -77,6 +81,14 @@ export function DatabaseTypeOrmGetUniqueViolationDetails(error: unknown): { cons
 
 		if (postgresConstraintMatch) {
 			constraint = postgresConstraintMatch.groups?.constraint;
+		}
+	}
+
+	if (!constraint) {
+		const oracleConstraintMatch: null | RegExpExecArray = ORACLE_CONSTRAINT_PATTERN.exec(message);
+
+		if (oracleConstraintMatch) {
+			constraint = oracleConstraintMatch.groups?.constraint;
 		}
 	}
 

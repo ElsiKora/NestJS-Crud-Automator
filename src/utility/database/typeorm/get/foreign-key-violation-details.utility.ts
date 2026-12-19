@@ -1,8 +1,11 @@
 import { QueryFailedError } from "typeorm";
 
+// Oracle names the constraint after its owner in parentheses, `ORA-02291: integrity constraint (OWNER.FK_...) violated - parent key not found`, and the text around it follows the server language; it names no table and no column
+const ORACLE_CONSTRAINT_PATTERN: RegExp = /^ORA-0229[12]: [^(]*\([^.()]+\.(?<constraint>[^()]+)\)/u;
+
 /**
  * Extracts best-effort details from a TypeORM FOREIGN KEY violation (QueryFailedError).
- * PostgreSQL states the constraint and table itself and names the columns in its detail; the MySQL and MariaDB message names the constraint, both tables and both columns; the MSSQL message names the constraint and, by the constraint kind, either the referenced table and column of a missing row or the referencing table and column of a row still referenced. SQLite names nothing.
+ * PostgreSQL states the constraint and table itself and names the columns in its detail; the MySQL and MariaDB message names the constraint, both tables and both columns; the MSSQL message names the constraint and, by the constraint kind, either the referenced table and column of a missing row or the referencing table and column of a row still referenced. Oracle names only the constraint, after its owner, for `ORA-02291` and `ORA-02292`. SQLite names nothing.
  * The PostgreSQL detail is read from both ends: the key columns from its start and the table it names from its end, so a key value cannot stand in for either.
  * `table` and `field` name the referencing table and its key columns, and `referencedTable` and `referencedField` the table and columns they reference, in either direction: a PostgreSQL detail of a row still referenced names the referenced columns and the referencing table, and its message names the referenced table first.
  * `detail` and `value` quote the client key value; the other fields are schema names.
@@ -110,7 +113,9 @@ export function DatabaseTypeOrmGetForeignKeyViolationDetails(error: unknown): { 
 		const postgresConstraintMatch: null | RegExpExecArray = /foreign key constraint "(?<constraint>[^"]+)"/.exec(message);
 		const mysqlConstraintMatch: null | RegExpExecArray = /CONSTRAINT `(?<constraint>[^`]+)`/.exec(detailOrMessage);
 
-		constraintFromMessage = postgresConstraintMatch?.groups?.constraint ?? mysqlConstraintMatch?.groups?.constraint;
+		const oracleConstraintMatch: null | RegExpExecArray = ORACLE_CONSTRAINT_PATTERN.exec(message);
+
+		constraintFromMessage = postgresConstraintMatch?.groups?.constraint ?? mysqlConstraintMatch?.groups?.constraint ?? oracleConstraintMatch?.groups?.constraint;
 	}
 
 	const constraint: string | undefined = constraintFromDriver ?? constraintFromMessage;

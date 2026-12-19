@@ -67,6 +67,7 @@ describe("DatabaseTypeOrmGetViolatedForeignKeyColumn", () => {
 		["PostgreSQL", { code: "23503", constraint: "FK_item_owner", detail: 'Key (ownerId)=(x) is not present in table "vfk_owners".', message: 'insert or update on table "vfk_items" violates foreign key constraint "FK_item_owner"', table: "vfk_items" }],
 		["MySQL", { code: "ER_NO_REFERENCED_ROW_2", errno: 1452, message: "Cannot add or update a child row: a foreign key constraint fails (`app`.`vfk_items`, CONSTRAINT `FK_item_owner` FOREIGN KEY (`ownerId`) REFERENCES `vfk_owners` (`id`))" }],
 		["MSSQL", { code: "EREQUEST", message: 'The INSERT statement conflicted with the FOREIGN KEY constraint "FK_item_owner". The conflict occurred in database "app", table "dbo.vfk_owners", column \'id\'.', number: 547 }],
+		["Oracle", { code: "ORA-02291", errorNum: 2291, message: "ORA-02291: integrity constraint (APP.FK_item_owner) violated - parent key not found\nHelp: https://docs.oracle.com/error-help/db/ora-02291/" }],
 	])("resolves the column of a single-column foreign key the %s error names", (_driver: string, driverError: Record<string, unknown>) => {
 		expect(DatabaseTypeOrmGetViolatedForeignKeyColumn(queryError(driverError), metadata)?.propertyName).toBe("ownerId");
 	});
@@ -80,6 +81,7 @@ describe("DatabaseTypeOrmGetViolatedForeignKeyColumn", () => {
 
 	it.each([
 		["SQLite, which names no constraint", { code: "SQLITE_CONSTRAINT_FOREIGNKEY", message: "FOREIGN KEY constraint failed" }],
+		["an Oracle constraint the entity does not declare", { code: "ORA-02291", errorNum: 2291, message: "ORA-02291: integrity constraint (APP.FK_other) violated - parent key not found" }],
 		["a constraint the entity does not declare", { code: "23503", constraint: "FK_other", message: 'insert or update on table "vfk_items" violates foreign key constraint "FK_other"', table: "vfk_items" }],
 		["a constraint of the same name on another table", { code: "23503", constraint: "FK_item_owner", message: 'insert or update on table "vfk_notes" violates foreign key constraint "FK_item_owner"', table: "vfk_notes" }],
 		["a constraint that references another table", { code: "ER_NO_REFERENCED_ROW_2", errno: 1452, message: "Cannot add or update a child row: a foreign key constraint fails (`app`.`vfk_items`, CONSTRAINT `FK_item_owner` FOREIGN KEY (`ownerId`) REFERENCES `vfk_sites` (`id`))" }],

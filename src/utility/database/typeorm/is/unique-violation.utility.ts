@@ -4,6 +4,10 @@ const MYSQL_MARIADB_DUPLICATE_ENTRY_ERRNO: number = 1062;
 const MYSQL_MARIADB_DUPLICATE_ENTRY_WITH_KEY_NAME_ERRNO: number = 1586;
 const MSSQL_DUPLICATE_KEY_ERROR_NUMBER_1: number = 2601;
 const MSSQL_DUPLICATE_KEY_ERROR_NUMBER_2: number = 2627;
+const ORACLE_UNIQUE_CONSTRAINT_CODE: string = "ORA-00001";
+const ORACLE_UNIQUE_CONSTRAINT_ERROR_NUMBER: number = 1;
+// The prefix Oracle gives a UNIQUE or PRIMARY KEY failure; the rest of the message, the ORA-03301 line of 23ai included, can quote the key values
+const ORACLE_UNIQUE_CONSTRAINT_MESSAGE_PREFIX: string = "ORA-00001:";
 
 // The extended codes better-sqlite3 gives a UNIQUE or PRIMARY KEY failure
 const SQLITE_UNIQUE_CONSTRAINT_CODES: ReadonlySet<string> = new Set<string>(["SQLITE_CONSTRAINT_PRIMARYKEY", "SQLITE_CONSTRAINT_ROWID", "SQLITE_CONSTRAINT_UNIQUE"]);
@@ -15,6 +19,7 @@ const SQLITE_UNIQUE_MESSAGE_PATTERN: RegExp = /^(?:SQLITE_CONSTRAINT\w*: )?UNIQU
  * Detects whether a TypeORM QueryFailedError is caused by a UNIQUE constraint violation.
  * The driver code, errno or SQLSTATE decides whenever the error carries one, since the MySQL, MariaDB and MSSQL message of another failure can quote a client value.
  * The message decides only for an error without any of them, and for the SQLite code `SQLITE_CONSTRAINT` of sqlite3, which every constraint shares, since SQLite writes that message itself and quotes no value.
+ * Oracle decides by its code `ORA-00001` or error number 1, which no NOT NULL (ORA-01400), CHECK (ORA-02290) or FOREIGN KEY (ORA-02291, ORA-02292) failure shares.
  * On SQLite only a UNIQUE or PRIMARY KEY failure is a unique violation: a NOT NULL, CHECK or FOREIGN KEY failure is not, as on PostgreSQL, so this and `DatabaseTypeOrmIsForeignKeyViolation` never both hold.
  * @param {unknown} error - Error thrown by TypeORM
  * @returns {boolean} True if it looks like a UNIQUE constraint violation
@@ -32,6 +37,7 @@ export function DatabaseTypeOrmIsUniqueViolation(error: unknown): boolean {
 	const code: unknown = driverError?.code;
 	const errno: unknown = driverError?.errno;
 	const number: unknown = driverError?.number;
+	const errorNumber: unknown = driverError?.errorNum;
 
 	// PostgreSQL (SQLSTATE): unique_violation
 	if (code === "23505") {
@@ -57,7 +63,12 @@ export function DatabaseTypeOrmIsUniqueViolation(error: unknown): boolean {
 		return true;
 	}
 
-	if (code != null || errno != null || number != null) {
+	// Oracle: node-oracledb gives the ORA code and its number; only ORA-00001 is a UNIQUE or PRIMARY KEY failure
+	if (code === ORACLE_UNIQUE_CONSTRAINT_CODE || errorNumber === ORACLE_UNIQUE_CONSTRAINT_ERROR_NUMBER) {
+		return true;
+	}
+
+	if (code != null || errno != null || errorNumber != null || number != null) {
 		return false;
 	}
 
@@ -94,6 +105,11 @@ export function DatabaseTypeOrmIsUniqueViolation(error: unknown): boolean {
 
 	// SQLite
 	if (messageLower.includes("unique constraint failed")) {
+		return true;
+	}
+
+	// Oracle
+	if (message.startsWith(ORACLE_UNIQUE_CONSTRAINT_MESSAGE_PREFIX)) {
 		return true;
 	}
 

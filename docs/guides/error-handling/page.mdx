@@ -612,7 +612,7 @@ routes: {
 
 Unique constraint violations (for example, when `login` is `UNIQUE`) are automatically returned as `409 Conflict` by the built-in create and update functions. Every duplicate key answers one body, on every driver: `message` is `{ENTITY}_DUPLICATE_KEY` and `details` is `{ "type": "UNIQUE_VIOLATION" }`. The body holds no driver text, so it names no constraint, table, column or value.
 
-Only a UNIQUE or PRIMARY KEY failure is a duplicate key. A NOT NULL or CHECK failure is not, so the function answers its `500` (`{ENTITY}_CREATING_ERROR` or `{ENTITY}_UPDATING_ERROR`) on every driver. SQLite gives all of them one constraint code, so its own extended code or message names the kind, as `UNIQUE constraint failed` does.
+Only a UNIQUE or PRIMARY KEY failure is a duplicate key. A NOT NULL or CHECK failure is not, so the function answers its `500` (`{ENTITY}_CREATING_ERROR` or `{ENTITY}_UPDATING_ERROR`) on every driver. SQLite gives all of them one constraint code, so its own extended code or message names the kind, as `UNIQUE constraint failed` does. Oracle reports a duplicate key as `ORA-00001`, decided by the driver code (`code` or `errorNum`); its message can quote the key values (the `ORA-03301` line of 23ai), and none of it reaches the body.
 
 Example response:
 
@@ -673,8 +673,8 @@ A generated CREATE, UPDATE or PARTIAL_UPDATE adds `details.property` when it can
 
 `property` is present only when all of these hold:
 
-- the driver names the constraint: PostgreSQL, MySQL, MariaDB and MSSQL do, SQLite does not;
-- the constraint is exactly one foreign key of the route entity over a single column, by its TypeORM name, and the tables the driver names are that foreign key's tables;
+- the driver names the constraint: PostgreSQL, MySQL, MariaDB, MSSQL and Oracle do, SQLite does not;
+- the constraint is exactly one foreign key of the route entity over a single column, by its TypeORM name, and the tables the driver names are that foreign key's tables (Oracle names only the constraint, after its owner, and no table);
 - the column, or the relation over that column alone when the client did not send the column, is a property of the route's body DTO that the client sent;
 - the value the client sent under that property is the value written: the built-in create or update function records the properties its insert or update statement writes, after its `onBeforeCreate` or `onBeforeUpdate` function subscribers, and the column and its relation write the same row;
 - that statement itself failed: once it succeeds the record is dropped, so a failure of a later step, such as an `onAfterCreate` or `onAfterUpdate` function subscriber that writes again, names nothing.
@@ -683,9 +683,11 @@ So a composite foreign key, a column the server sets or the body DTO does not de
 
 `CorrelationIDResponseBodyInterceptor` and `CorrelationIDResponseBodyExceptionFilter` add `correlationID` and `timestamp` as on any other error. `{ENTITY}_REFERENCE_NOT_VALID` is also the code of a request relation reference of the wrong shape, so one code means "the reference you sent is not valid".
 
-A DELETE is always "still referenced". A CREATE or UPDATE is a missing reference, unless the driver states the other direction: the PostgreSQL detail `is still referenced from table`, MySQL and MariaDB errno `1451` (`ER_ROW_IS_REFERENCED_2`), or the MSSQL `REFERENCE constraint` conflict. SQLite names no direction, so the operation decides. A composite foreign key and a relation with `eager: true` answer the same bodies.
+A DELETE is always "still referenced". A CREATE or UPDATE is a missing reference, unless the driver states the other direction: the PostgreSQL detail `is still referenced from table`, MySQL and MariaDB errno `1451` (`ER_ROW_IS_REFERENCED_2`), the MSSQL `REFERENCE constraint` conflict, or Oracle `ORA-02292` (child record found). SQLite names no direction, so the operation decides. A composite foreign key and a relation with `eager: true` answer the same bodies.
 
 MSSQL reports a CHECK constraint with the same error number `547` as a foreign key, so the constraint kind its message names before the first quoted name decides. SQL Server writes that kind in English in every server language, so a German or French message decides the same way: a `FOREIGN KEY` or `REFERENCE` constraint, of the same table included, is a foreign key refusal, a `CHECK` constraint is not, and a message that names neither stays a foreign key refusal. The driver's message decides, or the error's own message when the driver error has none. A CHECK failure answers the `500` of the function on MSSQL as on PostgreSQL, MySQL and MariaDB.
+
+Oracle reports a missing row as `ORA-02291` (parent key not found) and a row still referenced as `ORA-02292` (child record found). The driver code (`code` `ORA-0229x`, or `errorNum`) decides, so a CHECK failure (`ORA-02290`) or a NOT NULL failure (`ORA-01400`) answers the `500` of the function as on the other drivers. The constraint name is read from the parentheses of the message, `(OWNER.FK_...)`, whatever the server language; Oracle names no table or column, so the log holds the constraint alone. Oracle has no `ON DELETE RESTRICT`: TypeORM refuses it at startup, and its default `NO ACTION` refuses the delete of a row still referenced the same way.
 
 The schema names go to the server log instead: the function logs the constraint, table, column, referenced table and referenced column that `DatabaseTypeOrmGetForeignKeyViolationDetails` reads, where `table` and `field` are the table that holds the foreign key and its columns and `referencedTable` and `referencedField` the table and columns it references, in both directions, never the key value or the driver detail, with `FormatErrorEvidenceForLog` at the `verbose` level, under `NestJS-Crud-Automator/ApiFunctionCreate`, `ApiFunctionUpdate` or `ApiFunctionDelete`; set `NCD_LOG_LEVEL=verbose` to print it. The driver error stays in `cause`, and `onAfterError` function subscribers receive the `HttpException`.
 

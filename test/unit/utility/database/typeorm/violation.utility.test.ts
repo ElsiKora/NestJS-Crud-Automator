@@ -55,6 +55,10 @@ describe("TypeORM violation helpers", () => {
 		["SQLite through better-sqlite3", { code: "SQLITE_CONSTRAINT_FOREIGNKEY", message: "FOREIGN KEY constraint failed" }],
 		["SQLite through sqlite3", { code: "SQLITE_CONSTRAINT", errno: 19, message: "SQLITE_CONSTRAINT: FOREIGN KEY constraint failed" }],
 		["SQLite on a RESTRICT delete", { code: "SQLITE_CONSTRAINT_TRIGGER", message: "FOREIGN KEY constraint failed" }],
+		["Oracle naming a missing row", { code: "ORA-02291", errorNum: 2291, message: "ORA-02291: integrity constraint (APP.FK_owner) violated - parent key not found\nHelp: https://docs.oracle.com/error-help/db/ora-02291/", offset: 0 }],
+		["Oracle naming a row still referenced", { code: "ORA-02292", errorNum: 2292, message: "ORA-02292: integrity constraint (APP.FK_owner) violated - child record found\nHelp: https://docs.oracle.com/error-help/db/ora-02292/", offset: 0 }],
+		["Oracle with its error number alone", { errorNum: 2291, message: "failed" }],
+		["Oracle on a German server", { code: "ORA-02291", errorNum: 2291, message: "ORA-02291: Integritäts-Constraint (APP.FK_owner) verletzt - übergeordneter Schlüssel nicht gefunden" }],
 	])("reads a %s foreign key failure as a foreign key violation only", (_driver: string, driverError: Record<string, unknown>) => {
 		const error = buildQueryError(driverError, driverError.message as string);
 
@@ -132,6 +136,56 @@ describe("TypeORM violation helpers", () => {
 
 		expect(DatabaseTypeOrmIsUniqueViolation(error)).toBe(false);
 		expect(DatabaseTypeOrmIsForeignKeyViolation(error)).toBe(false);
+	});
+
+	it.each([
+		["CHECK", { code: "ORA-02290", errorNum: 2290, message: "ORA-02290: check constraint (APP.CHK_quantity) violated\nHelp: https://docs.oracle.com/error-help/db/ora-02290/", offset: 0 }],
+		["NOT NULL", { code: "ORA-01400", errorNum: 1400, message: 'ORA-01400: cannot insert NULL into ("APP"."items"."quantity")\nHelp: https://docs.oracle.com/error-help/db/ora-01400/', offset: 0 }],
+		["CHECK whose name quotes the foreign key code", { code: "ORA-02290", errorNum: 2290, message: "ORA-02290: check constraint (APP.ORA-02291: integrity constraint) violated" }],
+	])("reads an Oracle %s failure as no foreign key violation", (_case: string, driverError: Record<string, unknown>) => {
+		const error = buildQueryError(driverError, driverError.message as string);
+
+		expect(DatabaseTypeOrmIsForeignKeyViolation(error)).toBe(false);
+	});
+
+	it("reads an Oracle foreign key failure from the message prefix only when the error carries no code", () => {
+		expect(DatabaseTypeOrmIsForeignKeyViolation(buildQueryError({}, "ORA-02291: integrity constraint (APP.FK_owner) violated - parent key not found"))).toBe(true);
+		expect(DatabaseTypeOrmIsForeignKeyViolation(buildQueryError({}, "ORA-02292: integrity constraint (APP.FK_owner) violated - child record found"))).toBe(true);
+		expect(DatabaseTypeOrmIsForeignKeyViolation(buildQueryError({}, "ORA-02290: check constraint (APP.ORA-02291) violated"))).toBe(false);
+	});
+
+	const ORACLE_UNIQUE_MESSAGE: string = "ORA-00001: unique constraint (APP.UQ_code) violated on table APP.codes columns (code)\nORA-03301: (ORA-00001 details) row with column values (code:'alpha') already exists\nHelp: https://docs.oracle.com/error-help/db/ora-00001/";
+
+	it.each([
+		["with its code", { code: "ORA-00001", errorNum: 1, message: ORACLE_UNIQUE_MESSAGE, offset: 0 }],
+		["with its error number alone", { errorNum: 1, message: "failed" }],
+		["on a release before 23ai", { code: "ORA-00001", errorNum: 1, message: "ORA-00001: unique constraint (APP.UQ_code) violated" }],
+		["on a German server", { code: "ORA-00001", errorNum: 1, message: "ORA-00001: Unique Constraint (APP.UQ_code) verletzt" }],
+	])("reads an Oracle unique violation %s as a unique violation and no foreign key violation", (_case: string, driverError: Record<string, unknown>) => {
+		const error = buildQueryError(driverError, driverError.message as string);
+
+		expect(DatabaseTypeOrmIsUniqueViolation(error)).toBe(true);
+		expect(DatabaseTypeOrmIsForeignKeyViolation(error)).toBe(false);
+	});
+
+	it.each([
+		["CHECK", { code: "ORA-02290", errorNum: 2290, message: "ORA-02290: check constraint (APP.CHK_quantity) violated" }],
+		["NOT NULL", { code: "ORA-01400", errorNum: 1400, message: 'ORA-01400: cannot insert NULL into ("APP"."items"."quantity")' }],
+		["foreign key", { code: "ORA-02291", errorNum: 2291, message: "ORA-02291: integrity constraint (APP.FK_owner) violated - parent key not found" }],
+		["CHECK whose name quotes the unique code", { code: "ORA-02290", errorNum: 2290, message: "ORA-02290: check constraint (APP.ORA-00001: unique constraint) violated" }],
+	])("reads an Oracle %s failure as no unique violation", (_case: string, driverError: Record<string, unknown>) => {
+		expect(DatabaseTypeOrmIsUniqueViolation(buildQueryError(driverError, driverError.message as string))).toBe(false);
+	});
+
+	it("reads an Oracle unique violation from the message prefix only when the error carries no code", () => {
+		expect(DatabaseTypeOrmIsUniqueViolation(buildQueryError({}, "ORA-00001: unique constraint (APP.UQ_code) violated"))).toBe(true);
+		expect(DatabaseTypeOrmIsUniqueViolation(buildQueryError({}, "ORA-02290: check constraint (APP.ORA-00001) violated"))).toBe(false);
+	});
+
+	it("reads only the constraint of an Oracle unique violation, never the values its message quotes", () => {
+		const details = DatabaseTypeOrmGetUniqueViolationDetails(buildQueryError({ code: "ORA-00001", errorNum: 1, message: ORACLE_UNIQUE_MESSAGE }, ORACLE_UNIQUE_MESSAGE));
+
+		expect(details).toEqual({ constraint: "UQ_code", detail: undefined, field: undefined, table: undefined, value: undefined });
 	});
 
 	it("reads the message only when the error carries no driver code", () => {
@@ -213,6 +267,22 @@ describe("TypeORM violation helpers", () => {
 		const details = DatabaseTypeOrmGetForeignKeyViolationDetails(buildQueryError({ code: "EREQUEST", message, number: 547 }, message));
 
 		expect(Object.fromEntries(Object.entries(details ?? {}).filter(([, value]: [string, unknown]): boolean => value !== undefined))).toEqual(expected);
+	});
+
+	it.each([
+		["a missing row", "ORA-02291: integrity constraint (APP.FK_owner) violated - parent key not found\nHelp: https://docs.oracle.com/error-help/db/ora-02291/", { code: "ORA-02291", errorNum: 2291 }],
+		["a row still referenced", "ORA-02292: integrity constraint (APP.FK_owner) violated - child record found\nHelp: https://docs.oracle.com/error-help/db/ora-02292/", { code: "ORA-02292", errorNum: 2292 }],
+		["a missing row on a German server", "ORA-02291: Integritäts-Constraint (APP.FK_owner) verletzt - übergeordneter Schlüssel nicht gefunden", { code: "ORA-02291", errorNum: 2291 }],
+	])("reads the constraint, after its owner, of an Oracle message for %s, and no table", (_case: string, message: string, driverError: Record<string, unknown>) => {
+		const details = DatabaseTypeOrmGetForeignKeyViolationDetails(buildQueryError({ ...driverError, message }, message));
+
+		expect(Object.fromEntries(Object.entries(details ?? {}).filter(([, value]: [string, unknown]): boolean => value !== undefined))).toEqual({ constraint: "FK_owner" });
+	});
+
+	it("reads no constraint from an Oracle CHECK message", () => {
+		const message: string = "ORA-02290: check constraint (APP.CHK_quantity) violated";
+
+		expect(DatabaseTypeOrmGetForeignKeyViolationDetails(buildQueryError({ code: "ORA-02290", errorNum: 2290, message }, message))?.constraint).toBeUndefined();
 	});
 
 	it("reads the table that holds a MySQL foreign key in front of the constraint", () => {

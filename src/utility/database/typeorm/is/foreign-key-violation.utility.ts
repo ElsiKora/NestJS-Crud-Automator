@@ -14,9 +14,17 @@ const MSSQL_CONSTRAINT_CONFLICT_ERROR_NUMBER: number = 547;
 const MSSQL_FOREIGN_KEY_KIND_PATTERN: RegExp = /\b(?:FOREIGN KEY|REFERENCE)\b/u;
 const MSSQL_CHECK_KIND_PATTERN: RegExp = /\bCHECK\b/u;
 
+// Oracle: ORA-02291 names a parent key that is not found, ORA-02292 a child record that still references the row. node-oracledb sends the code as `ORA-0229x` and the number as `errorNum`
+const ORACLE_PARENT_KEY_NOT_FOUND_ERROR_NUMBER: number = 2291;
+const ORACLE_CHILD_RECORD_FOUND_ERROR_NUMBER: number = 2292;
+const ORACLE_FOREIGN_KEY_CODES: ReadonlySet<string> = new Set<string>(["ORA-02291", "ORA-02292"]);
+// An Oracle message starts with its code in every server language
+const ORACLE_FOREIGN_KEY_MESSAGE_PATTERN: RegExp = /^ORA-0229[12]:/u;
+
 /**
  * Detects whether a TypeORM QueryFailedError is caused by a FOREIGN KEY constraint violation.
  * The driver code, errno or SQLSTATE decides whenever the error carries one, since the MySQL, MariaDB and MSSQL message of another failure can quote a client value.
+ * Oracle decides by its code `ORA-02291` or `ORA-02292`, or by `errorNum` `2291` or `2292`: a CHECK (`ORA-02290`) or NOT NULL (`ORA-01400`) failure carries another code and is no foreign key violation.
  * The message decides only for an error without any of them, for a SQLite constraint code, since SQLite writes that message itself and quotes no value, and for MSSQL error `547`, which also covers CHECK constraints: its message, in any server language, names the constraint kind in English before any quoted name, and a message that names neither kind stays a foreign key violation.
  * @param {unknown} error - Error thrown by TypeORM
  * @returns {boolean} True if it looks like a FOREIGN KEY constraint violation
@@ -33,6 +41,7 @@ export function DatabaseTypeOrmIsForeignKeyViolation(error: unknown): boolean {
 
 	const code: unknown = driverError?.code;
 	const errno: unknown = driverError?.errno;
+	const errorNumber: unknown = driverError?.errorNum;
 	const number: unknown = driverError?.number;
 
 	// PostgreSQL (SQLSTATE): foreign_key_violation
@@ -62,12 +71,17 @@ export function DatabaseTypeOrmIsForeignKeyViolation(error: unknown): boolean {
 		return isMssqlForeignKeyConflict(readMessage(driverError?.message, error));
 	}
 
+	// Oracle
+	if ((typeof code === "string" && ORACLE_FOREIGN_KEY_CODES.has(code)) || errorNumber === ORACLE_PARENT_KEY_NOT_FOUND_ERROR_NUMBER || errorNumber === ORACLE_CHILD_RECORD_FOUND_ERROR_NUMBER) {
+		return true;
+	}
+
 	// SQLite: sqlite3 reports every constraint as SQLITE_CONSTRAINT and better-sqlite3 a RESTRICT action as SQLITE_CONSTRAINT_TRIGGER, so its message, which quotes no value, names the kind
 	if (typeof code === "string" && code.startsWith("SQLITE_CONSTRAINT")) {
 		return code === "SQLITE_CONSTRAINT_FOREIGNKEY" || (typeof driverError?.message === "string" && SQLITE_FOREIGN_KEY_MESSAGE_PATTERN.test(driverError.message));
 	}
 
-	if (code != null || errno != null || number != null) {
+	if (code != null || errno != null || errorNumber != null || number != null) {
 		return false;
 	}
 
@@ -112,6 +126,11 @@ export function DatabaseTypeOrmIsForeignKeyViolation(error: unknown): boolean {
 
 	// SQLite
 	if (messageLower.includes("foreign key constraint failed")) {
+		return true;
+	}
+
+	// Oracle
+	if (ORACLE_FOREIGN_KEY_MESSAGE_PATTERN.test(message)) {
 		return true;
 	}
 

@@ -40,6 +40,9 @@ jobs:
 
       - name: Run E2E tests
         run: npm run test:e2e
+        env:
+          # The Oracle suites take minutes, so one Node version runs them
+          ORACLE_E2E: ${{ matrix.node-version == '24.x' && 'run' || 'skip' }}
 
       - name: Archive test results
         if: always()
