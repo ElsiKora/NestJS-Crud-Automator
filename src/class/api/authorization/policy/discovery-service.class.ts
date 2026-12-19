@@ -7,7 +7,9 @@ import { AUTHORIZATION_POLICY_DECORATOR_CONSTANT } from "@constant/class/authori
 import { Injectable, OnApplicationShutdown, OnModuleInit } from "@nestjs/common";
 import { DiscoveryService } from "@nestjs/core";
 import { InstanceWrapper } from "@nestjs/core/internal";
+import { DatabaseTypeOrmHydrateUtcDatetime } from "@utility/database/typeorm/hydrate-utc-datetime.utility";
 import { LoggerUtility } from "@utility/logger.utility";
+import { DataSource } from "typeorm";
 
 const policyDiscoveryLogger: LoggerUtility = LoggerUtility.getLogger("ApiAuthorizationPolicyDiscoveryService");
 
@@ -44,6 +46,14 @@ export class ApiAuthorizationPolicyDiscoveryService implements OnApplicationShut
 	public onModuleInit(): void {
 		policyDiscoveryLogger.verbose("Starting authorization policy discovery...");
 		const providers: Array<InstanceWrapper> = this.discoveryService.getProviders();
+
+		// A SQLite-family data source hydrates datetime text as UTC from here on, also for reads made before the first library read.
+		for (const wrapper of providers) {
+			if (wrapper.instance instanceof DataSource) {
+				DatabaseTypeOrmHydrateUtcDatetime(wrapper.instance);
+			}
+		}
+
 		const policyProviders: Array<InstanceWrapper> = providers.filter((wrapper: InstanceWrapper) => Boolean(wrapper.instance && wrapper.metatype && wrapper.instance instanceof ApiAuthorizationPolicyBase && Reflect.hasMetadata(AUTHORIZATION_POLICY_DECORATOR_CONSTANT.METADATA_KEY, wrapper.metatype)));
 
 		for (const wrapper of policyProviders) {

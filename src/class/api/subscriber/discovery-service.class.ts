@@ -11,7 +11,9 @@ import { IApiFunctionSubscriberProperties, IApiRouteSubscriberProperties } from 
 import { Injectable, OnApplicationShutdown, OnModuleInit } from "@nestjs/common";
 import { DiscoveryService } from "@nestjs/core";
 import { InstanceWrapper } from "@nestjs/core/internal";
+import { DatabaseTypeOrmHydrateUtcDatetime } from "@utility/database/typeorm/hydrate-utc-datetime.utility";
 import { LoggerUtility } from "@utility/logger.utility";
+import { DataSource } from "typeorm";
 
 const subscriberLogger: LoggerUtility = LoggerUtility.getLogger("ApiSubscriberDiscoveryService");
 
@@ -48,6 +50,14 @@ export class ApiSubscriberDiscoveryService implements OnApplicationShutdown, OnM
 	onModuleInit(): void {
 		subscriberLogger.verbose("Starting subscriber discovery...");
 		const providers: Array<InstanceWrapper> = this.discoveryService.getProviders();
+
+		// A SQLite-family data source hydrates datetime text as UTC from here on, also for reads made before the first library read.
+		for (const wrapper of providers) {
+			if (wrapper.instance instanceof DataSource) {
+				DatabaseTypeOrmHydrateUtcDatetime(wrapper.instance);
+			}
+		}
+
 		this.registerFunctionSubscribers(providers);
 		this.registerRouteSubscribers(providers);
 		subscriberLogger.verbose("Subscriber discovery finished.");

@@ -10,6 +10,7 @@ import { API_CONTROLLER_CURSOR_EXACT_TIMESTAMP_FORMAT } from "@constant/api-cont
 import { DATABASE_COLUMN_TYPE_CONSTANT } from "@constant/database-column-type.constant";
 import { DATABASE_DRIVER_TYPE_CONSTANT } from "@constant/database-driver-type.constant";
 import { DatabaseTypeOrmBindInstant } from "@utility/database/typeorm/bind/instant.utility";
+import { DatabaseTypeOrmHydrateUtcDatetime } from "@utility/database/typeorm/hydrate-utc-datetime.utility";
 import { ErrorException } from "@utility/error/exception.utility";
 import { LoggerUtility } from "@utility/logger.utility";
 import { InstanceChecker } from "typeorm";
@@ -424,7 +425,7 @@ export class ApiFunctionKeyPageLoader {
 	/**
 	 * Binds the `Date` conditions of PostgreSQL `timestamptz` columns as canonical UTC text, after the column transformer.
 	 * pg serializes a `Date` through a local offset truncated to whole minutes, so filters, scopes, and keys of any read would miss the instant otherwise.
-	 * Before that, on every driver, the constant bounds on join columns of a composite owning to-one relation pass on to the columns they reference (`ApiFunctionJoinColumnBound`).
+	 * Before that, on every driver, the constant bounds on join columns of a composite owning to-one relation pass on to the columns they reference (`ApiFunctionJoinColumnBound`), and a SQLite-family data source starts hydrating `datetime` text as UTC (`DatabaseTypeOrmHydrateUtcDatetime`).
 	 * @template O The find options type
 	 * @template E The entity type
 	 * @param {Repository<E>} repository - Repository of the read
@@ -438,6 +439,8 @@ export class ApiFunctionKeyPageLoader {
 		if (!driver) {
 			return options;
 		}
+
+		DatabaseTypeOrmHydrateUtcDatetime(repository.manager.dataSource);
 
 		// Bounds pass on to the joined columns first, so the copies bind like the conditions they copy.
 		const boundWhere: unknown = this.bindBranch(driver, repository.metadata, ApiFunctionJoinColumnBound.propagate(repository.metadata, where));

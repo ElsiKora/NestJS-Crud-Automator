@@ -45,6 +45,7 @@ import { ApiRouteOwnerSet } from "@utility/api/route/owner";
 import { ApiRouteRebindInheritedCustom } from "@utility/api/route/rebind-inherited-custom.utility";
 import { DatabaseTypeOrmAssertBackslashEscapes } from "@utility/database/typeorm/assert/backslash-escapes.utility";
 import { DatabaseTypeOrmAssertServiceRepository } from "@utility/database/typeorm/assert/service-repository.utility";
+import { DatabaseTypeOrmHydrateUtcDatetime } from "@utility/database/typeorm/hydrate-utc-datetime.utility";
 import { DatabaseTypeOrmIsRepository } from "@utility/database/typeorm/is/repository.utility";
 import { ErrorException } from "@utility/error/exception.utility";
 import { GenerateEntityInformation } from "@utility/generate-entity-information.utility";
@@ -351,6 +352,7 @@ export class ApiControllerFactory<E extends IApiBaseEntity, M extends EApiContro
 
 		// A data source the application starts later has no metadata to check yet, so a create checks its key on each request instead; the service functions need no metadata.
 		if (pendingRepository) {
+			DatabaseTypeOrmHydrateUtcDatetime(pendingRepository.manager.dataSource);
 			this.assertCreateRoute(pendingRepository, isSecurable);
 			ApiControllerAssertRouteFunctions(this.properties, service as object, this.target.name);
 
@@ -360,6 +362,7 @@ export class ApiControllerFactory<E extends IApiBaseEntity, M extends EApiContro
 		const repository: Repository<E> = DatabaseTypeOrmAssertServiceRepository<E>(service, `Controller "${this.target.name}" of entity "${this.properties.entity.name}"`, `. In tests, use a repository of an in-memory DataSource and stub its methods: ${API_CONTROLLER_TESTING_GUIDE_URL}`);
 
 		ApiControllerAssertRepositoryEntity(this.properties.entity, repository, this.target.name);
+		DatabaseTypeOrmHydrateUtcDatetime(repository.manager.dataSource);
 
 		for (const routeType of Object.values(EApiRouteType)) {
 			ApiControllerAssertRouteRelationLoads(repository, this.properties.routes[routeType], `Controller "${this.target.name}" route "${routeType}"`);
