@@ -181,6 +181,8 @@ Request relation hydration mutates direct relation references into loaded entiti
 
 Lock keys must be enabled direct `include` keys. Lock acquisition follows `include` declaration order, and locked loads disable implicit eager relations to prevent hidden joins from widening the lock. If a locked direct relation has explicit nested includes, use `relationLoadStrategy: "query"`; do not treat nested includes as a recursive lock DSL.
 
+On Oracle a locked load, like any `pessimistic_read` or `pessimistic_write` `ApiService.get`, cannot use `FETCH NEXT ... ROWS ONLY FOR UPDATE`, which Oracle Database before 23ai refuses with ORA-02014. It still locks one row: `ROWNUM <= 1` in the locking statement without joins or order, otherwise the key of the first row read without a lock, then that row locked and loaded only if it still meets the whole WHERE. Do not expect a joined or ordered locked read to be one statement there. An optimistic or `dirty_read` lock reads through TypeORM's `findOne` as on every driver.
+
 HTTP scalar references are hydrated by the controller. Do not widen service methods to accept `string | Entity`; direct service callers must load and lock the entity through their own active transaction manager.
 
 Response reference projection supports `OBJECT` and `SCALAR`. Do not assume a `FULL` or `PRESERVE` mode exists.

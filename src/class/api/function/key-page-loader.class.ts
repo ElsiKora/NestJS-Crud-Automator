@@ -23,6 +23,11 @@ const KEY_PAGE_ALIAS: string = "crud_automator_key_page";
 const KEY_PAGE_PARAMETER_PREFIX: string = "crud_automator_page_key";
 // A sole read needs to see a second row only to know that there is one.
 const SOLE_READ_LIMIT: number = 2;
+/**
+ * How many keys a joined or ordered locked read on a driver whose row lock refuses a row limit tries before it answers null.
+ * Each miss means a concurrent write moved the row out of the read between the key read and the lock, so constant churn could otherwise keep the read looping; null is the outcome a concurrent delete gives too.
+ */
+const LOCKED_ROW_READ_ATTEMPTS: number = 3;
 
 /**
  * Loads PostgreSQL and CockroachDB pages of entities that have a temporal primary key and joined relations.
@@ -153,6 +158,7 @@ export class ApiFunctionKeyPageLoader {
 
 	/**
 	 * Finds the first entity like `Repository.findOne` with exact temporal page keys.
+	 * A `pessimistic_read` or `pessimistic_write` read on a driver whose row lock refuses a row limit (`DATABASE_DRIVER_TYPE_CONSTANT.ROW_LOCK_REFUSES_ROW_LIMIT`) still locks and loads at most one row, see `findLockedRow`.
 	 * @template E The entity type
 	 * @param {Repository<E>} repository - Repository to read from
 	 * @param {FindOneOptions<E>} readOptions - Find options of the read
@@ -162,6 +168,10 @@ export class ApiFunctionKeyPageLoader {
 		this.assertRelationLoad(repository, readOptions);
 
 		const options: FindOneOptions<E> = this.bindOptions(repository, readOptions);
+
+		if (this.isUnlimitedRowLock(repository, options)) {
+			return this.findLockedRow(repository, options);
+		}
 
 		const pageOptions: FindManyOptions<E> = { ...options, take: 1 };
 
@@ -453,6 +463,19 @@ export class ApiFunctionKeyPageLoader {
 	}
 
 	/**
+	 * Brackets the WHERE that find options gave a builder, so a condition added after it applies to every branch of an array WHERE.
+	 * TypeORM 1 internal: `setFindOptions` adds an array WHERE as one string clause whose branches a top-level OR joins without brackets, and no public API brackets it.
+	 * @template E The entity type
+	 * @param {SelectQueryBuilder<E>} builder - Builder with the find options applied
+	 * @returns {SelectQueryBuilder<E>} The same builder
+	 */
+	private static bracketFindWhere<E extends ObjectLiteral>(builder: SelectQueryBuilder<E>): SelectQueryBuilder<E> {
+		builder.expressionMap.wheres = builder.expressionMap.wheres.map((clause: SelectQueryBuilder<E>["expressionMap"]["wheres"][number]): SelectQueryBuilder<E>["expressionMap"]["wheres"][number] => (typeof clause.condition === "string" ? { ...clause, condition: `(${clause.condition})` } : clause));
+
+		return builder;
+	}
+
+	/**
 	 * Counts the distinct primary keys of the raw rows of a joined read, by the values the driver returns for them.
 	 * @template E The entity type
 	 * @param {Repository<E>} repository - Repository of the read
@@ -570,6 +593,45 @@ export class ApiFunctionKeyPageLoader {
 		}
 
 		return relationTree;
+	}
+
+	/**
+	 * Reads and locks at most one row on a driver whose row lock refuses a row limit, where TypeORM's `findOne` would add one.
+	 * A read without joins and without an order limits itself by `ROWNUM <= 1` in the statement that locks, which Oracle reads before it locks.
+	 * A joined or ordered read reads the key of its first row without a lock, then locks and loads the row of that key that still meets the whole read; when a concurrent write moved that row out of the read meanwhile, it reads the next first key, and it answers null after `LOCKED_ROW_READ_ATTEMPTS` keys missed.
+	 * @template E The entity type
+	 * @param {Repository<E>} repository - Repository to read from
+	 * @param {FindOneOptions<E>} options - Bound find options of the read, with its row lock
+	 * @returns {Promise<E | null>} The locked entity, or null
+	 */
+	private static async findLockedRow<E extends ObjectLiteral>(repository: Repository<E>, options: FindOneOptions<E>): Promise<E | null> {
+		const lockedBuilder: SelectQueryBuilder<E> = this.createBuilder(repository, options);
+		// TypeORM 1 internal: `expressionMap.joinAttributes` holds every join the find options apply, those of WHERE and ORDER included; no public API exposes them.
+		const isOrdered: boolean = options.order !== undefined && Object.keys(options.order).length > 0;
+
+		if (!isOrdered && lockedBuilder.expressionMap.joinAttributes.length === 0) {
+			return this.bracketFindWhere(lockedBuilder).andWhere("ROWNUM <= 1").getOne();
+		}
+
+		const primaryColumns: Array<TTypeOrmColumnMetadata> = repository.metadata.primaryColumns;
+		// eslint-disable-next-line @elsikora/typescript/naming-convention -- TypeORM owns this fixed FindOneOptions field.
+		const keyRead: FindOneOptions<E> = this.override(options, { loadEagerRelations: false, lock: undefined, relations: undefined, select: Object.fromEntries(primaryColumns.map((column: TTypeOrmColumnMetadata): [string, boolean] => [column.propertyName, true])) as FindOneOptions<E>["select"] });
+
+		for (let attempt: number = 0; attempt < LOCKED_ROW_READ_ATTEMPTS; attempt++) {
+			const keyRow: E | null = await repository.findOne(keyRead);
+
+			if (!keyRow) {
+				return null;
+			}
+
+			const item: E | null = await this.bracketFindWhere(this.createBuilder(repository, options)).andWhereInIds(repository.metadata.getEntityIdMap(keyRow)).getOne();
+
+			if (item) {
+				return item;
+			}
+		}
+
+		return null;
 	}
 
 	/**
@@ -715,6 +777,20 @@ export class ApiFunctionKeyPageLoader {
 	 */
 	private static isTemporalType(columnType: string): boolean {
 		return DATABASE_COLUMN_TYPE_CONSTANT.DATE.has(columnType) || DATABASE_COLUMN_TYPE_CONSTANT.DATE_TIME.has(columnType) || DATABASE_COLUMN_TYPE_CONSTANT.INSTANT.has(columnType);
+	}
+
+	/**
+	 * Tells whether a read takes a pessimistic row lock on a driver whose row lock refuses a row limit, so it must not read through TypeORM's `findOne`.
+	 * An optimistic lock checks the version after the read and `dirty_read` takes no row lock, so both keep `findOne`.
+	 * @template E The entity type
+	 * @param {Repository<E>} repository - Repository of the read
+	 * @param {FindOneOptions<E>} options - Find options of the read
+	 * @returns {boolean} Whether the read must lock without a row limit
+	 */
+	private static isUnlimitedRowLock<E extends ObjectLiteral>(repository: Repository<E>, options: FindOneOptions<E>): boolean {
+		const mode: string | undefined = options.lock?.mode;
+
+		return (mode === "pessimistic_read" || mode === "pessimistic_write") && DATABASE_DRIVER_TYPE_CONSTANT.ROW_LOCK_REFUSES_ROW_LIMIT.has(repository.manager.dataSource.options.type);
 	}
 
 	/**

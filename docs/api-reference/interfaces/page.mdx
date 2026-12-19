@@ -227,7 +227,7 @@ interface IApiControllerPropertiesRouteBaseRelationsRequestLoad<E> {
 }
 ```
 
-`locks` is a direct-relation TypeORM lock passthrough. Runtime accepts `pessimistic_read` and `pessimistic_write`, requires an active Automator transaction, and acquires locks in `include` declaration order. Locked loads set `loadEagerRelations: false` to prevent implicit joins from widening the lock. A locked relation with explicit nested includes requires `relationLoadStrategy: "query"`; nested loads use the same manager without receiving an automatic lock. Lock keys must name enabled direct `include` entries.
+`locks` is a direct-relation TypeORM lock passthrough. Runtime accepts `pessimistic_read` and `pessimistic_write`, requires an active Automator transaction, and acquires locks in `include` declaration order. Locked loads set `loadEagerRelations: false` to prevent implicit joins from widening the lock. A locked relation with explicit nested includes requires `relationLoadStrategy: "query"`; nested loads use the same manager without receiving an automatic lock. Lock keys must name enabled direct `include` entries. On Oracle a locked load still locks one row without `FETCH NEXT ... ROWS ONLY FOR UPDATE`, which Oracle Database before 23ai refuses with ORA-02014: by `ROWNUM <= 1` without joins, otherwise by the key of its first row, read first without a lock.
 
 ### IApiControllerPropertiesRouteAuthentication
 
