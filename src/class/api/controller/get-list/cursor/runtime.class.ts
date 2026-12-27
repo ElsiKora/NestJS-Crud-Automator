@@ -24,7 +24,7 @@ import { AuthorizationScopeMergeWhere } from "@utility/authorization/scope-merge
 import { EnumValues } from "@utility/enum/values.utility";
 import { ErrorException } from "@utility/error/exception.utility";
 import { IsCalendarDateTime } from "@utility/is/calendar-date-time.utility";
-import { Equal, LessThan, MoreThan } from "typeorm";
+import { And, Equal, LessThan, LessThanOrEqual, MoreThan, MoreThanOrEqual } from "typeorm";
 
 const CURSOR_CONTEXT_HASH_PATTERN: RegExp = /^[\da-f]{64}$/u;
 const CURSOR_EXACT_PARAMETER_PREFIX: string = "crud_automator_cursor_exact";
@@ -202,19 +202,44 @@ export class ApiControllerGetListCursorRuntime {
 	}
 
 	/**
-	 * Compares a microsecond timestamptz column with its exact cursor text as a bound timestamptz, never through a JS Date or a rounded value.
-	 * @param {"<" | "=" | ">"} operator - Comparison of the column with the value.
-	 * @param {string} value - Exact UTC text of the cursor value.
-	 * @param {string} parameterName - Name of the bound parameter, unique within the window predicate.
-	 * @returns {FindOperator<unknown>} The `Raw` comparison.
+	 * Compares an order column with its cursor value.
+	 * A microsecond timestamptz compares with its exact text as a bound timestamptz, never through a JS Date or a rounded value; every comparison of one order entry binds the same parameter.
+	 * @param {"<" | "<=" | "=" | ">" | ">="} operator - Comparison of the column with the value.
+	 * @param {unknown} value - Decoded cursor value of the order entry.
+	 * @param {string | undefined} exactParameterName - Name of the bound parameter of a microsecond timestamptz entry, undefined for any other entry.
+	 * @returns {FindOperator<unknown>} The comparison.
 	 */
-	private static createExactComparison(operator: "<" | "=" | ">", value: string, parameterName: string): FindOperator<unknown> {
-		return ApiSubqueryRaw.create((columnAlias: string): string => `${columnAlias} ${operator} CAST(:${parameterName} AS timestamptz)`, { [parameterName]: value });
+	private static createComparison(operator: "<" | "<=" | "=" | ">" | ">=", value: unknown, exactParameterName: string | undefined): FindOperator<unknown> {
+		if (exactParameterName !== undefined) {
+			return ApiSubqueryRaw.create((columnAlias: string): string => `${columnAlias} ${operator} CAST(:${exactParameterName} AS timestamptz)`, { [exactParameterName]: String(value) });
+		}
+
+		switch (operator) {
+			case "<": {
+				return LessThan(value);
+			}
+
+			case "<=": {
+				return LessThanOrEqual(value);
+			}
+
+			case "=": {
+				return Equal(value);
+			}
+
+			case ">": {
+				return MoreThan(value);
+			}
+
+			case ">=": {
+				return MoreThanOrEqual(value);
+			}
+		}
 	}
 
 	/**
 	 * Builds the seek predicate of a window as one branch per order entry: equality on every earlier entry and a strict comparison on the entry itself, in the direction of the window.
-	 * A microsecond timestamptz entry compares as a bound timestamptz cast of its exact text; every other entry compares its decoded value.
+	 * With more than one entry, every branch also carries the inclusive bound on the first entry. Each branch implies it, so the rows stay the same, but PostgreSQL takes an index range only from a condition all branches of the OR share; without it the read walks the index from its end up to the cursor.
 	 * @template E The entity type
 	 * @param {TApiControllerGetListQueryCompiledPlan<EApiControllerGetListQueryPaginationMode.CURSOR>} plan - Compiled CURSOR plan.
 	 * @param {ReadonlyArray<IApiControllerGetListQueryPlanOrderEntry>} order - Effective order of the window.
@@ -230,27 +255,15 @@ export class ApiControllerGetListCursorRuntime {
 
 		const exactFields: ReadonlySet<string> = this.getExactFieldSet(plan, order);
 
-		return order.map((entry: IApiControllerGetListQueryPlanOrderEntry, index: number): FindOptionsWhere<E> => {
+		return order.map((_entry: IApiControllerGetListQueryPlanOrderEntry, index: number): FindOptionsWhere<E> => {
 			const branch: Record<string, unknown> = {};
 
-			for (let prefixIndex: number = 0; prefixIndex < index; prefixIndex++) {
-				const prefixEntry: IApiControllerGetListQueryPlanOrderEntry | undefined = order[prefixIndex];
+			for (const [entryIndex, { direction: entryDirection, field }] of order.slice(0, index + 1).entries()) {
+				const exactParameterName: string | undefined = exactFields.has(field) ? `${CURSOR_EXACT_PARAMETER_PREFIX}_${entryIndex}` : undefined;
+				const strictOperator: "<" | ">" = (entryDirection === EFilterOrderDirection.ASC) === (direction === "after") ? ">" : "<";
+				const comparison: FindOperator<unknown> = this.createComparison(entryIndex === index ? strictOperator : "=", values[entryIndex], exactParameterName);
 
-				if (prefixEntry) {
-					branch[prefixEntry.field] = exactFields.has(prefixEntry.field) ? this.createExactComparison("=", String(values[prefixIndex]), `${CURSOR_EXACT_PARAMETER_PREFIX}_${index}_${prefixIndex}`) : Equal(values[prefixIndex]);
-				}
-			}
-
-			const isAscendingAfter: boolean = entry.direction === EFilterOrderDirection.ASC && direction === "after";
-			const isDescendingBefore: boolean = entry.direction === EFilterOrderDirection.DESC && direction === "before";
-			const isGreater: boolean = isAscendingAfter || isDescendingBefore;
-
-			const boundaryValue: unknown = values[index];
-
-			if (exactFields.has(entry.field)) {
-				branch[entry.field] = this.createExactComparison(isGreater ? ">" : "<", String(boundaryValue), `${CURSOR_EXACT_PARAMETER_PREFIX}_${index}_${index}`);
-			} else {
-				branch[entry.field] = isGreater ? MoreThan(boundaryValue) : LessThan(boundaryValue);
+				branch[field] = entryIndex === 0 && order.length > 1 ? And(comparison, this.createComparison(`${strictOperator}=`, values[entryIndex], exactParameterName)) : comparison;
 			}
 
 			return branch as FindOptionsWhere<E>;
