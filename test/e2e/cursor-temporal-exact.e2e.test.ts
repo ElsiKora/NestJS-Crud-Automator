@@ -417,9 +417,10 @@ describe("generated CURSOR pagination over microsecond timestamptz order fields 
 	});
 
 	it.each([
-		["a microsecond field", "/exact-entries", "e2e_cursor_exact_entries"],
-		["a millisecond field", "/exact-stamps", "e2e_cursor_exact_stamps"],
-	])("starts the index scan of the window and of the opposite probe at the cursor over %s", async (_label: string, path: string, table: string) => {
+		["a descending microsecond field", "/exact-entries", "e2e_cursor_exact_entries", ["<=", ">="]],
+		["an ascending microsecond field", "/exact-entries-ascending", "e2e_cursor_exact_entries", [">=", "<="]],
+		["a descending millisecond field", "/exact-stamps", "e2e_cursor_exact_stamps", ["<=", ">="]],
+	])("starts the index scan of the window and of the opposite probe at the cursor over %s", async (_label: string, path: string, table: string, operators: Array<string>) => {
 		const first: TCursorPage = await getPage(`${path}?limit=${LIMIT}`);
 
 		statements.length = 0;
@@ -450,8 +451,8 @@ describe("generated CURSOR pagination over microsecond timestamptz order fields 
 			await queryRunner.release();
 		}
 
-		expect(conditions[0]).toContain('"createdAt" <= ');
-		expect(conditions[1]).toContain('"createdAt" >= ');
+		expect(conditions[0]).toContain(`"createdAt" ${String(operators[0])} `);
+		expect(conditions[1]).toContain(`"createdAt" ${String(operators[1])} `);
 	});
 
 	it("pages the bounded partitioned route exactly", async () => {

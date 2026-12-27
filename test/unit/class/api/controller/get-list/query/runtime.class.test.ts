@@ -1559,6 +1559,28 @@ describe("typed GET_LIST query plan and runtime", () => {
 		await expect(ApiControllerGetListCursorRuntime.execute({ baseProperties: { where: {} }, contextHash: reorderedHash, cursor: first.nextCursor as string, direction: "after", limit: 1, onBeforeQuery: vi.fn(), order: parsed.order, plan, run: seekRun })).rejects.toThrow("CURSOR_NOT_VALID");
 	});
 
+	it("seeks an order of one field by its strict comparison alone, which is an index range already", async () => {
+		const plan = compileCursorPlan();
+		const parsed = ApiControllerGetListQueryRuntime.parse({ limit: 1 }, plan);
+		const order = (parsed.order ?? []).filter(({ field }: { field: string }): boolean => field === "id");
+
+		if (!parsed.ast || order.length !== 1) {
+			throw new Error("Expected compiled cursor AST and the primary key order");
+		}
+
+		const contextHash = ApiControllerGetListCursorRuntime.createContextHash("cursor-items", undefined, plan, parsed.ast, order);
+		const options = { baseProperties: { where: {} }, contextHash, limit: 1, onBeforeQuery: vi.fn(), order, plan };
+		const first = await ApiControllerGetListCursorRuntime.execute({ ...options, run: async (): Promise<Array<CursorQueryEntity>> => [{ id: CURSOR_ID_A, rank: 1 } as CursorQueryEntity, { id: CURSOR_ID_B, rank: 1 } as CursorQueryEntity] });
+		const seekRun = vi.fn(async (_properties: FindManyOptions<CursorQueryEntity>): Promise<Array<CursorQueryEntity>> => []);
+
+		await ApiControllerGetListCursorRuntime.execute({ ...options, cursor: first.nextCursor as string, direction: "after", run: seekRun });
+
+		const [windowWhere, probeWhere] = seekRun.mock.calls.map(([properties]: [FindManyOptions<CursorQueryEntity>]): Array<Record<string, { type: string }>> => [properties.where].flat() as unknown as Array<Record<string, { type: string }>>);
+
+		expect(windowWhere?.map(({ id }: Record<string, { type: string }>): string | undefined => id?.type)).toEqual(["moreThan"]);
+		expect(probeWhere?.map(({ id }: Record<string, { type: string }>): string | undefined => id?.type)).toEqual(["lessThan"]);
+	});
+
 	it.each([
 		["a missing fraction", "2024-02-29T12:34:56Z"],
 		["a microsecond fraction", "2024-02-29T12:34:56.789000Z"],
