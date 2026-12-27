@@ -1549,7 +1549,11 @@ describe("typed GET_LIST query plan and runtime", () => {
 
 		const seekWhere = seekRun.mock.calls[0]?.[0].where as Array<Record<string, { type: string; value: unknown }>>;
 
-		expect(seekWhere.map((branch: Record<string, { type: string; value: unknown }>): Record<string, string> => Object.fromEntries(Object.entries(branch).map(([field, operator]: [string, { type: string; value: unknown }]): [string, string] => [field, operator.type])))).toEqual([{ rank: "lessThan" }, { createdAt: "lessThan", rank: "equal" }, { createdAt: "equal", id: "moreThan", rank: "equal" }]);
+		expect(seekWhere.map((branch: Record<string, { type: string; value: unknown }>): Record<string, string> => Object.fromEntries(Object.entries(branch).map(([field, operator]: [string, { type: string; value: unknown }]): [string, string] => [field, operator.type === "and" ? (operator.value as Array<{ type: string }>).map(({ type }: { type: string }): string => type).join(" and ") : operator.type])))).toEqual([
+			{ rank: "lessThan and lessThanOrEqual" },
+			{ createdAt: "lessThan", rank: "equal and lessThanOrEqual" },
+			{ createdAt: "equal", id: "moreThan", rank: "equal and lessThanOrEqual" },
+		]);
 		expect(seekWhere[1]?.createdAt?.value).toBe("2024-02-29T12:34:56.789Z");
 		expect(seekWhere[2]?.createdAt?.value).toBe("2024-02-29T12:34:56.789Z");
 		await expect(ApiControllerGetListCursorRuntime.execute({ baseProperties: { where: {} }, contextHash: reorderedHash, cursor: first.nextCursor as string, direction: "after", limit: 1, onBeforeQuery: vi.fn(), order: parsed.order, plan, run: seekRun })).rejects.toThrow("CURSOR_NOT_VALID");

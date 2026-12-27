@@ -17,7 +17,7 @@ import { createExactCursorController, E2eCursorExactAccountEntity, E2eCursorExac
 type TCursorItem = { createdAt: string; id: string };
 type TCursorPage = { items: Array<TCursorItem>; nextCursor: null | string; previousCursor: null | string };
 type TCursorPayload = { c: string; v: number; values: Array<unknown> };
-type TExplainNode = { Plans?: Array<TExplainNode>; "Relation Name"?: string };
+type TExplainNode = { "Index Cond"?: string; Plans?: Array<TExplainNode>; "Relation Name"?: string };
 type TCoreRow = { createdAt: string; id: string; name: string; rank: number };
 type TStatement = { parameters: Array<unknown>; query: string };
 
@@ -67,6 +67,8 @@ const collectRelations = (node: TExplainNode, relations: Set<string>): Set<strin
 
 	return relations;
 };
+
+const collectIndexConditions = (node: TExplainNode): Array<string> => [...(node["Index Cond"] ? [node["Index Cond"]] : []), ...(node.Plans ?? []).flatMap((child: TExplainNode): Array<string> => collectIndexConditions(child))];
 
 describe("generated CURSOR pagination over microsecond timestamptz order fields (E2E)", () => {
 	let app: INestApplication | undefined;
@@ -412,6 +414,44 @@ describe("generated CURSOR pagination over microsecond timestamptz order fields 
 
 		expect([...bounded]).toEqual(["e2e_cursor_exact_ledger_20260101"]);
 		expect([...unbounded].toSorted()).toEqual(["e2e_cursor_exact_ledger_20251231", "e2e_cursor_exact_ledger_20260101", "e2e_cursor_exact_ledger_default"]);
+	});
+
+	it.each([
+		["a microsecond field", "/exact-entries", "e2e_cursor_exact_entries"],
+		["a millisecond field", "/exact-stamps", "e2e_cursor_exact_stamps"],
+	])("starts the index scan of the window and of the opposite probe at the cursor over %s", async (_label: string, path: string, table: string) => {
+		const first: TCursorPage = await getPage(`${path}?limit=${LIMIT}`);
+
+		statements.length = 0;
+		await getPage(`${path}?limit=${LIMIT}&after=${String(first.nextCursor)}`);
+
+		const reads: Array<TStatement> = statements.filter(({ query: sql }: TStatement): boolean => sql.startsWith("SELECT") && sql.includes(table));
+		const conditions: Array<string> = [];
+		const queryRunner = dataSource.createQueryRunner();
+
+		expect(reads).toHaveLength(2);
+		await queryRunner.startTransaction();
+
+		try {
+			// The index and the settings end with the transaction; without them the planner reads six rows sequentially.
+			await queryRunner.query(`CREATE INDEX ON ${table} ("createdAt" DESC, id DESC)`);
+
+			for (const setting of ["enable_bitmapscan", "enable_seqscan", "enable_sort"]) {
+				await queryRunner.query(`SET LOCAL ${setting} = off`);
+			}
+
+			for (const { parameters, query: sql } of reads) {
+				const [{ "QUERY PLAN": plans }] = (await queryRunner.query(`EXPLAIN (FORMAT JSON) ${sql}`, parameters)) as [{ "QUERY PLAN": Array<{ Plan: TExplainNode }> }];
+
+				conditions.push(plans.flatMap(({ Plan: plan }: { Plan: TExplainNode }): Array<string> => collectIndexConditions(plan)).join(" "));
+			}
+		} finally {
+			await queryRunner.rollbackTransaction();
+			await queryRunner.release();
+		}
+
+		expect(conditions[0]).toContain('"createdAt" <= ');
+		expect(conditions[1]).toContain('"createdAt" >= ');
 	});
 
 	it("pages the bounded partitioned route exactly", async () => {

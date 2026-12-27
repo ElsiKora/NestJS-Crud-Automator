@@ -115,16 +115,21 @@ describe("ApiControllerGetListCursorRuntime over a microsecond timestamptz", () 
 		await execute(exactPlan, run, { direction: "after", value: String(first.result.nextCursor) });
 
 		const mainWhere = run.mock.calls[0]?.[0]?.where as unknown as Array<Record<string, TRawOperator>>;
-		const boundary: TRawOperator | undefined = mainWhere[0]?.createdAt;
-		const prefix: TRawOperator | undefined = mainWhere[1]?.createdAt;
+		const probeWhere = run.mock.calls[1]?.[0]?.where as unknown as Array<Record<string, TRawOperator>>;
+		const readParts = (operator: TRawOperator | undefined): Array<TRawOperator> => operator?._value as Array<TRawOperator>;
+		const readSql = (operator: TRawOperator | undefined): Array<string | undefined> => readParts(operator).map((part: TRawOperator): string | undefined => part._getSql?.('"Item"."createdAt"'));
+		const parts: Array<TRawOperator> = [...readParts(mainWhere[0]?.createdAt), ...readParts(mainWhere[1]?.createdAt)];
 
 		expect(captures[0]?.fields).toEqual(["createdAt"]);
 		expect(captures[1]).toBeUndefined();
-		expect(boundary?._type).toBe("raw");
-		expect(boundary?._getSql?.('"Item"."createdAt"')).toBe('"Item"."createdAt" < CAST(:crud_automator_cursor_exact_0_0 AS timestamptz)');
-		expect(boundary?._objectLiteralParameters).toEqual({ crud_automator_cursor_exact_0_0: "2026-01-01T12:00:00.123400Z" });
-		expect(prefix?._getSql?.('"Item"."createdAt"')).toBe('"Item"."createdAt" = CAST(:crud_automator_cursor_exact_1_0 AS timestamptz)');
-		expect(prefix?._objectLiteralParameters).toEqual({ crud_automator_cursor_exact_1_0: "2026-01-01T12:00:00.123400Z" });
+		expect(mainWhere[0]?.createdAt?._type).toBe("and");
+		expect(mainWhere[1]?.createdAt?._type).toBe("and");
+		// The inclusive bound stands in every branch, and every comparison of the field binds one parameter.
+		expect(readSql(mainWhere[0]?.createdAt)).toEqual(['"Item"."createdAt" < CAST(:crud_automator_cursor_exact_0 AS timestamptz)', '"Item"."createdAt" <= CAST(:crud_automator_cursor_exact_0 AS timestamptz)']);
+		expect(readSql(mainWhere[1]?.createdAt)).toEqual(['"Item"."createdAt" = CAST(:crud_automator_cursor_exact_0 AS timestamptz)', '"Item"."createdAt" <= CAST(:crud_automator_cursor_exact_0 AS timestamptz)']);
+		expect(readSql(probeWhere[0]?.createdAt)).toEqual(['"Item"."createdAt" > CAST(:crud_automator_cursor_exact_0 AS timestamptz)', '"Item"."createdAt" >= CAST(:crud_automator_cursor_exact_0 AS timestamptz)']);
+		expect(readSql(probeWhere[1]?.createdAt)).toEqual(['"Item"."createdAt" = CAST(:crud_automator_cursor_exact_0 AS timestamptz)', '"Item"."createdAt" >= CAST(:crud_automator_cursor_exact_0 AS timestamptz)']);
+		expect(parts.map((part: TRawOperator): unknown => part._objectLiteralParameters)).toEqual(parts.map((): unknown => ({ crud_automator_cursor_exact_0: "2026-01-01T12:00:00.123400Z" })));
 		expect(mainWhere[1]?.id?._type).toBe("lessThan");
 	});
 
