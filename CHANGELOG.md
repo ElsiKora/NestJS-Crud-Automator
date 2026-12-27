@@ -1,3 +1,9 @@
+## [5.5.2](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v5.5.1...v5.5.2) (2026-12-27)
+
+### Bug Fixes
+
+- **cursor:** start each window at the cursor in the index ([6f29944](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/6f299446327f811c55798accfbe8ab3e7c325135))
+
 ## [5.5.1](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v5.5.0...v5.5.1) (2026-12-19)
 
 ### Bug Fixes
