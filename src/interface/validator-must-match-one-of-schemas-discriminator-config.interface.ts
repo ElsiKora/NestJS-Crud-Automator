@@ -4,5 +4,5 @@ import type { TTypeDiscriminator, TTypeDynamicDiscriminator } from "@type/decora
 export interface IMustMatchOneOfSchemasDiscriminatorConfig {
 	discriminator: TTypeDiscriminator | TTypeDynamicDiscriminator;
 	// eslint-disable-next-line @elsikora/typescript/no-unsafe-function-type
-	schemas?: [Function] | Array<Function> | Array<Type<unknown>> | Record<string, Type<unknown>>;
+	schemas?: Array<Function> | Array<Type<unknown>> | Record<string, Type<unknown>>;
 }
