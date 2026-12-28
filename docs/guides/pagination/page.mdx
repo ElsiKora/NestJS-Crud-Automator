@@ -38,7 +38,12 @@ The order of a page always ends with the primary key, so rows with the same orde
 
 For a fast list, index the columns the list is filtered by, then the order columns, then the key, with the order columns and the key in one direction. A filtered list without an order needs the filter columns followed by the key.
 
-The library adds nothing in three cases: when the `orderBy` of the entity names a relation, for a joined list on SQL Server, where TypeORM adds the key itself, and for a direct `service.getList(...)` call.
+The library adds nothing in these cases:
+
+- The `orderBy` of the entity names a relation.
+- The list is joined and runs on SQL Server, where TypeORM adds the key itself.
+- A key property is also a relation, and relations load with `relationLoadStrategy: "query"`. Only that property is left out.
+- The call is a direct `service.getList(...)`.
 
 ### Total Count Ceiling
 
@@ -58,7 +63,12 @@ The count runs over a subquery limited to 10,001 rows, on every supported driver
 
 The count takes no row lock, whatever `lock` a function subscriber sets on the read. A `dirty_read` stays. When the page itself shows the total, because it is shorter than `limit`, no count runs at all, and the ceiling applies to that total too.
 
-A repository that defines its own `findAndCount`, for example to add a tenant filter, keeps it: the route calls it as before, so it counts in full, and the ceiling applies to the total it returns.
+A repository that defines its own `findAndCount` keeps it: the route calls it where 5.5.2 did, so it counts in full, and the ceiling applies to the total it returns. Do not rely on it to filter rows, because a list may run without calling it:
+
+- On PostgreSQL and CockroachDB, a read of an entity whose key holds a date or a timestamp, or that joins one, may read its rows and its count directly.
+- Inside a transaction, a list reads through the plain repository of the transaction manager, so no method of a custom repository runs, whether it is a class or made with `.extend()`.
+
+Use a BEFORE subscriber or an authorization scope to filter rows.
 
 The route always answers `isTotalCountExact`. When an AFTER subscriber of the function or the route returns an envelope without the boolean, the route adds the value of the read; a value the subscriber sets stays.
 
@@ -350,7 +360,13 @@ In 6.0.0, a generated PAGE route counts at most 10,000 rows, see [Total Count Ce
 - The PAGE response carries a new required field `isTotalCountExact`. Above 10,000 matching rows it is `false`, `totalCount` is `10000` and `totalPages` is `ceil(10000 / limit)`. A client that needs the full total calls a custom route over `service.getList(...)`, which still counts every row.
 - A custom PAGE response DTO class that does not expose `isTotalCountExact` fails at startup, naming the controller, the route and the field. Add the property; a `{ itemType }` config needs no change.
 - `IApiGetListResponseResult` requires `isTotalCountExact`, so typed code that builds such a result, for example an `onAfterGetList` subscriber, must set it. An envelope that still leaves it out gets the value of the read before the route answers.
-- A condition on a column with a TypeORM `transformer` is transformed once per statement. Before, a paged read with relations of an entity with a temporal primary key transformed an operand such as `MoreThan(3)` more than once and could miss rows.
+- Conditions on a column with a TypeORM `transformer`, such as `MoreThan(3)`, are no longer transformed twice, in lists and in GET by key. Before, such a read could miss rows or fail. A direct service call can still change the find operators you pass, as TypeORM does, so create new operators for each call.
+- A generated list without an order is now sorted by the primary key, so a list with uuid keys can look shuffled. Name an order if you relied on the order of insertion.
+- Rows with equal values in a descending list now follow the key descending. An index on the order column alone no longer covers the sort: index the order columns and the key together.
+- An AFTER subscriber of a generated page list reads a `totalCount` of at most 10,000. One that replaces `totalCount` must set `isTotalCountExact` too.
+- AFTER subscribers of a generated page list see the added key columns in `DATA.properties.order`.
+- `onAfterGetMany` no longer runs for the look-back row of a cursor page, only for the rows of the window.
+- Log lines from `FormatErrorEvidenceForLog` may end with `causeType=<type>`. Adjust a log parser that expects the old end of the line.
 - The OpenAPI bounds of the PAGE envelope now match what a route answers: `totalCount` and `totalPages` are at most 10000, and every number, and the length of `items`, may be 0.
 
 In 5.5.1, rows of one id in one millisecond are read as the rows they are on PostgreSQL and CockroachDB.
