@@ -53,10 +53,14 @@ Show a total with `isTotalCountExact: false` as "10,000+". A page beyond the cei
 
 The count runs over a subquery limited to 10,001 rows, on every supported driver, so the database can stop there. It carries only the joins that decide which rows match: those of a filter, an authorization scope or an inner join that may drop rows. How the subquery counts depends on those joins:
 
-- Without a join, or when every join is proven to-one, it reads plain rows. A join is to-one when it follows a `@ManyToOne` or `@OneToOne` relation and its joined columns hold the primary key of the related entity, a `@Unique` constraint that is not deferrable, or a unique index without a `where` that TypeORM synchronizes. On CockroachDB only the primary key counts, because TypeORM drops the condition of a partial unique index there.
-- With any other join, such as a scope through a `@OneToMany` or `@ManyToMany` relation, it reads the distinct primary keys, so a row that a join repeats counts once. The database may then have to read every match before it can stop.
+- Without a join, or when every join is proven to-one, it reads plain rows. A join is to-one when it follows a `@ManyToOne` or `@OneToOne` relation and its joined columns hold the primary key of the related entity, a `@Unique` constraint that is not deferrable, or a unique index without a `where` that TypeORM synchronizes. On CockroachDB only the primary key counts, because TypeORM drops the condition of a partial unique index there. On SQL Server the inverse side of a `@OneToOne` is not proven either, because TypeORM creates its unique index there only over rows that are not null.
+- With any other join, such as the inverse `@OneToOne` on SQL Server or a scope through a `@OneToMany` or `@ManyToMany` relation, it reads the distinct primary keys, so a row that a join repeats counts once. The database may then have to read every match before it can stop.
 
 The count takes no row lock, whatever `lock` a function subscriber sets on the read. A `dirty_read` stays. When the page itself shows the total, because it is shorter than `limit`, no count runs at all, and the ceiling applies to that total too.
+
+A repository that defines its own `findAndCount`, for example to add a tenant filter, keeps it: the route calls it as before, so it counts in full, and the ceiling applies to the total it returns.
+
+The route always answers `isTotalCountExact`. When an AFTER subscriber of the function or the route returns an envelope without the boolean, the route adds the value of the read; a value the subscriber sets stays.
 
 The ceiling belongs to generated routes only. A direct `service.getList(...)` call counts every matching row and always returns `isTotalCountExact: true`.
 
@@ -345,7 +349,8 @@ In 6.0.0, a generated PAGE route counts at most 10,000 rows, see [Total Count Ce
 
 - The PAGE response carries a new required field `isTotalCountExact`. Above 10,000 matching rows it is `false`, `totalCount` is `10000` and `totalPages` is `ceil(10000 / limit)`. A client that needs the full total calls a custom route over `service.getList(...)`, which still counts every row.
 - A custom PAGE response DTO class that does not expose `isTotalCountExact` fails at startup, naming the controller, the route and the field. Add the property; a `{ itemType }` config needs no change.
-- `IApiGetListResponseResult` requires `isTotalCountExact`, so code that builds such a result, for example an `onAfterGetList` subscriber, must set it.
+- `IApiGetListResponseResult` requires `isTotalCountExact`, so typed code that builds such a result, for example an `onAfterGetList` subscriber, must set it. An envelope that still leaves it out gets the value of the read before the route answers.
+- A condition on a column with a TypeORM `transformer` is transformed once per statement. Before, a paged read with relations of an entity with a temporal primary key transformed an operand such as `MoreThan(3)` more than once and could miss rows.
 - The OpenAPI bounds of the PAGE envelope now match what a route answers: `totalCount` and `totalPages` are at most 10000, and every number, and the length of `items`, may be 0.
 
 In 5.5.1, rows of one id in one millisecond are read as the rows they are on PostgreSQL and CockroachDB.

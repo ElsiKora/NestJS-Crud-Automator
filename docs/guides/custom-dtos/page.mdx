@@ -79,7 +79,7 @@ A full wrapper of a PAGE route must expose `isTotalCountExact`, because without 
 Controller "UserController" route "getList": the manual GET_LIST response DTO "PublicUserListResponseDto" does not expose "isTotalCountExact", so a client could not tell a total cut at 10000 rows from an exact one. Add an exposed boolean property "isTotalCountExact" to the DTO
 ```
 
-The property may take another wire name with `@Expose({ name })`. The other envelope fields stay your choice.
+A property that `@Exclude()` hides, also in a parent or child class, or that `@Expose({ groups })` shows to a group only, counts as missing. The property may take another wire name with `@Expose({ name })`. The other envelope fields stay your choice.
 
 Use item DTO mode when the framework should own the list wrapper and the app should only own each item shape:
 
