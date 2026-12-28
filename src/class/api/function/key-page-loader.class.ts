@@ -27,6 +27,8 @@ const EXACT_VALUE_ALIAS_PREFIX: string = "crud_automator_exact_value";
 // to_char writes a year before the common era without a sign, so the selection appends the era and keeps only text of the common era.
 const EXACT_VALUE_ERA_FORMAT: string = "BC";
 const EXACT_VALUE_COMMON_ERA: string = "AD";
+// TypeORM 1 internal: the field of a find operator that holds its operands.
+const OPERATOR_VALUE_PROPERTY: string = "_value";
 const KEY_PAGE_ALIAS: string = "crud_automator_key_page";
 const KEY_PAGE_PARAMETER_PREFIX: string = "crud_automator_page_key";
 // A sole read needs to see a second row only to know that there is one.
@@ -139,6 +141,7 @@ export class ApiFunctionKeyPageLoader {
 	 * Finds entities like `findAndCount`, but stops counting the matches one row above a ceiling, so a page of a large list costs no full count.
 	 * A page that shows the total itself runs no count, as TypeORM skips it, and the ceiling applies to that total too.
 	 * The count carries only the joins that decide which entities match, see `keepNeededJoins`, and takes no row lock: the locked rows are those of the page.
+	 * A repository that defines its own `findAndCount` counts in full, and the ceiling applies to the total it returns.
 	 * @template E The entity type
 	 * @param {Repository<E>} repository - Repository to read from
 	 * @param {FindManyOptions<E>} readOptions - Find options of the read
@@ -149,6 +152,13 @@ export class ApiFunctionKeyPageLoader {
 		this.assertRelationLoad(repository, readOptions);
 
 		const options: FindManyOptions<E> = this.bindOptions(repository, readOptions);
+
+		// A repository with a findAndCount of its own keeps it, with any filter it adds, wherever findAndCount above calls it.
+		if (repository.findAndCount !== Repository.prototype.findAndCount && !this.isRequired(repository, options) && !this.isKeyTextRead(repository, options)) {
+			const [items, totalCount]: [Array<E>, number] = await repository.findAndCount(options);
+
+			return { isTotalCountExact: totalCount <= ceiling, items, totalCount: Math.min(totalCount, ceiling) };
+		}
 
 		return this.withQueryRunner(repository, async (queryRunner: QueryRunner): Promise<IApiFunctionKeyPageLoaderCountedPage<E>> => {
 			let items: Array<E>;
@@ -438,49 +448,14 @@ export class ApiFunctionKeyPageLoader {
 	}
 
 	/**
-	 * Binds every `Date` condition of a `timestamptz` column of a where branch, through its relations and embedded parts.
+	 * Binds the conditions of a where clause, see `bindCondition`.
 	 * @param {Driver} driver - Driver of the read
-	 * @param {EntityMetadata} metadata - Metadata of the entity the branch filters
-	 * @param {unknown} where - Where branch as TypeORM find options take it
-	 * @param {string} [embedPrefix] - Property path of the embedded part the branch filters
-	 * @returns {unknown} The branch itself when nothing binds, otherwise a bound copy
+	 * @param {EntityMetadata} metadata - Metadata of the entity the where clause filters
+	 * @param {unknown} where - Where clause or an array of its branches
+	 * @returns {unknown} The where clause itself when nothing binds, otherwise a copy with the bound conditions
 	 */
-	private static bindBranch(driver: Driver, metadata: EntityMetadata, where: unknown, embedPrefix?: string): unknown {
-		if (Array.isArray(where)) {
-			const branches: Array<unknown> = where.map((branch: unknown): unknown => this.bindBranch(driver, metadata, branch, embedPrefix));
-
-			return branches.some((branch: unknown, index: number): boolean => branch !== where[index]) ? branches : where;
-		}
-
-		if (typeof where !== "object" || where === null || InstanceChecker.isFindOperator(where) || where instanceof Date) {
-			return where;
-		}
-
-		const bound: Record<string, unknown> = {};
-		let isBound: boolean = false;
-
-		// TypeORM reads every enumerable key of a where branch, inherited ones included.
-
-		for (const key in where) {
-			const condition: unknown = (where as Record<string, unknown>)[key];
-			const propertyPath: string = embedPrefix ? `${embedPrefix}.${key}` : key;
-			const relation: RelationMetadata | undefined = metadata.findRelationWithPropertyPath(propertyPath);
-			const column: TTypeOrmColumnMetadata | undefined = metadata.findColumnWithPropertyPathStrict(propertyPath);
-			let boundCondition: unknown = condition;
-
-			if (relation && typeof condition === "object" && condition !== null && !InstanceChecker.isFindOperator(condition)) {
-				boundCondition = this.bindBranch(driver, relation.inverseEntityMetadata, condition);
-			} else if (column) {
-				boundCondition = this.bindCondition(driver, column, condition);
-			} else if (metadata.findEmbeddedWithPropertyPath(propertyPath)) {
-				boundCondition = this.bindBranch(driver, metadata, condition, propertyPath);
-			}
-
-			bound[key] = boundCondition;
-			isBound ||= boundCondition !== condition;
-		}
-
-		return isBound ? bound : where;
+	private static bindBranch(driver: Driver, metadata: EntityMetadata, where: unknown): unknown {
+		return this.mapConditions(metadata, where, (column: TTypeOrmColumnMetadata, condition: unknown): unknown => this.bindCondition(driver, column, condition));
 	}
 
 	/**
@@ -558,6 +533,8 @@ export class ApiFunctionKeyPageLoader {
 			return options;
 		}
 
+		// A bound passed on sits under two columns, and each of them transforms its operand.
+		const ownWhere: unknown = this.copyConditions(repository.metadata, boundWhere);
 		const boundOptions: O = Object.create(Object.getPrototypeOf(options) as null | object) as O;
 
 		for (const key of Reflect.ownKeys(options)) {
@@ -569,7 +546,7 @@ export class ApiFunctionKeyPageLoader {
 		}
 
 		// eslint-disable-next-line @elsikora/typescript/naming-convention
-		Object.defineProperty(boundOptions, "where", { configurable: true, enumerable: true, value: boundWhere, writable: true });
+		Object.defineProperty(boundOptions, "where", { configurable: true, enumerable: true, value: ownWhere, writable: true });
 
 		return boundOptions;
 	}
@@ -585,6 +562,35 @@ export class ApiFunctionKeyPageLoader {
 		builder.expressionMap.wheres = builder.expressionMap.wheres.map((clause: SelectQueryBuilder<E>["expressionMap"]["wheres"][number]): SelectQueryBuilder<E>["expressionMap"]["wheres"][number] => (typeof clause.condition === "string" ? { ...clause, condition: `(${clause.condition})` } : clause));
 
 		return builder;
+	}
+
+	/**
+	 * Copies every find operator of a where clause, see `copyOperator`.
+	 * @param {EntityMetadata} metadata - Metadata of the entity the where clause filters
+	 * @param {unknown} where - Where clause or an array of its branches
+	 * @returns {unknown} The where clause itself when it holds no operator, otherwise a copy with operators of its own
+	 */
+	private static copyConditions(metadata: EntityMetadata, where: unknown): unknown {
+		return this.mapConditions(metadata, where, (_column: TTypeOrmColumnMetadata, condition: unknown): unknown => this.copyOperator(condition));
+	}
+
+	/**
+	 * Copies a find operator with the operators nested in it, so a transformation of the copy leaves the original alone.
+	 * TypeORM 1 internal: an operator holds its operands in `_value` and `transformValue` replaces them there; every other field is only read.
+	 * @param {unknown} condition - Condition of a column
+	 * @returns {unknown} A copy of an operator, any other value as it is
+	 */
+	private static copyOperator(condition: unknown): unknown {
+		if (!InstanceChecker.isFindOperator(condition)) {
+			return condition;
+		}
+
+		const copy: object = Object.create(Object.getPrototypeOf(condition) as object, Object.getOwnPropertyDescriptors(condition)) as object;
+		const value: unknown = Reflect.get(copy, OPERATOR_VALUE_PROPERTY);
+
+		Reflect.set(copy, OPERATOR_VALUE_PROPERTY, Array.isArray(value) ? value.map((item: unknown): unknown => this.copyOperator(item)) : this.copyOperator(value));
+
+		return copy;
 	}
 
 	/**
@@ -625,7 +631,7 @@ export class ApiFunctionKeyPageLoader {
 	}
 
 	/**
-	 * Creates a query builder the way `EntityManager.find` does.
+	 * Creates a query builder the way `EntityManager.find` does, over conditions of its own, see `withOwnConditions`.
 	 * @template E The entity type
 	 * @param {Repository<E>} repository - Repository to read from
 	 * @param {FindManyOptions<E>} options - Find options of the read
@@ -633,7 +639,7 @@ export class ApiFunctionKeyPageLoader {
 	 * @returns {SelectQueryBuilder<E>} Query builder with the find options applied
 	 */
 	private static createBuilder<E extends ObjectLiteral>(repository: Repository<E>, options: FindManyOptions<E>, queryRunner?: QueryRunner): SelectQueryBuilder<E> {
-		return repository.manager.createQueryBuilder<E>(repository.metadata.target, repository.metadata.name, queryRunner).setFindOptions(options);
+		return repository.manager.createQueryBuilder<E>(repository.metadata.target, repository.metadata.name, queryRunner).setFindOptions(this.withOwnConditions(repository.metadata, options));
 	}
 
 	/**
@@ -746,7 +752,7 @@ export class ApiFunctionKeyPageLoader {
 		const keyRead: FindOneOptions<E> = this.override(options, { loadEagerRelations: false, lock: undefined, relations: undefined, select: Object.fromEntries(primaryColumns.map((column: TTypeOrmColumnMetadata): [string, boolean] => [column.propertyName, true])) as FindOneOptions<E>["select"] });
 
 		for (let attempt: number = 0; attempt < LOCKED_ROW_READ_ATTEMPTS; attempt++) {
-			const keyRow: E | null = await repository.findOne(keyRead);
+			const keyRow: E | null = await repository.findOne(this.withOwnConditions(repository.metadata, keyRead));
 
 			if (!keyRow) {
 				return null;
@@ -1136,7 +1142,7 @@ export class ApiFunctionKeyPageLoader {
 	 */
 	private static keepNeededJoins<E extends ObjectLiteral>(repository: Repository<E>, builder: SelectQueryBuilder<ObjectLiteral>, options: FindManyOptions<E>, isOrdered: boolean): ReadonlySet<string> {
 		// eslint-disable-next-line @elsikora/typescript/naming-convention -- TypeORM owns this fixed FindManyOptions field.
-		const neededBuilder: SelectQueryBuilder<E> = repository.manager.createQueryBuilder<E>(repository.metadata.target, repository.metadata.name).setFindOptions({ loadEagerRelations: false, order: isOrdered ? options.order : undefined, where: options.where, withDeleted: options.withDeleted });
+		const neededBuilder: SelectQueryBuilder<E> = this.createBuilder(repository, { loadEagerRelations: false, order: isOrdered ? options.order : undefined, where: options.where, withDeleted: options.withDeleted });
 		const neededAliases: Set<string> = new Set<string>(neededBuilder.expressionMap.joinAttributes.map((join: TTypeOrmJoinAttribute): string => join.alias.name));
 		const joins: Array<TTypeOrmJoinAttribute> = builder.expressionMap.joinAttributes;
 		const joinsByAlias: Map<string, TTypeOrmJoinAttribute> = new Map<string, TTypeOrmJoinAttribute>(joins.map((join: TTypeOrmJoinAttribute): [string, TTypeOrmJoinAttribute] => [join.alias.name, join]));
@@ -1184,6 +1190,52 @@ export class ApiFunctionKeyPageLoader {
 		this.hydrateByKeyText(entityBuilder);
 
 		return entityBuilder.getMany();
+	}
+
+	/**
+	 * Replaces the column conditions of a where clause, down through its relations and embedded parts.
+	 * @param {EntityMetadata} metadata - Metadata of the entity the where clause filters
+	 * @param {unknown} where - Where clause or an array of its branches
+	 * @param {(column: TTypeOrmColumnMetadata, condition: unknown) => unknown} map - Gives the condition that replaces one of a column
+	 * @param {string} [embedPrefix] - Property path of the embedded part the where clause filters
+	 * @returns {unknown} The where clause itself when no condition changes, otherwise a copy with the new conditions
+	 */
+	private static mapConditions(metadata: EntityMetadata, where: unknown, map: (column: TTypeOrmColumnMetadata, condition: unknown) => unknown, embedPrefix?: string): unknown {
+		if (Array.isArray(where)) {
+			const branches: Array<unknown> = where.map((branch: unknown): unknown => this.mapConditions(metadata, branch, map, embedPrefix));
+
+			return branches.some((branch: unknown, index: number): boolean => branch !== where[index]) ? branches : where;
+		}
+
+		if (typeof where !== "object" || where === null || InstanceChecker.isFindOperator(where) || where instanceof Date) {
+			return where;
+		}
+
+		const mapped: Record<string, unknown> = {};
+		let isChanged: boolean = false;
+
+		// TypeORM reads every enumerable key of a where branch, inherited ones included.
+
+		for (const key in where) {
+			const condition: unknown = (where as Record<string, unknown>)[key];
+			const propertyPath: string = embedPrefix ? `${embedPrefix}.${key}` : key;
+			const relation: RelationMetadata | undefined = metadata.findRelationWithPropertyPath(propertyPath);
+			const column: TTypeOrmColumnMetadata | undefined = metadata.findColumnWithPropertyPathStrict(propertyPath);
+			let mappedCondition: unknown = condition;
+
+			if (relation && typeof condition === "object" && condition !== null && !InstanceChecker.isFindOperator(condition)) {
+				mappedCondition = this.mapConditions(relation.inverseEntityMetadata, condition, map);
+			} else if (column) {
+				mappedCondition = map(column, condition);
+			} else if (metadata.findEmbeddedWithPropertyPath(propertyPath)) {
+				mappedCondition = this.mapConditions(metadata, condition, map, propertyPath);
+			}
+
+			mapped[key] = mappedCondition;
+			isChanged ||= mappedCondition !== condition;
+		}
+
+		return isChanged ? mapped : where;
 	}
 
 	/**
@@ -1296,7 +1348,7 @@ export class ApiFunctionKeyPageLoader {
 				// The find order stays on the key builder so TypeORM joins the relations an order names; the outer statement sorts, so the subquery's own sort goes.
 				const keyBuilder: SelectQueryBuilder<ObjectLiteral> = subQuery
 					.from(metadata.target, alias)
-					.setFindOptions(this.override(options, { skip: undefined, take: undefined }))
+					.setFindOptions(this.withOwnConditions(metadata, this.override(options, { skip: undefined, take: undefined })))
 					.orderBy();
 				const entityColumn: (column: TTypeOrmColumnMetadata, columnAlias?: string) => string = (column: TTypeOrmColumnMetadata, columnAlias: string = alias): string => `${keyBuilder.escape(columnAlias)}.${keyBuilder.escape(column.databaseName)}`;
 				const neededAliases: ReadonlySet<string> = this.keepNeededJoins(repository, keyBuilder, options, true);
@@ -1438,6 +1490,21 @@ export class ApiFunctionKeyPageLoader {
 		}
 
 		return orders;
+	}
+
+	/**
+	 * Gives find options their own copy of every find operator of the where clause.
+	 * TypeORM transforms the operands of a column with a `transformer`, and types those of SQL Server, inside the operator the where clause holds. A read that builds several statements from one where clause would so transform an operand once per statement; with its own copies, each statement transforms the operands the caller gave exactly once.
+	 * @template O The find options type
+	 * @template E The entity type
+	 * @param {EntityMetadata} metadata - Metadata of the entity of the read
+	 * @param {O} options - Find options of one statement
+	 * @returns {O} The options themselves when the where clause holds no operator, otherwise options that read every other property from them
+	 */
+	private static withOwnConditions<O extends FindOneOptions<E>, E extends ObjectLiteral>(metadata: EntityMetadata, options: O): O {
+		const where: unknown = this.copyConditions(metadata, options.where);
+
+		return where === options.where ? options : (this.override(options, { where: where as FindManyOptions<E>["where"] }) as O);
 	}
 
 	/**

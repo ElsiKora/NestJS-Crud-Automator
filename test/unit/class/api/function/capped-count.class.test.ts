@@ -278,6 +278,20 @@ describe("ApiFunctionKeyPageLoader.findAndCountUpTo", () => {
 		});
 	});
 
+	it("keeps a findAndCount the repository defines itself and applies the ceiling to its total", async () => {
+		const base: Repository<CountItemEntity> = await createItems();
+		const findAndCount = vi.fn(async (): Promise<[Array<CountItemEntity>, number]> => [[new CountItemEntity()], 12_345]);
+		const items: Repository<CountItemEntity> = base.extend({ findAndCount });
+		const options: FindManyOptions<CountItemEntity> = { take: 1, where: { name: "first" } };
+
+		expect(await ApiFunctionKeyPageLoader.findAndCountUpTo(items, options, CEILING)).toMatchObject({ isTotalCountExact: false, totalCount: CEILING });
+		expect(findAndCount).toHaveBeenCalledWith(options);
+
+		findAndCount.mockResolvedValue([[new CountItemEntity()], CEILING]);
+
+		expect(await ApiFunctionKeyPageLoader.findAndCountUpTo(items, options, CEILING)).toMatchObject({ isTotalCountExact: true, totalCount: CEILING });
+	});
+
 	describe("the count statement", () => {
 		it("counts plain rows of a limited subquery, without the eager join, the default order of the entity and the query cache", async () => {
 			const { isCacheDisabled, parameters, sql }: TCapturedQuery = await readCount(await createItems(), { order: { name: "DESC" }, where: { name: "first" } });
