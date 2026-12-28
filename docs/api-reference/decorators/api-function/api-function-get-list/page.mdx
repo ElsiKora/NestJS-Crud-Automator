@@ -15,8 +15,9 @@ Decorated methods gain the shape `getList(dto: TApiFunctionGetListProperties<E>)
 ## Behavior
 
 - Runs `onBeforeGetList` subscribers so they can modify the `FindManyOptions` (filters, joins, pagination).
-- Uses `repository.findAndCount` or the active transaction manager repository to retrieve data and the total count.
-- Computes `count`, `totalCount`, `totalPages`, and `currentPage` for the response DTO.
+- Reads the page and the total count through the repository, or through the repository of the active transaction manager.
+- Counts every matching row on a direct call. The read of a generated PAGE route counts at most 10,000 rows, see [Total Count Ceiling](/docs/nestjs-crud-automator/guides/pagination#total-count-ceiling).
+- Computes `count`, `currentPage`, `isTotalCountExact`, `totalCount`, and `totalPages` for the response DTO.
 - Executes `onAfterGetList` subscribers, allowing them to reshape items or pagination metadata.
 - Captures and rethrows HTTP exceptions while notifying `onBeforeErrorGetList` or `onAfterErrorGetList` subscribers.
 
@@ -28,7 +29,7 @@ export class PostService {
 
 	@ApiFunctionGetList<PostEntity>({ entity: PostEntity })
 	async getList(properties: TApiFunctionGetListProperties<PostEntity>) {
-		return { items: [], count: 0, totalCount: 0, totalPages: 0, currentPage: 0 };
+		return { items: [], count: 0, currentPage: 0, isTotalCountExact: true, totalCount: 0, totalPages: 0 };
 	}
 }
 ```

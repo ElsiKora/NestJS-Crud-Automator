@@ -489,7 +489,7 @@ class PublicUserResponseDto {
 export class UserController {}
 ```
 
-The wrapper follows the route pagination plan. PAGE uses `count`, `currentPage`, `items`, `totalCount`, and `totalPages`; CURSOR uses exactly `items`, `nextCursor`, and `previousCursor`.
+The wrapper follows the route pagination plan. PAGE uses `count`, `currentPage`, `isTotalCountExact`, `items`, `totalCount`, and `totalPages`; CURSOR uses exactly `items`, `nextCursor`, and `previousCursor`.
 
 The example above is PAGE because it omits pagination configuration. In CURSOR mode, a custom item DTO must use compatible Automator response metadata to prove every protected order/primary field under the same name; a custom full wrapper must additionally prove the exact three-field flat envelope. A class-transformer-only item such as the abbreviated PAGE example is not sufficient proof for CURSOR.
 

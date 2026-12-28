@@ -43,6 +43,8 @@ Response structure for PAGE list operations.
 interface IApiGetListResponseResult<E> {
 	count: number;
 	currentPage: number;
+	/** False when a generated PAGE route stopped counting at 10,000 rows; `totalCount` is 10000 then. */
+	isTotalCountExact: boolean;
 	items: Array<E>;
 	totalCount: number;
 	totalPages: number;
