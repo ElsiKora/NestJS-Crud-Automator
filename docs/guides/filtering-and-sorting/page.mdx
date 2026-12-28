@@ -582,7 +582,7 @@ order: {
 }
 ```
 
-Without client ordering this produces `createdAt DESC, id ASC`. With `?orderBy=createdAt&orderDirection=asc`, the client selection replaces the defaults and produces `createdAt ASC, id ASC` after duplicate removal. Keeping a unique final tie-breaker makes page/limit pagination deterministic for an unchanged dataset. UUID `id` works as a server-only tie-breaker without being listed in `fields`.
+Without client ordering this produces `createdAt DESC, id ASC`. With `?orderBy=createdAt&orderDirection=asc`, the client selection replaces the defaults and produces `createdAt ASC, id ASC` after duplicate removal. A page order always ends with the primary key, so page/limit pagination is deterministic for an unchanged dataset; without a tie-breaker the library adds the key in the direction of the last entry. UUID `id` works as a server-only tie-breaker without being listed in `fields`.
 
 Use a custom service method only when the client itself must choose multiple arbitrary order fields or when ordering needs relations, expressions, or deeper database-specific behavior.
 

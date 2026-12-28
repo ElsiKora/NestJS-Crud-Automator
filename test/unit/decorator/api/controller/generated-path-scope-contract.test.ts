@@ -1696,7 +1696,7 @@ describe("generated path scope contract", () => {
 		expect(Reflect.getMetadata(SWAGGER_METADATA_CONSTANT.MODEL_PROPERTIES, deniedDto.prototype, "tenantAlias")).toBeUndefined();
 	});
 
-	it("preserves the exact legacy order shape for a filter-only query plan", async () => {
+	it("keeps the legacy order shape of a filter-only query plan and sorts its page by the key", async () => {
 		const { controller, type } = createFilterOnlyQueryController();
 		const controllerType = type as { prototype: object };
 		const plan = ApiControllerGetListQueryPlanGet(controllerType.prototype, "getList");
@@ -1718,7 +1718,7 @@ describe("generated path scope contract", () => {
 
 		const request = controller.service.getList.mock.calls[0]?.[0];
 
-		expect(Object.hasOwn(request ?? {}, "order")).toBe(false);
+		expect(request?.order).toEqual({ id: EFilterOrderDirection.ASC });
 	});
 
 	it("AND-merges owner scope with IAM for GET and fails closed on collision", async () => {
@@ -2042,7 +2042,7 @@ describe("generated path scope contract", () => {
 			where: { id: ENTITY_ID },
 		});
 		expect(controller.service.getList).toHaveBeenCalledWith({
-			order: { sequence: EFilterOrderDirection.DESC },
+			order: { id: EFilterOrderDirection.DESC, sequence: EFilterOrderDirection.DESC },
 			relationLoadStrategy: undefined,
 			relations: undefined,
 			skip: 10,
