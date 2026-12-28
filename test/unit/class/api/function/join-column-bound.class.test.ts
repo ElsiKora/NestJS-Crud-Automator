@@ -140,6 +140,10 @@ describe("ApiFunctionJoinColumnBound", () => {
 		const ranged: Record<string, unknown> = { transactionCreatedAt: DAY_START, transactionId: In(["a", "b"]) };
 
 		expect((ApiFunctionJoinColumnBound.propagate(requiredMetadata, [{ transaction: { state: "posted" }, transactionId: "a" }, listed]) as Array<unknown>)[1]).toBe(listed);
+
+		const policyList: Record<string, unknown> = { transactionId: ApiSubqueryRaw.createBound((alias: string): string => `${alias} IN (:...ids)`, { ids: ["a", "b"] }) };
+
+		expect((ApiFunctionJoinColumnBound.propagate(requiredMetadata, [{ transaction: { state: "posted" }, transactionId: "a" }, policyList]) as Array<unknown>)[1]).toBe(policyList);
 		expect((ApiFunctionJoinColumnBound.propagate(requiredMetadata, [{ transaction: { state: "posted" }, transactionCreatedAt: DAY_START }, ranged]) as Array<unknown>)[1]).toEqual({ ...ranged, transaction: { createdAt: Or(Equal(DAY_START), IsNull()) } });
 	});
 

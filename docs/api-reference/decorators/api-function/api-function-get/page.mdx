@@ -17,7 +17,7 @@ Decorated methods gain the shape `get(properties: TApiFunctionGetProperties<E>):
 - Executes `onBeforeGet` subscribers with the incoming `FindOneOptions`. Returning options overrides the query before execution.
 - Queries via `repository.findOne` or the active transaction manager repository.
 - Reads a row together with its joined relations in one statement when the `where` names it by a whole key. That means every branch gives all columns of one key by equality, with the same values. The key is the primary key, a `@Unique` constraint that is not deferrable, or a unique `@Index` without a `where`, and it must exist in the database. A key with a column of an embedded object does not count.
-- Any other joined read keeps its row limit, and TypeORM then runs one statement for the key and one for the row. So does a read with a `lock` and a repository that defines its own `findOne`, which is always called.
+- Any other joined read keeps its row limit, and TypeORM then runs one statement for the key and one for the row. So does a read with a `lock`, and a repository that defines its own `findOne`. On PostgreSQL and CockroachDB, a read of an entity whose key holds a date or a timestamp, or that joins one, may run without calling `findOne`, so do not rely on an overridden `findOne` to filter such entities; use a BEFORE subscriber or an authorization scope.
 - Exposes that same resolved repository at `context.DATA.repository`; transactional GET before, after, and error hooks therefore receive the manager-bound repository.
 - Throws `NotFoundException` with a generated error message if no entity is found.
 - Runs `onAfterGet` subscribers and allows them to swap the returned entity.

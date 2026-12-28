@@ -173,12 +173,12 @@ export class ApiFunctionJoinColumnBound {
 	}
 
 	/**
-	 * Tells whether a bound holds a value list (`In`), alone or in an `And`.
+	 * Tells whether a bound holds a value list, alone or in an `And`: an `In`, or a library `Raw` that binds a list, as an IAM policy writes one.
 	 * @param {unknown} condition - Bound of a column.
 	 * @returns {boolean} Whether it holds one.
 	 */
 	private static hasList(condition: unknown): boolean {
-		return InstanceChecker.isFindOperator(condition) && (condition.type === "in" || (condition.type === "and" && Array.isArray(condition.value) && (condition.value as Array<unknown>).some((child: unknown): boolean => this.hasList(child))));
+		return InstanceChecker.isFindOperator(condition) && (condition.type === "in" || Object.values(condition.objectLiteralParameters ?? {}).some((parameter: unknown): boolean => Array.isArray(parameter)) || (condition.type === "and" && Array.isArray(condition.value) && (condition.value as Array<unknown>).some((child: unknown): boolean => this.hasList(child))));
 	}
 
 	/**
