@@ -14,6 +14,7 @@ import { DATABASE_DRIVER_TYPE_CONSTANT } from "@constant/database-driver-type.co
 import { DatabaseTypeOrmBindInstant } from "@utility/database/typeorm/bind/instant.utility";
 import { DatabaseTypeOrmHydrateUtcDatetime } from "@utility/database/typeorm/hydrate-utc-datetime.utility";
 import { DatabaseTypeOrmIsSubMillisecondKey } from "@utility/database/typeorm/is/sub-millisecond-key.utility";
+import { DatabaseTypeOrmIsUniqueKeyWhere } from "@utility/database/typeorm/is/unique-key-where.utility";
 import { ErrorException } from "@utility/error/exception.utility";
 import { LoggerUtility } from "@utility/logger.utility";
 import { InstanceChecker } from "typeorm";
@@ -186,6 +187,7 @@ export class ApiFunctionKeyPageLoader {
 
 	/**
 	 * Finds the first entity like `Repository.findOne` with exact temporal page keys.
+	 * A joined read whose where names one row by a whole key runs without a row limit, in one statement: beside a join TypeORM answers a limit with a statement for the keys and a second one for the rows.
 	 * A `pessimistic_read` or `pessimistic_write` read on a driver whose row lock refuses a row limit (`DATABASE_DRIVER_TYPE_CONSTANT.ROW_LOCK_REFUSES_ROW_LIMIT`) still locks and loads at most one row, see `findLockedRow`.
 	 * @template E The entity type
 	 * @param {Repository<E>} repository - Repository to read from
@@ -199,6 +201,15 @@ export class ApiFunctionKeyPageLoader {
 
 		if (this.isUnlimitedRowLock(repository, options)) {
 			return this.findLockedRow(repository, options);
+		}
+
+		// Read from the where as given: the bound one holds operators the key check does not know.
+		if (!options.lock && this.isJoinedRead(repository, readOptions) && DatabaseTypeOrmIsUniqueKeyWhere(repository.metadata, readOptions.where)) {
+			const keyBuilder: SelectQueryBuilder<E> = this.createBuilder(repository, this.override(options, { skip: undefined, take: undefined }));
+
+			this.hydrateByKeyText(keyBuilder);
+
+			return keyBuilder.getOne();
 		}
 
 		const pageOptions: FindManyOptions<E> = { ...options, take: 1 };
@@ -935,6 +946,24 @@ export class ApiFunctionKeyPageLoader {
 
 		// TypeORM transforms through Not itself, so only an operator list, also under Not, hands the transformer an operator.
 		return operator.child === undefined ? Array.isArray(operator.value) && operator.value.some((item: unknown): boolean => InstanceChecker.isFindOperator(item)) : this.isComposed(operator.child);
+	}
+
+	/**
+	 * Tells from metadata and options alone whether TypeORM may join a relation in the read: a requested or eager relation, or one its where or order goes through.
+	 * The decision builds no query, so no value transformer runs twice.
+	 * @template E The entity type
+	 * @param {Repository<E>} repository - Repository of the read
+	 * @param {FindOneOptions<E>} options - Find options of the read
+	 * @returns {boolean} Whether the read may join
+	 */
+	private static isJoinedRead<E extends ObjectLiteral>(repository: Repository<E>, options: FindOneOptions<E>): boolean {
+		if (!(repository as Partial<Pick<Repository<E>, "manager">>).manager?.dataSource?.driver) {
+			return false;
+		}
+
+		const conditions: ReadonlyArray<unknown> = [options.where, options.order].flat();
+
+		return Object.keys(this.createRelationTree(options.relations)).length > 0 || (options.loadEagerRelations !== false && repository.metadata.eagerRelations.length > 0) || conditions.some((condition: unknown): boolean => typeof condition === "object" && condition !== null && Object.keys(condition).some((key: string): boolean => repository.metadata.findRelationWithPropertyPath(key) !== undefined));
 	}
 
 	/**

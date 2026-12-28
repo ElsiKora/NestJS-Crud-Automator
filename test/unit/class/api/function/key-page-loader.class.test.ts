@@ -385,11 +385,46 @@ describe("ApiFunctionKeyPageLoader", () => {
 		const findOne = vi.spyOn(wallets, "findOne").mockResolvedValue(null);
 
 		await ApiFunctionKeyPageLoader.findMany(wallets, options);
-		await ApiFunctionKeyPageLoader.findOne(wallets, { where: { id: LEDGER_ID } });
+		await ApiFunctionKeyPageLoader.findOne(wallets, { where: { account: { name: "main" } } });
 
 		expect(find.mock.calls[0]?.[0]).toBe(options);
 		expect(findOne).toHaveBeenCalledOnce();
 		expect(rawQueries).toEqual([]);
+	});
+
+	it("reads a joined row by its whole key in one statement without a row limit", async () => {
+		stubQueries();
+
+		const statements: Array<TCapturedQuery> = [];
+		const findOne = vi.spyOn(wallets, "findOne").mockResolvedValue(null);
+
+		vi.spyOn(SelectQueryBuilder.prototype, "getOne").mockImplementation(async function (this: SelectQueryBuilder<ObjectLiteral>): Promise<never> {
+			statements.push(capture(this));
+
+			return entities[0] as never;
+		});
+
+		expect(await ApiFunctionKeyPageLoader.findOne(wallets, { where: { id: LEDGER_ID } })).toBe(entities[0]);
+		// The whole key of the ledger, a uuid and an instant, needs no key page either.
+		expect(await ApiFunctionKeyPageLoader.findOne(ledgers, { relations: { account: true }, where: { id: LEDGER_ID, postedAt: new Date("2026-01-01T12:00:00.123Z") } })).toBe(entities[0]);
+		expect(statements).toHaveLength(2);
+		expect(statements.every(({ sql }: TCapturedQuery): boolean => sql.includes("JOIN") && !sql.includes("LIMIT"))).toBe(true);
+		expect(statements[1]?.parameters).toEqual([LEDGER_ID, "2026-01-01T12:00:00.123Z"]);
+		expect(rawQueries).toEqual([]);
+		expect(findOne).not.toHaveBeenCalled();
+	});
+
+	it("keeps the limited read of a whole key for a row lock and for a read that joins nothing", async () => {
+		stubQueries();
+
+		const findOne = vi.spyOn(wallets, "findOne").mockResolvedValue(null);
+		const getOne = vi.spyOn(SelectQueryBuilder.prototype, "getOne").mockResolvedValue(null);
+
+		await ApiFunctionKeyPageLoader.findOne(wallets, { lock: { mode: "pessimistic_write" }, where: { id: LEDGER_ID } });
+		await ApiFunctionKeyPageLoader.findOne(wallets, { loadEagerRelations: false, where: { id: LEDGER_ID } });
+
+		expect(findOne).toHaveBeenCalledTimes(2);
+		expect(getOne).not.toHaveBeenCalled();
 	});
 
 	it("keeps the repository methods for other drivers and incomplete repositories", async () => {
@@ -958,7 +993,7 @@ describe("ApiFunctionKeyPageLoader", () => {
 
 		it.each([
 			["findAndCount", (repository: Repository<KeyPageMicroHolderEntity>): Promise<unknown> => ApiFunctionKeyPageLoader.findAndCount(repository, { relations: { ledgers: true }, take: 2 })],
-			["findOne", (repository: Repository<KeyPageMicroHolderEntity>): Promise<unknown> => ApiFunctionKeyPageLoader.findOne(repository, { relations: { ledgers: true }, where: { id: HOLDER_ID } })],
+			["findOne", (repository: Repository<KeyPageMicroHolderEntity>): Promise<unknown> => ApiFunctionKeyPageLoader.findOne(repository, { relations: { ledgers: true }, where: { id: In([HOLDER_ID]) } })],
 			["findSole", (repository: Repository<KeyPageMicroHolderEntity>): Promise<unknown> => ApiFunctionKeyPageLoader.findSole(repository, { relations: { ledgers: true }, where: { id: HOLDER_ID } })],
 		] as const)("pages %s of an entity that joins a key stored below the millisecond through its key page, so the statement that loads the rows reads the key text", async (_label, read) => {
 			stubRawRows();

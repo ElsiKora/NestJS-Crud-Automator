@@ -16,6 +16,7 @@ Decorated methods gain the shape `get(properties: TApiFunctionGetProperties<E>):
 
 - Executes `onBeforeGet` subscribers with the incoming `FindOneOptions`. Returning options overrides the query before execution.
 - Queries via `repository.findOne` or the active transaction manager repository.
+- Reads a row together with its joined relations in one statement when the `where` names one row by a whole key: every branch fixes all columns of the primary key, a unique constraint or a full unique index by equality, to the same values. Any other joined read, and a read with a `lock`, keeps its row limit, for which TypeORM runs one statement for the key and one for the row.
 - Exposes that same resolved repository at `context.DATA.repository`; transactional GET before, after, and error hooks therefore receive the manager-bound repository.
 - Throws `NotFoundException` with a generated error message if no entity is found.
 - Runs `onAfterGet` subscribers and allows them to swap the returned entity.
