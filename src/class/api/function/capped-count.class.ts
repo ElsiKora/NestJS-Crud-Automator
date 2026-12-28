@@ -2,6 +2,8 @@ import type { TTypeOrmColumnMetadata } from "@type/utility/typeorm";
 import type { TTypeOrmJoinAttribute } from "@type/utility/typeorm/join-attribute.type";
 import type { EntityMetadata, ObjectLiteral, QueryRunner, RelationMetadata, Repository, SelectQueryBuilder } from "typeorm";
 
+import { DatabaseTypeOrmGetWholeKeys } from "@utility/database/typeorm/get/whole-keys.utility";
+
 const COUNT_ALIAS: string = "crud_automator_count";
 const COUNT_COLUMN: string = "cnt";
 const COUNTED_COLUMN: string = "counted";
@@ -26,7 +28,7 @@ export class ApiFunctionCappedCount {
 		// The default order of the entity goes too: a sorted subquery would read every match before its first row.
 		builder.orderBy().setOption("disable-global-order").limit(maximumRows);
 
-		if (builder.expressionMap.joinAttributes.every((join: TTypeOrmJoinAttribute): boolean => this.isToOneJoin(repository, join))) {
+		if (builder.expressionMap.joinAttributes.every((join: TTypeOrmJoinAttribute): boolean => this.isToOneJoin(join))) {
 			builder.select("1", COUNTED_COLUMN);
 		} else {
 			this.selectDistinctKeys(repository, builder);
@@ -45,40 +47,25 @@ export class ApiFunctionCappedCount {
 	}
 
 	/**
-	 * Tells whether a set of columns holds a whole key of an entity, so no two of its rows share their values.
-	 * A key is the primary key, a unique constraint checked at once, or a unique index TypeORM creates over every row.
-	 * On CockroachDB only the primary key counts, because TypeORM turns a unique index there into a unique constraint and drops the condition of a partial one.
-	 * @template E The entity type
-	 * @param {Repository<E>} repository - Repository of the read
+	 * Tells whether a set of columns holds a whole key of an entity, see `DatabaseTypeOrmGetWholeKeys`, so no two of its rows share their values.
 	 * @param {EntityMetadata} metadata - Entity the columns belong to
 	 * @param {ReadonlyArray<TTypeOrmColumnMetadata>} columns - Joined columns of the entity
 	 * @returns {boolean} Whether the columns identify at most one row
 	 */
-	private static holdsKey<E extends ObjectLiteral>(repository: Repository<E>, metadata: EntityMetadata, columns: ReadonlyArray<TTypeOrmColumnMetadata>): boolean {
+	private static holdsKey(metadata: EntityMetadata, columns: ReadonlyArray<TTypeOrmColumnMetadata>): boolean {
 		// Compared by database name: a table inheritance child and its root hold separate metadata of one column.
 		const names: ReadonlySet<string> = new Set<string>(columns.map((column: TTypeOrmColumnMetadata): string => column.databaseName));
-		const isKey = (keyColumns: ReadonlyArray<TTypeOrmColumnMetadata>): boolean => keyColumns.length > 0 && keyColumns.every((column: TTypeOrmColumnMetadata): boolean => names.has(column.databaseName));
 
-		if (isKey(metadata.primaryColumns)) {
-			return true;
-		}
-
-		if (repository.manager.dataSource.options.type === "cockroachdb") {
-			return false;
-		}
-
-		return metadata.uniques.some((unique: EntityMetadata["uniques"][number]): boolean => !unique.deferrable && isKey(unique.columns)) || metadata.indices.some((index: EntityMetadata["indices"][number]): boolean => index.isUnique && index.synchronize && !index.where && isKey(index.columns));
+		return DatabaseTypeOrmGetWholeKeys(metadata).some((key: ReadonlyArray<TTypeOrmColumnMetadata>): boolean => key.every((column: TTypeOrmColumnMetadata): boolean => names.has(column.databaseName)));
 	}
 
 	/**
 	 * Tells from metadata whether a join finds at most one row for every row it hangs off, so it repeats none.
 	 * That holds for a to-one relation whose joined columns hold a key of the related table; a relation declared to-one over other columns proves nothing. A view has no constraint behind its key.
-	 * @template E The entity type
-	 * @param {Repository<E>} repository - Repository of the read
 	 * @param {TTypeOrmJoinAttribute} join - Join of the count
 	 * @returns {boolean} Whether the join is proven to-one
 	 */
-	private static isToOneJoin<E extends ObjectLiteral>(repository: Repository<E>, join: TTypeOrmJoinAttribute): boolean {
+	private static isToOneJoin(join: TTypeOrmJoinAttribute): boolean {
 		const relation: RelationMetadata | undefined = join.relation;
 
 		if (!relation || relation.inverseEntityMetadata.tableType === "view") {
@@ -87,14 +74,13 @@ export class ApiFunctionCappedCount {
 
 		if (relation.isManyToOne || relation.isOneToOneOwner) {
 			return this.holdsKey(
-				repository,
 				relation.inverseEntityMetadata,
 				relation.joinColumns.flatMap((column: TTypeOrmColumnMetadata): Array<TTypeOrmColumnMetadata> => (column.referencedColumn ? [column.referencedColumn] : [])),
 			);
 		}
 
 		// The inverse side joins the foreign key columns the related table holds.
-		return relation.isOneToOneNotOwner && this.holdsKey(repository, relation.inverseEntityMetadata, relation.inverseRelation?.joinColumns ?? []);
+		return relation.isOneToOneNotOwner && this.holdsKey(relation.inverseEntityMetadata, relation.inverseRelation?.joinColumns ?? []);
 	}
 
 	/**

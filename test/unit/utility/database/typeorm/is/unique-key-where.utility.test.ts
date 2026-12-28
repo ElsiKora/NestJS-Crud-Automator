@@ -8,10 +8,11 @@ const DAY: Date = new Date("2026-01-02T00:00:00.000Z");
 const column = (propertyPath: string, isEmbedded: boolean = false, type: unknown = "varchar"): unknown => ({ embeddedMetadata: isEmbedded ? {} : undefined, propertyPath, type });
 
 const metadata: EntityMetadata = {
+	dataSource: { options: { type: "postgres" } },
 	indices: [
-		{ columns: [column("slug")], isUnique: true },
-		{ columns: [column("slot")], isUnique: true, where: "slot IS NOT NULL" },
-		{ columns: [column("name")], isUnique: false },
+		{ columns: [column("slug")], isUnique: true, synchronize: true },
+		{ columns: [column("slot")], isUnique: true, synchronize: true, where: "slot IS NOT NULL" },
+		{ columns: [column("name")], isUnique: false, synchronize: true },
 	],
 	primaryColumns: [column("id"), column("createdAt", false, "timestamptz")],
 	uniques: [{ columns: [column("region"), column("code")] }, { columns: [column("position")], deferrable: "INITIALLY DEFERRED" }, { columns: [column("address.zip", true)] }, { columns: [column("number", false, "int")] }, { columns: [column("label", false, String)] }],
