@@ -41,6 +41,8 @@ export interface ICeilingFixture {
 		afterFunction?: (result: IApiGetListResponseResult<IApiBaseEntity>) => Promise<object | undefined>;
 		/** Replaces the response of the item route, as an AFTER route subscriber does. */
 		afterRoute?: (result: IApiGetListResponseResult<IApiBaseEntity>) => Promise<object | undefined>;
+		/** Whether the BEFORE subscriber of the item service returns its options frozen. */
+		isFrozen?: boolean;
 		/** Condition added to every list read, as an authorization scope does. */
 		where?: FindOptionsWhere<IApiBaseEntity>;
 	};
@@ -216,6 +218,10 @@ export const createCeilingFixture = (prefix: string, instant: Pick<ColumnOptions
 		}
 
 		public async onBeforeGetList(context: TApiSubscriberFunctionBeforeGetListContext<CeilingItemEntity>): Promise<TApiFunctionGetListProperties<CeilingItemEntity> | undefined> {
+			if (scope.isFrozen) {
+				return Object.freeze({ ...context.result });
+			}
+
 			return scope.where ? { ...context.result, where: { ...(context.result.where as FindOptionsWhere<CeilingItemEntity>), ...(scope.where as FindOptionsWhere<CeilingItemEntity>) } } : undefined;
 		}
 	}

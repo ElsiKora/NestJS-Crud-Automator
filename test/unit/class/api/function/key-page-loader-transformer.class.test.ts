@@ -151,6 +151,15 @@ describe("ApiFunctionKeyPageLoader conditions on columns with a transformer", ()
 		expect((await ApiFunctionKeyPageLoader.findAndCountUpTo(entries, createOptions(), CEILING)).totalCount).toBe(2);
 	});
 
+	it("reads frozen options and operators, for a list with a count and for a joined row by its key", async () => {
+		const freeze = Object.freeze as <T>(value: T) => T;
+		const list = freeze({ relations: freeze({ owner: true }), skip: 0, take: 2, where: freeze({ price: freeze(MoreThan(3)) }) });
+
+		expect(await ApiFunctionKeyPageLoader.findAndCountUpTo(items, list, CEILING)).toMatchObject({ isTotalCountExact: true, totalCount: 7 });
+		expect(await ApiFunctionKeyPageLoader.findOne(items, freeze({ relations: freeze({ owner: true }), where: freeze({ id: Equal(5) }) }))).toMatchObject({ id: 5, owner: { id: 2 } });
+		expect(await ApiFunctionKeyPageLoader.findOne(items, freeze({ relations: freeze({ owner: true }), where: freeze({ id: 5, price: freeze(Not(freeze(In([3, 4])))) }) }))).toMatchObject({ id: 5 });
+	});
+
 	it("keeps the class and the own fields of a copied operator", () => {
 		const operator = Any([1, 2]);
 		const copy = (ApiFunctionKeyPageLoader as unknown as { copyOperator: (condition: unknown) => typeof operator }).copyOperator(operator);

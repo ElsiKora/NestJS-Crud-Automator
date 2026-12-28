@@ -149,6 +149,7 @@ describe.each([
 	afterEach(() => {
 		delete fixture.scope.afterFunction;
 		delete fixture.scope.afterRoute;
+		delete fixture.scope.isFrozen;
 		delete fixture.scope.where;
 	});
 
@@ -313,6 +314,14 @@ describe.each([
 
 			expect((await list("/items?limit=10&page=1")).page).toMatchObject({ isTotalCountExact: true, totalCount: 42 });
 		});
+	});
+
+	it("counts a list whose BEFORE subscriber returns frozen options", async () => {
+		fixture.scope.isFrozen = true;
+		const { counts, page } = await list("/items?limit=10&page=1&bucket[operator]=eq&bucket[value]=over");
+
+		expect(page).toMatchObject({ count: 10, isTotalCountExact: false, totalCount: CEILING });
+		expect(counts).toHaveLength(1);
 	});
 
 	it("applies the ceiling to a relation filter that reads its target in an EXISTS subquery", async () => {

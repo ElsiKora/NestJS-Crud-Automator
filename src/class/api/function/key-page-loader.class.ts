@@ -585,12 +585,14 @@ export class ApiFunctionKeyPageLoader {
 			return condition;
 		}
 
-		const copy: object = Object.create(Object.getPrototypeOf(condition) as object, Object.getOwnPropertyDescriptors(condition)) as object;
-		const value: unknown = Reflect.get(copy, OPERATOR_VALUE_PROPERTY);
+		const value: unknown = Reflect.get(condition, OPERATOR_VALUE_PROPERTY);
 
-		Reflect.set(copy, OPERATOR_VALUE_PROPERTY, Array.isArray(value) ? value.map((item: unknown): unknown => this.copyOperator(item)) : this.copyOperator(value));
-
-		return copy;
+		return Object.create(Object.getPrototypeOf(condition) as object, {
+			...Object.getOwnPropertyDescriptors(condition),
+			// Writable also in the copy of a frozen operator, because TypeORM writes the transformed operands here.
+			// eslint-disable-next-line @elsikora/typescript/naming-convention
+			[OPERATOR_VALUE_PROPERTY]: { configurable: true, enumerable: true, value: Array.isArray(value) ? value.map((item: unknown): unknown => this.copyOperator(item)) : this.copyOperator(value), writable: true },
+		}) as unknown;
 	}
 
 	/**
@@ -1239,14 +1241,14 @@ export class ApiFunctionKeyPageLoader {
 	}
 
 	/**
-	 * Derives find options that still read every property of the source options, inherited ones included.
+	 * Derives find options that still read every property of the source options, inherited ones included. The overrides are defined, not assigned, because an inherited read-only property of frozen options refuses an assignment.
 	 * @template E The entity type
 	 * @param {FindManyOptions<E>} options - Source find options
 	 * @param {FindManyOptions<E>} overrides - Properties to replace
 	 * @returns {FindManyOptions<E>} Derived find options
 	 */
 	private static override<E extends ObjectLiteral>(options: FindManyOptions<E>, overrides: FindManyOptions<E>): FindManyOptions<E> {
-		return Object.assign(Object.create(options) as FindManyOptions<E>, overrides);
+		return Object.create(options, Object.getOwnPropertyDescriptors(overrides)) as FindManyOptions<E>;
 	}
 
 	/**
