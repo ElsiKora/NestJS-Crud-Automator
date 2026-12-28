@@ -126,6 +126,23 @@ describe("ApiFunctionJoinColumnBound", () => {
 		expect(ApiFunctionJoinColumnBound.propagate(requiredMetadata, unjoined)).toBe(unjoined);
 	});
 
+	it("adds no bound to a relation condition without a defined key, for which TypeORM makes no join", () => {
+		for (const condition of [{}, { state: undefined }]) {
+			const where: Record<string, unknown> = { transaction: condition, transactionCreatedAt: DAY_START };
+
+			expect(ApiFunctionJoinColumnBound.propagate(requiredMetadata, where)).toBe(where);
+			expect((ApiFunctionJoinColumnBound.propagate(requiredMetadata, [where, { id: "e", transactionCreatedAt: DAY_START }]) as Array<unknown>)[0]).toBe(where);
+		}
+	});
+
+	it("binds a value list only once: a branch that does not name the relation gets no copy of it", () => {
+		const listed: Record<string, unknown> = { transactionId: In(["a", "b"]) };
+		const ranged: Record<string, unknown> = { transactionCreatedAt: DAY_START, transactionId: In(["a", "b"]) };
+
+		expect((ApiFunctionJoinColumnBound.propagate(requiredMetadata, [{ transaction: { state: "posted" }, transactionId: "a" }, listed]) as Array<unknown>)[1]).toBe(listed);
+		expect((ApiFunctionJoinColumnBound.propagate(requiredMetadata, [{ transaction: { state: "posted" }, transactionCreatedAt: DAY_START }, ranged]) as Array<unknown>)[1]).toEqual({ ...ranged, transaction: { createdAt: Or(Equal(DAY_START), IsNull()) } });
+	});
+
 	it("leaves the other branches alone for a relation TypeORM joins with LEFT", () => {
 		const optional: Record<string, unknown> = { id: "e", transactionCreatedAt: DAY_START };
 		const archived: Record<string, unknown> = { archivedCreatedAt: DAY_START, id: "e" };

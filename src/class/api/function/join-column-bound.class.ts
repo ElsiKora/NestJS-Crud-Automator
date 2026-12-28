@@ -69,8 +69,9 @@ export class ApiFunctionJoinColumnBound {
 			const relation: RelationMetadata | undefined = metadata.findRelationWithPropertyPath(key);
 			let next: unknown = condition;
 
+			// TypeORM makes no join for a relation condition without a defined key, so a bound added to one would make it.
 			if (relation && this.isBranch(condition)) {
-				next = this.addJoinedBounds(this.propagate(relation.inverseEntityMetadata, condition), bounds.get(relation));
+				next = this.isJoining(where, relation) ? this.addJoinedBounds(this.propagate(relation.inverseEntityMetadata, condition), bounds.get(relation)) : condition;
 			} else if (bounds.size > 0) {
 				next = this.addSubqueryBounds(condition, bounds);
 			}
@@ -136,13 +137,14 @@ export class ApiFunctionJoinColumnBound {
 
 	/**
 	 * Adds the bounds of a relation that one branch of an OR joins with INNER to the branches that do not name it, when every branch bounds that relation.
+	 * A value list (`In`) is not copied there: it may bind thousands of keys a second time and prunes little.
 	 * @param {EntityMetadata} metadata - Metadata of the entity the where filters.
 	 * @param {ReadonlyArray<unknown>} branches - Branches of the OR, each with its own bounds passed on.
 	 * @param {boolean} isDeletedIncluded - Whether the read includes soft-deleted rows.
 	 * @returns {ReadonlyArray<unknown>} The branches themselves when no relation qualifies, otherwise with copies of those that got a bound.
 	 */
 	private static boundEveryBranch(metadata: EntityMetadata, branches: ReadonlyArray<unknown>, isDeletedIncluded: boolean): ReadonlyArray<unknown> {
-		const bounds: ReadonlyArray<ReadonlyMap<RelationMetadata, ReadonlyArray<IApiSubqueryRawBound>>> = branches.map((branch: unknown): ReadonlyMap<RelationMetadata, ReadonlyArray<IApiSubqueryRawBound>> => (this.isBranch(branch) ? this.readBounds(metadata, branch) : new Map<RelationMetadata, ReadonlyArray<IApiSubqueryRawBound>>()));
+		const bounds: ReadonlyArray<ReadonlyMap<RelationMetadata, ReadonlyArray<IApiSubqueryRawBound>>> = branches.map((branch: unknown): ReadonlyMap<RelationMetadata, ReadonlyArray<IApiSubqueryRawBound>> => (this.isBranch(branch) ? this.readBounds(metadata, branch, false) : new Map<RelationMetadata, ReadonlyArray<IApiSubqueryRawBound>>()));
 		const relations: ReadonlyArray<RelationMetadata> = [...(bounds[0]?.keys() ?? [])].filter((relation: RelationMetadata): boolean => this.isInnerJoined(relation, isDeletedIncluded) && bounds.every((branchBounds: ReadonlyMap<RelationMetadata, ReadonlyArray<IApiSubqueryRawBound>>): boolean => branchBounds.has(relation)) && branches.some((branch: unknown): boolean => this.isJoining(branch, relation)));
 
 		if (relations.length === 0) {
@@ -215,7 +217,7 @@ export class ApiFunctionJoinColumnBound {
 	}
 
 	/**
-	 * Tells whether a branch makes TypeORM join a relation: it holds a condition on the related entity.
+	 * Tells whether a branch makes TypeORM join a relation: it holds a condition on the related entity with at least one defined key.
 	 * @param {unknown} branch - Where branch.
 	 * @param {RelationMetadata} relation - Relation of the entity.
 	 * @returns {boolean} Whether the branch joins it.
@@ -223,7 +225,7 @@ export class ApiFunctionJoinColumnBound {
 	private static isJoining(branch: unknown, relation: RelationMetadata): boolean {
 		const condition: unknown = this.isBranch(branch) ? branch[relation.propertyPath] : undefined;
 
-		return this.isBranch(condition) && Object.keys(condition).length > 0;
+		return this.isBranch(condition) && Object.values(condition).some((value: unknown): boolean => value !== undefined);
 	}
 
 	/**
@@ -254,9 +256,10 @@ export class ApiFunctionJoinColumnBound {
 	 * Reads the constant bounds a branch states on join columns, by the relation they pass on to.
 	 * @param {EntityMetadata} metadata - Metadata of the entity the branch filters.
 	 * @param {Record<string, unknown>} branch - Where branch.
+	 * @param {boolean} [isListIncluded] - Whether a value list (`In`) counts as a bound.
 	 * @returns {ReadonlyMap<RelationMetadata, ReadonlyArray<IApiSubqueryRawBound>>} Bounds per relation, on the columns the join columns reference.
 	 */
-	private static readBounds(metadata: EntityMetadata, branch: Record<string, unknown>): ReadonlyMap<RelationMetadata, ReadonlyArray<IApiSubqueryRawBound>> {
+	private static readBounds(metadata: EntityMetadata, branch: Record<string, unknown>, isListIncluded: boolean = true): ReadonlyMap<RelationMetadata, ReadonlyArray<IApiSubqueryRawBound>> {
 		const ties: ReadonlyMap<string, ReadonlyArray<IJoinColumnTie>> = this.readTies(metadata);
 		const bounds: Map<RelationMetadata, Array<IApiSubqueryRawBound>> = new Map<RelationMetadata, Array<IApiSubqueryRawBound>>();
 
@@ -264,7 +267,7 @@ export class ApiFunctionJoinColumnBound {
 		for (const key in branch) {
 			const condition: unknown = branch[key];
 
-			if (!this.isBound(condition)) {
+			if (!this.isBound(condition) || (!isListIncluded && InstanceChecker.isFindOperator(condition) && condition.type === "in")) {
 				continue;
 			}
 
