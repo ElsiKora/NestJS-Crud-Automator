@@ -93,7 +93,7 @@ Before step 2, every generated route validates and converts its path values once
 5. A configured typed query plan parses and validates the post-subscriber query into a canonical AST and applies `USE_DEFAULT` conditions when field groups are absent; a PAGE route without a typed filter validates the post-subscriber query against its QUERY DTO instead
 6. Resolve the configured generated-route transaction mode
 7. Inside the optional route transaction, query predicates are AND-merged with path scope and then HOOKS/IAM scope
-8. Pagination mode and the effective client/default order plus de-duplicated tie-breakers are compiled into TypeORM options
+8. Pagination mode and the effective client/default order plus de-duplicated tie-breakers are compiled into TypeORM options; a PAGE order gets the missing primary key columns after the GET_LIST BEFORE subscribers
 9. PAGE calls getList(), dispatches GET_LIST function subscribers, and runs find/count; CURSOR evaluates one GET_MANY BEFORE chain, reuses its candidate `where`/`withDeleted`, then calls getMany() for one `limit + 1` window and, when a cursor is present, one opposite `take: 1` probe; GET_MANY AFTER subscribers run for the window only, not for the probe row
 10. The generated route returns the PAGE count envelope or constructs the flat CURSOR envelope
 11. Commit and post-commit lifecycle when the route owns the transaction

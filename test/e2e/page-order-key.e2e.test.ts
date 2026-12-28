@@ -13,7 +13,7 @@ import { DataSource } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { ApiAuthorizationModule, ApiSubscriberModule } from "../../src/index";
-import { E2ePageOrderGroupEntity, E2ePageOrderItemController, E2ePageOrderItemEntity, E2ePageOrderItemService, E2ePageOrderSortedController, E2ePageOrderSortedEntity, E2ePageOrderSortedService } from "./page-order-key";
+import { E2ePageOrderGroupEntity, E2ePageOrderItemController, E2ePageOrderItemEntity, E2ePageOrderItemService, E2ePageOrderRelatedController, E2ePageOrderRelatedEntity, E2ePageOrderRelatedService, E2ePageOrderSortedController, E2ePageOrderSortedEntity, E2ePageOrderSortedService, E2ePageOrderSubscriber } from "./page-order-key";
 
 // Stored in this order, so neither the insertion order nor the reverse of it is the key order.
 const IDS: ReadonlyArray<string> = ["d", "a", "f", "c", "b", "e"];
@@ -41,9 +41,9 @@ describe.each(["better-sqlite3", "postgres"] as const)("the order of a generated
 
 		const connection = container ? { type, url: container.getConnectionUri() } : { database: ":memory:", type };
 		const moduleReference = await Test.createTestingModule({
-			controllers: [E2ePageOrderItemController, E2ePageOrderSortedController],
-			imports: [TypeOrmModule.forRoot({ ...connection, entities: [E2ePageOrderGroupEntity, E2ePageOrderItemEntity, E2ePageOrderSortedEntity], synchronize: true } as DataSourceOptions), TypeOrmModule.forFeature([E2ePageOrderItemEntity, E2ePageOrderSortedEntity]), ApiAuthorizationModule.forRoot(), ApiSubscriberModule],
-			providers: [E2ePageOrderItemService, E2ePageOrderSortedService],
+			controllers: [E2ePageOrderItemController, E2ePageOrderRelatedController, E2ePageOrderSortedController],
+			imports: [TypeOrmModule.forRoot({ ...connection, entities: [E2ePageOrderGroupEntity, E2ePageOrderItemEntity, E2ePageOrderRelatedEntity, E2ePageOrderSortedEntity], synchronize: true } as DataSourceOptions), TypeOrmModule.forFeature([E2ePageOrderItemEntity, E2ePageOrderRelatedEntity, E2ePageOrderSortedEntity]), ApiAuthorizationModule.forRoot(), ApiSubscriberModule],
+			providers: [E2ePageOrderItemService, E2ePageOrderRelatedService, E2ePageOrderSortedService, E2ePageOrderSubscriber],
 		}).compile();
 
 		app = moduleReference.createNestApplication(new FastifyAdapter());
@@ -51,10 +51,11 @@ describe.each(["better-sqlite3", "postgres"] as const)("the order of a generated
 
 		const dataSource: DataSource = app.get<DataSource>(getDataSourceToken());
 
-		await dataSource.getRepository(E2ePageOrderGroupEntity).insert({ id: "group" });
+		await dataSource.getRepository(E2ePageOrderGroupEntity).insert([{ id: "group" }, { id: "last" }]);
 
 		for (const id of IDS) {
 			await dataSource.getRepository(E2ePageOrderItemEntity).insert({ group: { id: "group" }, id, rank: 1 });
+			await dataSource.getRepository(E2ePageOrderRelatedEntity).insert({ group: { id: id === "a" ? "last" : "group" }, id });
 			await dataSource.getRepository(E2ePageOrderSortedEntity).insert({ id, rank: id < "c" ? 2 : 1 });
 		}
 	}, 120_000);
@@ -73,7 +74,24 @@ describe.each(["better-sqlite3", "postgres"] as const)("the order of a generated
 		expect(await walk("page-order-items")).toEqual(["a", "b", "c", "d", "e", "f"]);
 	});
 
-	it("keeps the orderBy of the entity before the key", async () => {
+	it("shows a subscriber that the request names no order, and ends the order it sets with the key", async () => {
+		E2ePageOrderSubscriber.isActive = true;
+
+		try {
+			expect(await walk("page-order-items")).toEqual(["f", "e", "d", "c", "b", "a"]);
+		} finally {
+			E2ePageOrderSubscriber.isActive = false;
+		}
+	});
+
+	it("keeps the orderBy of an entity that names a relation", async () => {
+		const ids: Array<string> = await walk("page-order-related");
+
+		expect(ids[0]).toBe("a");
+		expect(ids.toSorted()).toEqual(["a", "b", "c", "d", "e", "f"]);
+	});
+
+	it("keeps the orderBy of the entity, given by its database column, before the key", async () => {
 		expect(await walk("page-order-sorted")).toEqual(["b", "a", "f", "e", "d", "c"]);
 	});
 });

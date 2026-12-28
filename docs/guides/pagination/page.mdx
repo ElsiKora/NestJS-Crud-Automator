@@ -34,7 +34,11 @@ It contains `count`, `currentPage`, `items: Array<UserEntity>`, `totalCount`, an
 
 Page mode calls the existing decorated `service.getList(...)` with `take = limit` and `skip = limit * (page - 1)`. It is the right choice when a client must jump directly to an arbitrary numbered page or display totals.
 
-The order of a page always ends with the primary key, so rows with the same order value keep one place across pages. The library adds each key column the order does not name, in the direction of the last order entry: `orderBy=createdAt&orderDirection=desc` sorts by `createdAt DESC, id DESC`. A list without any order sorts by the `orderBy` of its `@Entity`, if there is one, and then by the key. For a fast list, index the order columns followed by the key, all in one direction. The order is set before the GET_LIST BEFORE subscribers run: an order that a subscriber returns replaces it as is. A direct `service.getList(...)` call sorts only by the `order` it is given.
+The order of a page always ends with the primary key, so rows with the same order value keep one place across pages. The library adds each key column the order does not name, in the direction of the last order entry: `orderBy=createdAt&orderDirection=desc` sorts by `createdAt DESC, id DESC`. A list without any order sorts by the `orderBy` of its `@Entity`, if there is one, and then by the key. The key is added after the GET_LIST BEFORE subscribers run, so an order that a subscriber returns ends with it too.
+
+For a fast list, index the columns the list is filtered by, then the order columns, then the key, with the order columns and the key in one direction. A filtered list without an order needs the filter columns followed by the key.
+
+The library adds nothing in three cases: when the `orderBy` of the entity names a relation, for a joined list on SQL Server, where TypeORM adds the key itself, and for a direct `service.getList(...)` call.
 
 ## Cursor Mode
 

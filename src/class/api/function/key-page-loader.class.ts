@@ -272,6 +272,24 @@ export class ApiFunctionKeyPageLoader {
 	}
 
 	/**
+	 * Tells from metadata and options alone whether TypeORM may join a relation in the read: a requested or eager relation, or one its where or order goes through.
+	 * The decision builds no query, so no value transformer runs twice.
+	 * @template E The entity type
+	 * @param {Repository<E>} repository - Repository of the read
+	 * @param {FindOneOptions<E>} options - Find options of the read
+	 * @returns {boolean} Whether the read may join
+	 */
+	public static isJoinedRead<E extends ObjectLiteral>(repository: Repository<E>, options: FindOneOptions<E>): boolean {
+		if (!(repository as Partial<Pick<Repository<E>, "manager">>).manager?.dataSource?.driver) {
+			return false;
+		}
+
+		const conditions: ReadonlyArray<unknown> = [options.where, options.order].flat();
+
+		return Object.keys(this.createRelationTree(options.relations)).length > 0 || (options.loadEagerRelations !== false && repository.metadata.eagerRelations.length > 0) || conditions.some((condition: unknown): boolean => typeof condition === "object" && condition !== null && Object.keys(condition).some((key: string): boolean => repository.metadata.findRelationWithPropertyPath(key) !== undefined));
+	}
+
+	/**
 	 * Rejects to-many `loadRelationIds` relations of the entity whose query binds a temporal column.
 	 * @template E The entity type
 	 * @param {Repository<E>} repository - Repository of the read
@@ -946,24 +964,6 @@ export class ApiFunctionKeyPageLoader {
 
 		// TypeORM transforms through Not itself, so only an operator list, also under Not, hands the transformer an operator.
 		return operator.child === undefined ? Array.isArray(operator.value) && operator.value.some((item: unknown): boolean => InstanceChecker.isFindOperator(item)) : this.isComposed(operator.child);
-	}
-
-	/**
-	 * Tells from metadata and options alone whether TypeORM may join a relation in the read: a requested or eager relation, or one its where or order goes through.
-	 * The decision builds no query, so no value transformer runs twice.
-	 * @template E The entity type
-	 * @param {Repository<E>} repository - Repository of the read
-	 * @param {FindOneOptions<E>} options - Find options of the read
-	 * @returns {boolean} Whether the read may join
-	 */
-	private static isJoinedRead<E extends ObjectLiteral>(repository: Repository<E>, options: FindOneOptions<E>): boolean {
-		if (!(repository as Partial<Pick<Repository<E>, "manager">>).manager?.dataSource?.driver) {
-			return false;
-		}
-
-		const conditions: ReadonlyArray<unknown> = [options.where, options.order].flat();
-
-		return Object.keys(this.createRelationTree(options.relations)).length > 0 || (options.loadEagerRelations !== false && repository.metadata.eagerRelations.length > 0) || conditions.some((condition: unknown): boolean => typeof condition === "object" && condition !== null && Object.keys(condition).some((key: string): boolean => repository.metadata.findRelationWithPropertyPath(key) !== undefined));
 	}
 
 	/**

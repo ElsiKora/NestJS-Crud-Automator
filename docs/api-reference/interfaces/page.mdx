@@ -212,7 +212,7 @@ The `M` generic defaults to `PAGE` on the query target, pagination property, bas
 
 `defaultOrder` and `tieBreakers` are server-owned ordered arrays. Their fields are validated against all described direct scalar entity columns, not only the client `fields` allowlist, so a UUID primary key can stabilize ordering without becoming a valid `orderBy` value. Duplicate fields within either array, invalid directions, unknown/non-scalar fields, and conflicting directions for the same field across defaults and tie-breakers fail at bootstrap.
 
-When the client omits `orderBy`/`orderDirection`, Automator applies `defaultOrder` followed by `tieBreakers`. When the client supplies the pair, that one client order replaces all defaults and the tie-breakers are appended. Duplicate fields are removed in first-entry order, so the client entry wins when it names a tie-breaker field. Both pagination modes use this compound TypeORM order.
+When the client omits `orderBy`/`orderDirection`, Automator applies `defaultOrder` followed by `tieBreakers`. When the client supplies the pair, that one client order replaces all defaults and the tie-breakers are appended. Duplicate fields are removed in first-entry order, so the client entry wins when it names a tie-breaker field. Both pagination modes use this compound TypeORM order. PAGE then appends the primary key columns it does not name, in the direction of the last entry.
 
 ### IApiControllerPropertiesRouteBaseRelationsRequestLoad\<E\>
 

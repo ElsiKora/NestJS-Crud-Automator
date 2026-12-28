@@ -30,13 +30,26 @@ export class E2ePageOrderItemEntity {
 	public rank!: number;
 }
 
-@Entity({ name: "e2e_page_order_sorted", orderBy: { rank: "DESC" } })
+// TypeORM also takes a relation and a database column name in an entity order.
+@Entity({ name: "e2e_page_order_related", orderBy: { group: "DESC" } as never })
+export class E2ePageOrderRelatedEntity {
+	@ApiPropertyDescribe({ description: "group", type: EApiPropertyDescribeType.RELATION })
+	@JoinColumn({ name: "groupId" })
+	@ManyToOne(() => E2ePageOrderGroupEntity, { eager: true, nullable: false })
+	public group!: Relation<E2ePageOrderGroupEntity>;
+
+	@PrimaryColumn({ length: 32, type: "varchar" })
+	@ApiPropertyDescribe(ID_DESCRIBE)
+	public id!: string;
+}
+
+@Entity({ name: "e2e_page_order_sorted", orderBy: { sort_rank: "DESC" } as never })
 export class E2ePageOrderSortedEntity {
 	@PrimaryColumn({ length: 32, type: "varchar" })
 	@ApiPropertyDescribe(ID_DESCRIBE)
 	public id!: string;
 
-	@Column({ type: "int" })
+	@Column({ name: "sort_rank", type: "int" })
 	@ApiPropertyDescribe(RANK_DESCRIBE)
 	public rank!: number;
 }

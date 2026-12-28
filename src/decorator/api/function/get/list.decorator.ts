@@ -18,6 +18,7 @@ import { ApiSubscriberExecutor } from "@class/api/subscriber/executor.class";
 import { EApiFunctionTransactionMode, EApiFunctionType, EApiSubscriberOnType } from "@enum/decorator/api";
 import { EErrorStringAction } from "@enum/utility";
 import { HttpException, InternalServerErrorException, NotFoundException } from "@nestjs/common";
+import { ApiControllerGetListQueryCompleteOrder } from "@utility/api/controller/get-list/query/complete-order.utility";
 import { ApiFunctionExecuteWithTransaction } from "@utility/api/function-transaction.utility";
 import { DatabaseTypeOrmAssertEffectiveWhere } from "@utility/database/typeorm/assert/effective-where.utility";
 import { DatabaseTypeOrmIsEntityMetadataNotFound } from "@utility/database/typeorm/is/entity/metadata-not-found.utility";
@@ -71,6 +72,11 @@ export function ApiFunctionGetList<E extends IApiBaseEntity>(properties: IApiFun
 
 						if (mandatoryWhere) {
 							ApiControllerGeneratedRelationCacheContract.assertSafe(repository, finalProperties);
+						}
+
+						// Completed after the subscribers, so they still see whether the request names an order, and one they set ends with the key too.
+						if (ApiControllerGeneratedReadScopeStorage.isGeneratedList(getListProperties)) {
+							finalProperties = ApiControllerGetListQueryCompleteOrder<E>(repository, finalProperties, ApiFunctionKeyPageLoader.isJoinedRead(repository, finalProperties));
 						}
 					} catch (caughtError) {
 						if (mandatoryWhere || !repository) {

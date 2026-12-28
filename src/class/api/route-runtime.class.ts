@@ -52,7 +52,6 @@ import { ApiControllerAssertRepositoryEntity } from "@utility/api/controller/ass
 import { ApiControllerGetListIsHiddenColumn } from "@utility/api/controller/get-list/is-hidden-column.utility";
 import { ApiControllerGetListQueryPlanGet } from "@utility/api/controller/get-list/query";
 import { ApiControllerGetListQueryAssertOrderable } from "@utility/api/controller/get-list/query/assert-orderable.utility";
-import { ApiControllerGetListQueryCompleteOrder } from "@utility/api/controller/get-list/query/complete-order.utility";
 import { ApiControllerGetListQueryGetPaginationMode } from "@utility/api/controller/get-list/query/get-pagination-mode.utility";
 import { ApiControllerGetListQueryResolveCursorOrderFields } from "@utility/api/controller/get-list/query/resolve-cursor-order-fields.utility";
 import { ApiControllerGetListQueryValidate } from "@utility/api/controller/get-list/query/validate.utility";
@@ -743,15 +742,6 @@ export class ApiRouteRuntime {
 
 					if (runtimeQuery?.order?.length) {
 						requestProperties.order = Object.fromEntries(runtimeQuery.order.map((entry: IApiControllerGetListQueryPlanOrderEntry): [string, EFilterOrderDirection] => [entry.field, entry.direction])) as FindOptionsOrder<E>;
-					}
-
-					// Set before the subscribers run, so an order a subscriber returns stays its own.
-					if (DatabaseTypeOrmIsRepository<E>(listRepository)) {
-						const completedOrder: FindOptionsOrder<E> | undefined = ApiControllerGetListQueryCompleteOrder<E>(listRepository.metadata, requestProperties.order);
-
-						if (completedOrder) {
-							requestProperties.order = completedOrder;
-						}
 					}
 
 					if (!getListFunction) {

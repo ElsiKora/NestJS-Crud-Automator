@@ -54,6 +54,17 @@ export class ApiControllerGeneratedReadScopeStorage {
 		return entry.where;
 	}
 
+	/**
+	 * Tells whether this input is the read of a generated PAGE GET_LIST route, whose total stops at a ceiling.
+	 * @param {object} input - Original GET_LIST input.
+	 * @returns {boolean} False for a direct service call, also one made while a generated route runs.
+	 */
+	public static isGeneratedList(input: object): boolean {
+		const entry: IApiControllerGeneratedReadScopeEntry | undefined = this.STORAGE.getStore();
+
+		return entry?.functionType === EApiFunctionType.GET_LIST && entry.input === input;
+	}
+
 	public static isReadMissed(input: object): boolean {
 		const entry: IApiControllerGeneratedReadScopeEntry | undefined = this.STORAGE.getStore();
 
