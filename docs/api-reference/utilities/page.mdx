@@ -257,7 +257,7 @@ Formats an unknown error as bounded evidence suitable for a log message.
 function FormatErrorEvidenceForLog(error: unknown): string;
 ```
 
-The result contains only an ASCII error-type token of at most 64 characters and, when available, a validated five-character SQLSTATE. Inspection is bounded and uses own data descriptors, so getters are not invoked. The utility never reads or emits `message`, `stack`, query text, parameters, headers, URLs, IP addresses, or arbitrary driver fields.
+The result contains only an ASCII error-type token of at most 64 characters, a validated five-character SQLSTATE when one is available, and, for an error with a `cause`, `causeType`: the same kind of token for its innermost cause. The `InternalServerErrorException` of a failed read, for example, gives `errorType=InternalServerErrorException sqlState=57014 causeType=QueryFailedError`. Inspection is bounded and uses own data descriptors, so getters are not invoked. The utility never reads or emits `message`, `stack`, query text, parameters, headers, URLs, IP addresses, or arbitrary driver fields.
 
 ```typescript
 import { FormatErrorEvidenceForLog } from "@elsikora/nestjs-crud-automator";

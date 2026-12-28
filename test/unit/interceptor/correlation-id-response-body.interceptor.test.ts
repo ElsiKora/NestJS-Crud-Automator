@@ -309,7 +309,7 @@ describe("CorrelationIDResponseBodyInterceptor", () => {
 		}
 
 		expect(errorLog).toHaveBeenCalledTimes(1);
-		expect(errorLog.mock.calls[0]).toEqual([`HTTP ${HttpStatus.INTERNAL_SERVER_ERROR} errorType=HttpException sqlState=40001`]);
+		expect(errorLog.mock.calls[0]).toEqual([`HTTP ${HttpStatus.INTERNAL_SERVER_ERROR} errorType=HttpException sqlState=40001 causeType=QueryFailedError`]);
 		expect(errorLog.mock.calls.flat().join(" ")).not.toContain(secretSentinel);
 	});
 

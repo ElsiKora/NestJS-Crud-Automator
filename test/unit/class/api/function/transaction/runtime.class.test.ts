@@ -255,7 +255,7 @@ describe("ApiFunctionTransactionRuntime", () => {
 		).resolves.toBe("result");
 
 		expect(errorLog).toHaveBeenCalledTimes(1);
-		expect(errorLog.mock.calls[0]).toEqual(["Failed to release transaction query runner: errorType=QueryFailedError sqlState=08006"]);
+		expect(errorLog.mock.calls[0]).toEqual(["Failed to release transaction query runner: errorType=QueryFailedError sqlState=08006 causeType=Error"]);
 		expect(errorLog.mock.calls.flat().join(" ")).not.toContain(secretSentinel);
 	});
 	it.each([

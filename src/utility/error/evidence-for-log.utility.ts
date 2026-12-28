@@ -6,14 +6,35 @@ const ERROR_LINK_PROPERTIES: ReadonlyArray<"cause" | "code" | "driverError"> = O
 
 /**
  * Formats bounded, non-secret error evidence for logs without reading executable properties.
+ * An error a function wraps, such as the `InternalServerErrorException` of a failed read, also names the type of its innermost `cause`.
  * @param {unknown} error - Error-like value to inspect.
- * @returns {string} Error type and optional validated SQLSTATE evidence.
+ * @returns {string} Error type, optional validated SQLSTATE evidence and, for an error with a cause, the type of the innermost one.
  */
 export function FormatErrorEvidenceForLog(error: unknown): string {
 	const errorType: string = getErrorType(error);
 	const sqlState: string | undefined = findSqlState(error);
+	const cause: object | undefined = findInnermostCause(error);
 
-	return sqlState ? `errorType=${errorType} sqlState=${sqlState}` : `errorType=${errorType}`;
+	return [`errorType=${errorType}`, ...(sqlState ? [`sqlState=${sqlState}`] : []), ...(cause ? [`causeType=${getErrorType(cause)}`] : [])].join(" ");
+}
+
+/**
+ * Follows the `cause` links of an error to the last object, over at most as many objects as the SQLSTATE search visits.
+ * @param {unknown} error - Error-like root value.
+ * @returns {object | undefined} The innermost cause, or undefined when the error has none.
+ */
+function findInnermostCause(error: unknown): object | undefined {
+	const visited: Set<object> = new Set<object>();
+	let current: unknown = error;
+	let innermost: object | undefined;
+
+	while (isObject(current) && !visited.has(current) && visited.size < MAXIMUM_VISITED_OBJECTS) {
+		innermost = visited.size > 0 ? current : undefined;
+		visited.add(current);
+		current = getOwnDataProperty(current, "cause");
+	}
+
+	return innermost;
 }
 
 /**

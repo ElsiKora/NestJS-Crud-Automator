@@ -1,3 +1,4 @@
+import { InternalServerErrorException } from "@nestjs/common";
 import { FormatErrorEvidenceForLog } from "@utility/error";
 import { describe, expect, it, vi } from "vitest";
 
@@ -26,7 +27,7 @@ describe("FormatErrorEvidenceForLog", () => {
 
 		const evidence: string = FormatErrorEvidenceForLog(error);
 
-		expect(evidence).toBe("errorType=QueryFailedError sqlState=23505");
+		expect(evidence).toBe("errorType=QueryFailedError sqlState=23505 causeType=Error");
 		expect(evidence).not.toContain(SECRET_SENTINEL);
 	});
 
@@ -91,10 +92,33 @@ describe("FormatErrorEvidenceForLog", () => {
 		defineDataProperty(objects[0]!, "name", "QueryFailedError");
 		defineDataProperty(objects[8]!, "code", "23505");
 
-		expect(FormatErrorEvidenceForLog(objects[0])).toBe("errorType=QueryFailedError");
+		expect(FormatErrorEvidenceForLog(objects[0])).toBe("errorType=QueryFailedError causeType=UnknownError");
 
 		defineDataProperty(objects[7]!, "code", "40001");
-		expect(FormatErrorEvidenceForLog(objects[0])).toBe("errorType=QueryFailedError sqlState=40001");
+		expect(FormatErrorEvidenceForLog(objects[0])).toBe("errorType=QueryFailedError sqlState=40001 causeType=UnknownError");
+	});
+
+	it("names the type of the innermost cause of a wrapped error and nothing else of it", () => {
+		const queryFailedError = new QueryFailedError(SECRET_SENTINEL);
+
+		defineDataProperty(queryFailedError, "driverError", Object.assign(new Error(SECRET_SENTINEL), { code: "57014" }));
+
+		const wrapped = new InternalServerErrorException(SECRET_SENTINEL, { cause: new InternalServerErrorException(SECRET_SENTINEL, { cause: queryFailedError }) });
+
+		expect(FormatErrorEvidenceForLog(wrapped)).toBe("errorType=InternalServerErrorException sqlState=57014 causeType=QueryFailedError");
+		expect(FormatErrorEvidenceForLog(new InternalServerErrorException(SECRET_SENTINEL, { cause: new TypeError(SECRET_SENTINEL) }))).toBe("errorType=InternalServerErrorException causeType=TypeError");
+	});
+
+	it("names no cause type for a cause that is not an object, a cause behind an accessor or a cycle", () => {
+		const accessor: Error = new Error(SECRET_SENTINEL);
+		const cyclic: Error = new Error(SECRET_SENTINEL);
+
+		Object.defineProperty(accessor, "cause", { get: () => new TypeError(SECRET_SENTINEL) });
+		defineDataProperty(cyclic, "cause", cyclic);
+
+		for (const error of [new Error(SECRET_SENTINEL, { cause: SECRET_SENTINEL }), accessor, cyclic]) {
+			expect(FormatErrorEvidenceForLog(error)).toBe("errorType=Error");
+		}
 	});
 
 	it("returns fixed evidence for primitives", () => {

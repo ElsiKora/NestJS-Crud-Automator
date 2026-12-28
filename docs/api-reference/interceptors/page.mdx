@@ -186,7 +186,7 @@ Every exception the interceptor rethrows, and every exception `CorrelationIDNorm
 
 `cause` can hold SQL text, parameters, driver objects, messages, and stacks, so it must stay out of responses, logs, and any serialized output. Do not send, log, or serialize `exception.cause`, its message, or the exception itself: `logger.error(exception)`, `util.inspect(exception)`, `JSON.stringify(exception)`, and `FormatUnknownForLog(exception)` all include it. Removing `cause` from a copy is not enough, because Nest keeps the same value in `exception.options.cause`.
 
-Exception filters should log `FormatErrorEvidenceForLog(exception.cause)`, which emits only a bounded error type and a validated SQLSTATE, and answer with `exception.getResponse()`, which is always an object with the required fields below. See [Reading the Original Failure](/docs/nestjs-crud-automator/guides/error-handling#reading-the-original-failure) and the [Migration Notes](/docs/nestjs-crud-automator/guides/error-handling#migration-notes).
+Exception filters should log `FormatErrorEvidenceForLog(exception.cause)`, which emits only a bounded error type, a validated SQLSTATE and the type of the innermost cause, and answer with `exception.getResponse()`, which is always an object with the required fields below. See [Reading the Original Failure](/docs/nestjs-crud-automator/guides/error-handling#reading-the-original-failure) and the [Migration Notes](/docs/nestjs-crud-automator/guides/error-handling#migration-notes).
 
 ## Client Usage
 
