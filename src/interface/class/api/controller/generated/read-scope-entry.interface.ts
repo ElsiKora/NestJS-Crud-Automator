@@ -11,6 +11,8 @@ export interface IApiControllerGeneratedReadScopeEntry {
 	isReadMissed: boolean;
 	/** Whether the read must find at most one row: a GET whose path names a millisecond of a key column, which several rows answer with `409`. */
 	isSoleRead: boolean;
+	/** Whether the total of a GET_LIST read counted every matching row; undefined until the read ran. */
+	isTotalCountExact?: boolean;
 	isWriteHydration: boolean;
 	isWriteHydrationReadCaptured: boolean;
 	where: TApiAuthorizationScopeWhere<IApiBaseEntity>;

@@ -146,6 +146,29 @@ export class ApiControllerGeneratedReadScopeStorage {
 	}
 
 	/**
+	 * Reads whether the total of the running generated GET_LIST counted every matching row.
+	 * @param {object} input - Original GET_LIST input.
+	 * @returns {boolean | undefined} The value the read recorded, or undefined when it recorded none.
+	 */
+	public static readTotalExactness(input: object): boolean | undefined {
+		return this.isGeneratedList(input) ? this.STORAGE.getStore()?.isTotalCountExact : undefined;
+	}
+
+	/**
+	 * Records whether the total of a generated GET_LIST read counted every matching row, so the route can say it even when a subscriber drops the field.
+	 * @param {object} input - Original GET_LIST input; a direct service call records nothing.
+	 * @param {boolean} isTotalCountExact - Whether the total is exact.
+	 * @returns {void}
+	 */
+	public static recordTotalExactness(input: object, isTotalCountExact: boolean): void {
+		const entry: IApiControllerGeneratedReadScopeEntry | undefined = this.STORAGE.getStore();
+
+		if (entry && this.isGeneratedList(input)) {
+			entry.isTotalCountExact = isTotalCountExact;
+		}
+	}
+
+	/**
 	 * Runs one decorated service call with the final generated-route read predicate.
 	 * @template E - Entity type of the read.
 	 * @template R - Result of the call.

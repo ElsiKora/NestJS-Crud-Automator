@@ -10,7 +10,7 @@ import type { IApiRouteRuntimeContextData, IApiRouteRuntimeCustomExecutionOption
 import type { IApiSubscriberRouteErrorExecutionContext } from "@interface/class/api/subscriber/route/error-execution-context.interface";
 import type { IApiSubscriberRouteExecutionContextData } from "@interface/class/api/subscriber/route/execution/context";
 import type { IApiSubscriberRouteExecutionContext } from "@interface/class/api/subscriber/route/execution/context";
-import type { IApiControllerProperties, IApiControllerPropertiesRouteBaseRequestTarget, IApiRouteMetadata, IApiRouteRuntimeProperties } from "@interface/decorator/api";
+import type { IApiControllerProperties, IApiControllerPropertiesRouteBaseRequestTarget, IApiGetListResponseResult, IApiRouteMetadata, IApiRouteRuntimeProperties } from "@interface/decorator/api";
 import type { IApiControllerPropertiesRouteGetListResponseDtoConfig } from "@interface/decorator/api/controller/properties/route";
 import type { IApiEntityColumn } from "@interface/entity";
 import type { IApiRouteResponseRelationRead } from "@interface/utility/route/response";
@@ -71,6 +71,7 @@ import { ApiControllerTransformData, ApiControllerTransformRouteData } from "@ut
 import { ApiControllerValidateRequest } from "@utility/api/controller/validate-request.utility";
 import { ApiRouteProjectRelationResponse, ApiRouteResponseNullRelationReferences, ApiRouteResponseRelationRead } from "@utility/api/route";
 import { ApiRouteIsDiscriminatedDtoProperties, ApiRouteValidateDiscriminatedBody } from "@utility/api/route/discriminator";
+import { ApiRouteResponseCompleteTotalExactness } from "@utility/api/route/response/complete-total-exactness.utility";
 import { ApiRouteResponseIsListEnvelope } from "@utility/api/route/response/is-list-envelope.utility";
 import { ApiRouteSerializeResponse } from "@utility/api/route/response/serialize.utility";
 import { AuthorizationDecisionApplyResult, AuthorizationDecisionAttachResource, AuthorizationDecisionResolveFromRequest } from "@utility/authorization/decision";
@@ -468,7 +469,7 @@ export class ApiRouteRuntime {
 		await ApiSubscriberExecutor.executeRouteErrorSubscribers(options.controller.constructor as new (...arguments_: Array<unknown>) => unknown, entityInstance, options.method, onType, errorContext, error as Error);
 	}
 
-	private static async executeGeneratedOperation<E extends IApiBaseEntity, R extends EApiRouteType>(options: IApiRouteRuntimeGeneratedExecutionOptions<E, R>, targets: IApiRouteRuntimeGeneratedTargets<E>, authorizationDecision: IApiAuthorizationDecision<E, TApiAuthorizationRuleTransformPayload<E>> | undefined, markAfterBoundary: () => void): Promise<unknown> {
+	private static async executeGeneratedOperation<E extends IApiBaseEntity, R extends EApiRouteType>(options: IApiRouteRuntimeGeneratedExecutionOptions<E, R>, targets: IApiRouteRuntimeGeneratedTargets<E>, authorizationDecision: IApiAuthorizationDecision<E, TApiAuthorizationRuleTransformPayload<E>> | undefined, markAfterBoundary: () => void, listRead: Partial<Pick<IApiGetListResponseResult<E>, "isTotalCountExact">>): Promise<unknown> {
 		const routeConfig: TApiControllerPropertiesRoute<E, R> = options.properties.routes[options.method] ?? {};
 		const method: EApiRouteType = options.method;
 
@@ -753,6 +754,8 @@ export class ApiRouteRuntime {
 					return await ApiControllerGeneratedReadScopeStorage.run(EApiFunctionType.GET_LIST, requestProperties, requestProperties.where, async (): Promise<unknown> => {
 						const list: unknown = await Reflect.apply(getListFunction, service, [requestProperties]);
 
+						listRead.isTotalCountExact = ApiControllerGeneratedReadScopeStorage.readTotalExactness(requestProperties);
+
 						ApiRouteResponseNullRelationReferences((list as { items?: unknown } | null | undefined)?.items, responseRead.referenceRelations);
 
 						return list;
@@ -805,11 +808,20 @@ export class ApiRouteRuntime {
 		let errorBoundary: EApiSubscriberOnType.AFTER_ERROR | EApiSubscriberOnType.BEFORE_ERROR = EApiSubscriberOnType.BEFORE_ERROR;
 
 		try {
-			const result: unknown = await this.executeGeneratedOperation(options, targets, authorizationDecision, () => {
-				errorBoundary = EApiSubscriberOnType.AFTER_ERROR;
-			});
+			// What the read of a PAGE list says about its total, kept beside the result because a subscriber may return an envelope without it.
+			const listRead: Partial<Pick<IApiGetListResponseResult<E>, "isTotalCountExact">> = {};
 
-			return await this.executeGeneratedResponse(options, targets, entityInstance, beforeContext.DATA, authorizationDecision, result);
+			const result: unknown = await this.executeGeneratedOperation(
+				options,
+				targets,
+				authorizationDecision,
+				() => {
+					errorBoundary = EApiSubscriberOnType.AFTER_ERROR;
+				},
+				listRead,
+			);
+
+			return await this.executeGeneratedResponse(options, targets, entityInstance, beforeContext.DATA, authorizationDecision, result, listRead);
 		} catch (error) {
 			this.attachForeignKeyProperty(options, targets, error);
 			await this.executeGeneratedErrorSubscribers(options, targets, entityInstance, beforeContext.DATA, authorizationDecision, errorBoundary, error);
@@ -847,7 +859,15 @@ export class ApiRouteRuntime {
 		}
 	}
 
-	private static async executeGeneratedResponse<E extends IApiBaseEntity, R extends EApiRouteType>(options: IApiRouteRuntimeGeneratedExecutionOptions<E, R>, targets: IApiRouteRuntimeGeneratedTargets<E>, entityInstance: E, baseData: IApiSubscriberRouteExecutionContextData<E>, authorizationDecision: IApiAuthorizationDecision<E, TApiAuthorizationRuleTransformPayload<E>> | undefined, result: unknown): Promise<unknown> {
+	private static async executeGeneratedResponse<E extends IApiBaseEntity, R extends EApiRouteType>(
+		options: IApiRouteRuntimeGeneratedExecutionOptions<E, R>,
+		targets: IApiRouteRuntimeGeneratedTargets<E>,
+		entityInstance: E,
+		baseData: IApiSubscriberRouteExecutionContextData<E>,
+		authorizationDecision: IApiAuthorizationDecision<E, TApiAuthorizationRuleTransformPayload<E>> | undefined,
+		result: unknown,
+		listRead: Partial<Pick<IApiGetListResponseResult<E>, "isTotalCountExact">>,
+	): Promise<unknown> {
 		const routeConfig: TApiControllerPropertiesRoute<E, R> = options.properties.routes[options.method] ?? {};
 		const queryPlan: IApiControllerGetListQueryPlan | undefined = options.method === EApiRouteType.GET_LIST ? ApiControllerGetListQueryPlanGet(Object.getPrototypeOf(options.controller) as object, options.methodName) : undefined;
 		let cursorOrderFields: ReadonlyArray<string> | undefined;
@@ -888,7 +908,7 @@ export class ApiRouteRuntime {
 		assertCursorResponseInvariant(transformedResponse);
 		const identityPlan: IApiControllerIdentityPlan | undefined = this.resolveIdentityPlan(options.controller, options.methodName);
 		const dto: TApiRouteDiscriminatedDtoProperties | Type<unknown> | undefined = ApiControllerGetResponseDto(options.properties, options.entityMetadata, options.method, routeConfig, options.schemaPrefix, queryPlan, identityPlan);
-		const projectedResponse: unknown = ApiRouteProjectRelationResponse(routeConfig.relations?.response, transformedResponse, options.method, options.properties.entity as Type<unknown>);
+		const projectedResponse: unknown = ApiRouteProjectRelationResponse(routeConfig.relations?.response, listRead.isTotalCountExact === undefined ? transformedResponse : ApiRouteResponseCompleteTotalExactness(transformedResponse, listRead.isTotalCountExact), options.method, options.properties.entity as Type<unknown>);
 
 		assertCursorResponseInvariant(projectedResponse);
 		const serializedResponse: unknown = ApiControllerSerializeRouteResponse(routeConfig, dto, projectedResponse);

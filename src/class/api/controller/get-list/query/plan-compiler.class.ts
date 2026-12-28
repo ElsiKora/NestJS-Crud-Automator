@@ -187,7 +187,11 @@ export class ApiControllerGetListQueryPlanCompiler {
 		}
 
 		const prototype: object = responseDto.prototype as object;
-		const isExposed: boolean = ClassTransformerGetStorage(prototype, PAGE_TOTAL_EXACTNESS_PROPERTY).getExposedProperties(responseDto, TransformationType.PLAIN_TO_CLASS).includes(PAGE_TOTAL_EXACTNESS_PROPERTY);
+		const storage: ReturnType<typeof ClassTransformerGetStorage> = ClassTransformerGetStorage(prototype, PAGE_TOTAL_EXACTNESS_PROPERTY);
+		// The response is built without groups, which leaves out a property exposed to groups only, and an exclusion wins over an exposure anywhere in the class hierarchy.
+		const isGrouped: boolean = (storage.findExposeMetadata(responseDto, PAGE_TOTAL_EXACTNESS_PROPERTY)?.options?.groups?.length ?? 0) > 0;
+		const isExcluded: boolean = storage.getExcludedMetadatas(responseDto).some(({ propertyName }: { propertyName: string }): boolean => propertyName === PAGE_TOTAL_EXACTNESS_PROPERTY);
+		const isExposed: boolean = !isGrouped && !isExcluded && storage.getExposedProperties(responseDto, TransformationType.PLAIN_TO_CLASS).includes(PAGE_TOTAL_EXACTNESS_PROPERTY);
 		const isDocumentedAsSent: boolean = routeConfig.response?.serialization?.isEnabled === false && Reflect.getMetadata(SWAGGER_METADATA_CONSTANT.MODEL_PROPERTIES, prototype, PAGE_TOTAL_EXACTNESS_PROPERTY) !== undefined;
 
 		if (!isExposed && !isDocumentedAsSent) {

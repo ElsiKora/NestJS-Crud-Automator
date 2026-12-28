@@ -5,8 +5,8 @@ import type { Repository } from "typeorm";
 export interface IApiFunctionGetListExecutorProperties<E extends IApiBaseEntity> {
 	constructor: new (...arguments_: Array<unknown>) => unknown;
 	entity: new (...arguments_: Array<unknown>) => E;
+	/** Input the caller passed, by which the read of a generated PAGE route is known; `properties` is what subscribers made of it. */
+	input: TApiFunctionGetListProperties<E>;
 	properties: TApiFunctionGetListProperties<E>;
 	repository: Repository<E>;
-	/** Highest total the read reports, for the read of a generated PAGE route; a direct call has none and counts every row. */
-	totalCountCeiling?: number;
 }

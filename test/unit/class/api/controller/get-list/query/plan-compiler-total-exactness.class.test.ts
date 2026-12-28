@@ -6,7 +6,7 @@ import { ApiControllerGetListQueryPlanCompiler } from "@class/api/controller/get
 import { ApiPropertyBoolean } from "@decorator/api/property/boolean.decorator";
 import { EApiControllerGetListQueryPaginationMode, EApiControllerRequestTarget, EApiDtoType, EApiRouteType } from "@enum/decorator/api";
 import { ApiProperty } from "@nestjs/swagger";
-import { Expose } from "class-transformer";
+import { Exclude, Expose } from "class-transformer";
 import { describe, expect, it } from "vitest";
 
 class TotalExactnessEntity {
@@ -42,6 +42,22 @@ class TotalExactnessRequestOnlyDto {
 	public isTotalCountExact!: boolean;
 }
 
+class TotalExactnessExcludedDto {
+	@Exclude()
+	@Expose()
+	public isTotalCountExact!: boolean;
+}
+
+class TotalExactnessExcludedChildDto extends TotalExactnessRenamedDto {
+	@Exclude({ toPlainOnly: true })
+	declare public isTotalCountExact: boolean;
+}
+
+class TotalExactnessGroupedDto {
+	@Expose({ groups: ["admin"] })
+	public isTotalCountExact!: boolean;
+}
+
 const assertRoute = (routeConfig: Record<string, unknown>): void => {
 	ApiControllerGetListQueryPlanCompiler.assertTotalExactnessPublished(TotalExactnessController, routeConfig as TApiControllerPropertiesRoute<TotalExactnessEntity, EApiRouteType.GET_LIST>);
 };
@@ -53,6 +69,9 @@ describe("ApiControllerGetListQueryPlanCompiler total exactness", () => {
 		["leaves the field out", TotalExactnessMissingDto],
 		["only documents the field, which the serialization drops", TotalExactnessDocumentedDto],
 		["exposes the field only where no response is built", TotalExactnessRequestOnlyDto],
+		["excludes the field it exposes", TotalExactnessExcludedDto],
+		["excludes the field its parent exposes", TotalExactnessExcludedChildDto],
+		["exposes the field to a group only", TotalExactnessGroupedDto],
 	] as const)("refuses a manual PAGE response that %s", (_label, dto) => {
 		expect(() => assertRoute({ dto: { [EApiDtoType.RESPONSE]: dto } })).toThrow(createMessage(dto.name));
 	});
