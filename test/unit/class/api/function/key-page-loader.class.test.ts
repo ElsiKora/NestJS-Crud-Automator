@@ -1,4 +1,4 @@
-import type { DataSourceOptions, FindManyOptions, ObjectLiteral, Repository } from "typeorm";
+import type { DataSourceOptions, FindManyOptions, ObjectLiteral } from "typeorm";
 
 import { ApiFunctionBoundOperator } from "@class/api/function/bound-operator.class";
 import { ApiFunctionKeyPageLoader } from "@class/api/function/key-page-loader.class";
@@ -29,7 +29,7 @@ import { KeyPageWalletEntity } from "@test/unit/class/api/function/fixture/key-p
 import { AuthorizationScopeMergeWhere } from "@utility/authorization/scope-merge-where.utility";
 import { LoggerUtility } from "@utility/logger.utility";
 import { DriverUtils } from "typeorm/driver/DriverUtils.js";
-import { And, Between, DataSource, Equal, In, IsNull, LessThan, LessThanOrEqual, MoreThan, MoreThanOrEqual, Not, SelectQueryBuilder } from "typeorm";
+import { And, Between, DataSource, Equal, In, IsNull, LessThan, LessThanOrEqual, MoreThan, MoreThanOrEqual, Not, Repository, SelectQueryBuilder } from "typeorm";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 type TCapturedQuery = { parameters: Array<unknown>; sql: string };
@@ -396,7 +396,7 @@ describe("ApiFunctionKeyPageLoader", () => {
 		stubQueries();
 
 		const statements: Array<TCapturedQuery> = [];
-		const findOne = vi.spyOn(wallets, "findOne").mockResolvedValue(null);
+		const findOne = vi.spyOn(Repository.prototype, "findOne").mockResolvedValue(null);
 
 		vi.spyOn(SelectQueryBuilder.prototype, "getOne").mockImplementation(async function (this: SelectQueryBuilder<ObjectLiteral>): Promise<never> {
 			statements.push(capture(this));
@@ -414,16 +414,43 @@ describe("ApiFunctionKeyPageLoader", () => {
 		expect(findOne).not.toHaveBeenCalled();
 	});
 
-	it("keeps the limited read of a whole key for a row lock and for a read that joins nothing", async () => {
+	it("reads the key text of a joined row whose key stores below the millisecond in that one statement", async () => {
+		const statements: Array<TCapturedQuery> = [];
+
+		vi.spyOn(SelectQueryBuilder.prototype, "getOne").mockImplementation(async function (this: SelectQueryBuilder<ObjectLiteral>): Promise<null> {
+			statements.push(capture(this));
+
+			return null;
+		});
+
+		await ApiFunctionKeyPageLoader.findOne(dataSource.getRepository(KeyPageMicroHolderEntity), { relations: { ledgers: true }, where: { id: LEDGER_ID } });
+
+		expect(statements).toHaveLength(1);
+		expect(statements[0]?.sql).toContain('AS "crud_automator_key_text_j1_0"');
+	});
+
+	it("calls the findOne a repository defines itself, whose own filter must hold", async () => {
+		const findOne = vi.fn(async (): Promise<null> => null);
+		const custom: Repository<KeyPageWalletEntity> = wallets.extend({ findOne });
+		const getOne = vi.spyOn(SelectQueryBuilder.prototype, "getOne").mockResolvedValue(null);
+
+		await ApiFunctionKeyPageLoader.findOne(custom, { where: { id: LEDGER_ID } });
+
+		expect(findOne).toHaveBeenCalledOnce();
+		expect(getOne).not.toHaveBeenCalled();
+	});
+
+	it("keeps the limited read of a whole key for a row lock, an offset and a read that joins nothing", async () => {
 		stubQueries();
 
-		const findOne = vi.spyOn(wallets, "findOne").mockResolvedValue(null);
+		const findOne = vi.spyOn(Repository.prototype, "findOne").mockResolvedValue(null);
 		const getOne = vi.spyOn(SelectQueryBuilder.prototype, "getOne").mockResolvedValue(null);
 
 		await ApiFunctionKeyPageLoader.findOne(wallets, { lock: { mode: "pessimistic_write" }, where: { id: LEDGER_ID } });
 		await ApiFunctionKeyPageLoader.findOne(wallets, { loadEagerRelations: false, where: { id: LEDGER_ID } });
+		await ApiFunctionKeyPageLoader.findOne(wallets, { skip: 1, where: { id: LEDGER_ID } } as never);
 
-		expect(findOne).toHaveBeenCalledTimes(2);
+		expect(findOne).toHaveBeenCalledTimes(3);
 		expect(getOne).not.toHaveBeenCalled();
 	});
 

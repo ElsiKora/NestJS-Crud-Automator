@@ -3,10 +3,12 @@ import type { EntityMetadata, FindOperator } from "typeorm";
 
 import { InstanceChecker } from "typeorm";
 
+const TEXT_COLUMN_TYPE_PATTERN: RegExp = /char|clob|enum|string|text|uuid/iu;
+
 /**
  * Tells whether a where clause can match one row at most: every branch fixes all columns of the same key by equality, to the same values.
  * The key is the primary key, a unique constraint, or a unique index over whole rows. A partial index proves nothing for the rows it leaves out, and a deferrable constraint may be broken until its transaction ends, so neither counts.
- * A key that holds a column of an embedded object is not recognized.
+ * A key that holds a column of an embedded object is not recognized, and neither is a number for a text column, which MySQL compares with every text that reads as that number.
  * @param {EntityMetadata} metadata - Metadata of the entity the where filters.
  * @param {unknown} where - Where as TypeORM find options take it: a branch or an array of branches.
  * @returns {boolean} Whether the where names one row at most.
@@ -28,7 +30,7 @@ export function DatabaseTypeOrmIsUniqueKeyWhere(metadata: EntityMetadata, where:
 				columns.every((column: TTypeOrmColumnMetadata): boolean => {
 					const values: ReadonlyArray<unknown> = branches.map((branch: unknown): unknown => (column.embeddedMetadata || typeof branch !== "object" || branch === null ? undefined : readFixedValue((branch as Record<string, unknown>)[column.propertyPath])));
 
-					return values[0] !== undefined && values.every((value: unknown): boolean => value === values[0]);
+					return values[0] !== undefined && (typeof values[0] === "string" || !(column.type === String || TEXT_COLUMN_TYPE_PATTERN.test(String(column.type)))) && values.every((value: unknown): boolean => value === values[0]);
 				}),
 		)
 	);

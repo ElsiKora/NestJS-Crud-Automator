@@ -5,7 +5,7 @@ import { And, Equal, In, IsNull, LessThan, MoreThanOrEqual, Not, Or } from "type
 import { describe, expect, it } from "vitest";
 
 const DAY: Date = new Date("2026-01-02T00:00:00.000Z");
-const column = (propertyPath: string, isEmbedded: boolean = false): unknown => ({ embeddedMetadata: isEmbedded ? {} : undefined, propertyPath });
+const column = (propertyPath: string, isEmbedded: boolean = false, type: unknown = "varchar"): unknown => ({ embeddedMetadata: isEmbedded ? {} : undefined, propertyPath, type });
 
 const metadata: EntityMetadata = {
 	indices: [
@@ -13,8 +13,8 @@ const metadata: EntityMetadata = {
 		{ columns: [column("slot")], isUnique: true, where: "slot IS NOT NULL" },
 		{ columns: [column("name")], isUnique: false },
 	],
-	primaryColumns: [column("id"), column("createdAt")],
-	uniques: [{ columns: [column("region"), column("code")] }, { columns: [column("position")], deferrable: "INITIALLY DEFERRED" }, { columns: [column("address.zip", true)] }],
+	primaryColumns: [column("id"), column("createdAt", false, "timestamptz")],
+	uniques: [{ columns: [column("region"), column("code")] }, { columns: [column("position")], deferrable: "INITIALLY DEFERRED" }, { columns: [column("address.zip", true)] }, { columns: [column("number", false, "int")] }, { columns: [column("label", false, String)] }],
 } as unknown as EntityMetadata;
 
 describe("DatabaseTypeOrmIsUniqueKeyWhere", () => {
@@ -23,6 +23,7 @@ describe("DatabaseTypeOrmIsUniqueKeyWhere", () => {
 		["the whole primary key as operators, next to other conditions", { createdAt: Equal(DAY), id: And(In(["a", "b"]), Equal("a")), name: "x" }],
 		["a composite unique constraint", { code: "c", region: "eu" }],
 		["a unique index", { slug: "s" }],
+		["a number for a numeric column", { number: 7 }],
 		[
 			"the same key in every branch",
 			[
@@ -44,8 +45,14 @@ describe("DatabaseTypeOrmIsUniqueKeyWhere", () => {
 		["different keys in two branches", [{ slug: "a" }, { slug: "b" }]],
 		["different unique keys in two branches", [{ slug: "a" }, { code: "c", region: "eu" }]],
 		["a branch without the key", [{ slug: "a" }, { name: "x" }]],
-		["a negated, null, list or alternative condition", [{ slug: Not("a") }, { slug: IsNull() }, { slug: In(["a"]) }, { slug: Or(Equal("a"), Equal("b")) }]],
-		["a null or undefined value", [{ slug: null }, { slug: undefined }]],
+		["a negated value", { slug: Not("a") }],
+		["a null check", { slug: IsNull() }],
+		["a value list", { slug: In(["a"]) }],
+		["alternatives", { slug: Or(Equal("a"), Equal("b")) }],
+		["a null value", { slug: null }],
+		["an undefined value", { slug: undefined }],
+		["a number for a varchar column", { slug: 0 }],
+		["a number for a column declared as String", { label: 0 }],
 		["no where", undefined],
 		["an empty list of branches", []],
 	])("refuses %s", (_label: string, where: unknown) => {

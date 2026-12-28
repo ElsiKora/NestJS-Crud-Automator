@@ -1,7 +1,7 @@
 import type { IApiFunctionKeyPageLoaderExactPage, IApiFunctionKeyPageLoaderKeyPage, IApiFunctionKeyPageLoaderOrder, IApiFunctionKeyPageLoaderRead, IApiFunctionKeyPageLoaderSole, IApiFunctionKeyPageLoaderWalk } from "@interface/class/api/function/key-page-loader";
 import type { TTypeOrmColumnMetadata } from "@type/utility/typeorm";
 import type { TTypeOrmJoinAttribute } from "@type/utility/typeorm/join-attribute.type";
-import type { DataSource, Driver, EntityMetadata, FindManyOptions, FindOneOptions, FindOperator, ObjectLiteral, QueryRunner, RelationMetadata, Repository, SelectQueryBuilder } from "typeorm";
+import type { DataSource, Driver, EntityMetadata, FindManyOptions, FindOneOptions, FindOperator, ObjectLiteral, QueryRunner, RelationMetadata, SelectQueryBuilder } from "typeorm";
 
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
@@ -17,7 +17,7 @@ import { DatabaseTypeOrmIsSubMillisecondKey } from "@utility/database/typeorm/is
 import { DatabaseTypeOrmIsUniqueKeyWhere } from "@utility/database/typeorm/is/unique-key-where.utility";
 import { ErrorException } from "@utility/error/exception.utility";
 import { LoggerUtility } from "@utility/logger.utility";
-import { InstanceChecker } from "typeorm";
+import { InstanceChecker, Repository } from "typeorm";
 
 const EXACT_KEY_ALIAS_PREFIX: string = "crud_automator_exact_key";
 const KEY_TEXT_ALIAS_PREFIX: string = "crud_automator_key_text";
@@ -203,9 +203,9 @@ export class ApiFunctionKeyPageLoader {
 			return this.findLockedRow(repository, options);
 		}
 
-		// Read from the where as given: the bound one holds operators the key check does not know.
-		if (!options.lock && this.isJoinedRead(repository, readOptions) && DatabaseTypeOrmIsUniqueKeyWhere(repository.metadata, readOptions.where)) {
-			const keyBuilder: SelectQueryBuilder<E> = this.createBuilder(repository, this.override(options, { skip: undefined, take: undefined }));
+		// A repository with a findOne of its own keeps it, and so does a read with an offset. The key is read from the where as given: the bound one holds operators the key check does not know.
+		if (!options.lock && !(readOptions as FindManyOptions<E>).skip && repository.findOne === Repository.prototype.findOne && this.isJoinedRead(repository, readOptions) && DatabaseTypeOrmIsUniqueKeyWhere(repository.metadata, readOptions.where)) {
+			const keyBuilder: SelectQueryBuilder<E> = this.createBuilder(repository, this.override(options, { take: undefined }));
 
 			this.hydrateByKeyText(keyBuilder);
 
