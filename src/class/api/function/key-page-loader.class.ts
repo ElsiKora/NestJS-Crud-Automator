@@ -481,7 +481,7 @@ export class ApiFunctionKeyPageLoader {
 		DatabaseTypeOrmHydrateUtcDatetime(repository.manager.dataSource);
 
 		// Bounds pass on to the joined columns first, so the copies bind like the conditions they copy.
-		const boundWhere: unknown = this.bindBranch(driver, repository.metadata, ApiFunctionJoinColumnBound.propagate(repository.metadata, where));
+		const boundWhere: unknown = this.bindBranch(driver, repository.metadata, ApiFunctionJoinColumnBound.propagate(repository.metadata, where, options.withDeleted === true));
 
 		if (boundWhere === where) {
 			return options;

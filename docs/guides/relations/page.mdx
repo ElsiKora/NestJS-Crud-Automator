@@ -501,6 +501,8 @@ The built-in `get`, `getList` and `getMany` functions, which every generated rea
 - the condition compares the column with constants only: a value, `Equal`, `In`, `LessThan`, `LessThanOrEqual`, `MoreThan`, `MoreThanOrEqual`, `Between`, an `And` of them, or a comparison an IAM policy lowers to (`DateGreaterThanEquals`, `NumericLessThan`, `StringEquals`, …);
 - the same where branch already reaches the relation: a condition on the related entity, which joins it, or a declared relation filter whose first hop is that relation, which reads it in an `EXISTS`.
 
+Branches of an OR share one join. When one branch reaches the relation through a join and another does not name it, as two IAM grants of one actor may, the branch that names it cannot prune alone. If every branch bounds the join column, each branch therefore gets the copy, provided TypeORM joins the relation with `INNER JOIN`: the relation is `nullable: false`, and its target has no `@DeleteDateColumn` or the read sets `withDeleted: true`. A relation joined with `LEFT JOIN` gets no such copy, because PostgreSQL does not prune by it.
+
 The bound is copied onto the referenced column, `createdAt` of the transaction: as `bound OR IS NULL` on a joined relation, which also keeps a row whose transaction does not exist, and as is inside the `EXISTS`, where the joined transaction has the bound value. The rows a query matches stay the same. The tie comes from the relation's join columns only, never from a database `CHECK`; a relation with one join column needs no copy, because the database carries an equality itself. Conditions that hold for other values too, such as `Not`, `IsNull`, `Like`, `NotEqual` or an IAM `DateNotEquals`, are not copied.
 
 ```typescript

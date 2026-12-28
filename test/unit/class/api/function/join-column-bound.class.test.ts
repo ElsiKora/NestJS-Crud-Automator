@@ -4,9 +4,11 @@ import type { EntityMetadata, FindOperator } from "typeorm";
 import { ApiFunctionJoinColumnBound } from "@class/api/function/join-column-bound.class";
 import { ApiSubqueryRaw } from "@class/api/subquery";
 import { JoinBoundAccountEntity } from "@test/unit/class/api/function/fixture/join-bound-account.entity";
+import { JoinBoundArchivedTransactionEntity } from "@test/unit/class/api/function/fixture/join-bound-archived-transaction.entity";
 import { JoinBoundEntryEntity } from "@test/unit/class/api/function/fixture/join-bound-entry.entity";
 import { JoinBoundLedgerEntity } from "@test/unit/class/api/function/fixture/join-bound-ledger.entity";
 import { JoinBoundMismatchEntity } from "@test/unit/class/api/function/fixture/join-bound-mismatch.entity";
+import { JoinBoundRequiredEntryEntity } from "@test/unit/class/api/function/fixture/join-bound-required-entry.entity";
 import { JoinBoundTransactionEntity } from "@test/unit/class/api/function/fixture/join-bound-transaction.entity";
 import { And, Between, DataSource, Equal, In, IsNull, LessThan, Like, MoreThanOrEqual, Not, Or } from "typeorm";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -17,14 +19,16 @@ const DAY_END: Date = new Date("2026-01-03T00:00:00.000Z");
 describe("ApiFunctionJoinColumnBound", () => {
 	let metadata: EntityMetadata;
 	let mismatchMetadata: EntityMetadata;
+	let requiredMetadata: EntityMetadata;
 
 	beforeAll(async () => {
-		const dataSource: DataSource = new DataSource({ entities: [JoinBoundAccountEntity, JoinBoundEntryEntity, JoinBoundLedgerEntity, JoinBoundMismatchEntity, JoinBoundTransactionEntity], type: "postgres" });
+		const dataSource: DataSource = new DataSource({ entities: [JoinBoundAccountEntity, JoinBoundArchivedTransactionEntity, JoinBoundEntryEntity, JoinBoundLedgerEntity, JoinBoundMismatchEntity, JoinBoundRequiredEntryEntity, JoinBoundTransactionEntity], type: "postgres" });
 
 		// Metadata is all the propagation reads; the tests never connect.
 		await (dataSource as unknown as { buildMetadatas: () => Promise<void> }).buildMetadatas();
 		metadata = dataSource.getMetadata(JoinBoundEntryEntity);
 		mismatchMetadata = dataSource.getMetadata(JoinBoundMismatchEntity);
+		requiredMetadata = dataSource.getMetadata(JoinBoundRequiredEntryEntity);
 	});
 
 	it("copies a range of a join column onto the joined column it references, holding also when no row joins", () => {
@@ -95,6 +99,42 @@ describe("ApiFunctionJoinColumnBound", () => {
 
 		expect(propagated).toEqual([{ transaction: { createdAt: Or(Equal(DAY_START), IsNull()), state: "posted" }, transactionCreatedAt: DAY_START }, { transaction: { state: "pending" } }]);
 		expect((propagated as Array<unknown>)[1]).toBe(where[1]);
+	});
+
+	it("bounds an INNER-joined relation in every branch of an OR, also in one that does not name it", () => {
+		const range: FindOperator<Date> = Between(DAY_START, DAY_END);
+
+		expect(
+			ApiFunctionJoinColumnBound.propagate(requiredMetadata, [
+				{ transaction: { state: "posted" }, transactionCreatedAt: range },
+				{ id: "e", transactionCreatedAt: DAY_START },
+			]),
+		).toEqual([
+			{ transaction: { createdAt: Or(range, IsNull()), state: "posted" }, transactionCreatedAt: range },
+			{ id: "e", transaction: { createdAt: Or(Equal(DAY_START), IsNull()) }, transactionCreatedAt: DAY_START },
+		]);
+	});
+
+	it("adds no bound to a branch that does not name the relation when one branch leaves it unbounded or none joins it", () => {
+		const unbounded: Record<string, unknown> = { id: "e" };
+		const bounded: Record<string, unknown> = { id: "f", transactionCreatedAt: DAY_START };
+		const propagated: Array<unknown> = ApiFunctionJoinColumnBound.propagate(requiredMetadata, [{ transaction: { state: "posted" }, transactionCreatedAt: DAY_START }, unbounded, bounded]) as Array<unknown>;
+		const unjoined: Array<Record<string, unknown>> = [bounded, { id: "g", transactionCreatedAt: DAY_START }];
+
+		expect(propagated[1]).toBe(unbounded);
+		expect(propagated[2]).toBe(bounded);
+		expect(ApiFunctionJoinColumnBound.propagate(requiredMetadata, unjoined)).toBe(unjoined);
+	});
+
+	it("leaves the other branches alone for a relation TypeORM joins with LEFT", () => {
+		const optional: Record<string, unknown> = { id: "e", transactionCreatedAt: DAY_START };
+		const archived: Record<string, unknown> = { archivedCreatedAt: DAY_START, id: "e" };
+		const where: Array<Record<string, unknown>> = [{ archived: { state: "posted" }, archivedCreatedAt: DAY_START }, archived];
+
+		expect((ApiFunctionJoinColumnBound.propagate(metadata, [{ transaction: { state: "posted" }, transactionCreatedAt: DAY_START }, optional]) as Array<unknown>)[1]).toBe(optional);
+		expect((ApiFunctionJoinColumnBound.propagate(requiredMetadata, where) as Array<unknown>)[1]).toBe(archived);
+		// A read that includes deleted rows joins the same relation with INNER.
+		expect((ApiFunctionJoinColumnBound.propagate(requiredMetadata, where, true) as Array<unknown>)[1]).toEqual({ ...archived, archived: { createdAt: Or(Equal(DAY_START), IsNull()) } });
 	});
 
 	it("hands the bounds to a correlated subquery that starts at the relation, alone or in an AND", () => {

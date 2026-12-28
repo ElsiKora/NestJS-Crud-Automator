@@ -69,6 +69,34 @@ export class E2ePartitionEntryEntity {
 	public transactionId?: null | string;
 }
 
+// The same table read through a required relation, which TypeORM joins with INNER.
+@Entity("e2e_partition_entries", { synchronize: false })
+export class E2ePartitionRequiredEntryEntity {
+	@PrimaryColumn({ type: "uuid" })
+	@ApiPropertyDescribe({ description: "id", type: EApiPropertyDescribeType.UUID })
+	public id!: string;
+
+	@PrimaryColumn({ type: "timestamptz" })
+	@ApiPropertyDescribe({ description: "createdAt", format: EApiPropertyDateType.DATE_TIME, identifier: EApiPropertyDateIdentifier.CREATED_AT, type: EApiPropertyDescribeType.DATE } as never)
+	public createdAt!: Date;
+
+	@ApiPropertyDescribe({ description: "transaction", type: EApiPropertyDescribeType.RELATION })
+	@ManyToOne(() => E2ePartitionTransactionEntity, { createForeignKeyConstraints: false, nullable: false })
+	@JoinColumn([
+		{ name: "transactionId", referencedColumnName: "id" },
+		{ name: "transactionCreatedAt", referencedColumnName: "createdAt" },
+	])
+	public transaction!: Relation<E2ePartitionTransactionEntity>;
+
+	@Column({ type: "timestamptz" })
+	@ApiPropertyDescribe({ description: "transactionCreatedAt", format: EApiPropertyDateType.DATE_TIME, identifier: EApiPropertyDateIdentifier.DATE, type: EApiPropertyDescribeType.DATE } as never)
+	public transactionCreatedAt!: Date;
+
+	@Column({ type: "uuid" })
+	@ApiPropertyDescribe({ description: "transactionId", type: EApiPropertyDescribeType.UUID })
+	public transactionId!: string;
+}
+
 const DAYS: ReadonlyArray<string> = ["2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04"];
 
 export const E2E_PARTITION_DDL: ReadonlyArray<string> = [

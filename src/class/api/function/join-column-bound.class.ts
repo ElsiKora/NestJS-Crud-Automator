@@ -32,17 +32,26 @@ interface IJoinColumnTie {
  * than the one the where names, so such a copy could drop rows and is not made. A copy
  * keeps the rows the query matches: in an `EXISTS` subquery the joined row has the bound value, and on a joined
  * relation the copy is `bound OR IS NULL`, which also holds when no related row joins.
+ *
+ * Branches of an OR share one join, so a branch that does not name the relation would leave it unbounded for all of
+ * them. When one branch joins a relation that TypeORM joins with INNER, and every branch bounds it, each branch
+ * carries its copy. A LEFT join gets none: PostgreSQL does not push such a condition below it.
  */
 export class ApiFunctionJoinColumnBound {
 	/**
 	 * Copies the bounds of each where branch onto the joined columns its join columns reference.
 	 * @param {EntityMetadata} metadata - Metadata of the entity the where filters.
 	 * @param {unknown} where - Where as TypeORM find options take it: a branch or an array of branches.
+	 * @param {boolean} [isDeletedIncluded] - Whether the read includes soft-deleted rows, which makes TypeORM join a required target that has a delete date with INNER.
 	 * @returns {unknown} The where itself when no bound passes on, otherwise a copy with the bounds added.
 	 */
-	public static propagate(metadata: EntityMetadata, where: unknown): unknown {
+	public static propagate(metadata: EntityMetadata, where: unknown, isDeletedIncluded: boolean = false): unknown {
 		if (Array.isArray(where)) {
-			const branches: Array<unknown> = where.map((branch: unknown): unknown => this.propagate(metadata, branch));
+			const branches: ReadonlyArray<unknown> = this.boundEveryBranch(
+				metadata,
+				where.map((branch: unknown): unknown => this.propagate(metadata, branch)),
+				isDeletedIncluded,
+			);
 
 			return branches.some((branch: unknown, index: number): boolean => branch !== where[index]) ? branches : where;
 		}
@@ -51,22 +60,7 @@ export class ApiFunctionJoinColumnBound {
 			return where;
 		}
 
-		const ties: ReadonlyMap<string, ReadonlyArray<IJoinColumnTie>> = this.readTies(metadata);
-		const bounds: Map<RelationMetadata, Array<IApiSubqueryRawBound>> = new Map<RelationMetadata, Array<IApiSubqueryRawBound>>();
-
-		// TypeORM reads every enumerable key of a where branch, inherited ones included.
-		for (const key in where) {
-			const condition: unknown = where[key];
-
-			if (!this.isBound(condition)) {
-				continue;
-			}
-
-			for (const { referencedColumn, relation } of ties.get(key) ?? []) {
-				bounds.set(relation, [...(bounds.get(relation) ?? []), { column: referencedColumn, condition }]);
-			}
-		}
-
+		const bounds: ReadonlyMap<RelationMetadata, ReadonlyArray<IApiSubqueryRawBound>> = this.readBounds(metadata, where);
 		const propagated: Record<string, unknown> = {};
 		let isChanged: boolean = false;
 
@@ -141,6 +135,42 @@ export class ApiFunctionJoinColumnBound {
 	}
 
 	/**
+	 * Adds the bounds of a relation that one branch of an OR joins with INNER to the branches that do not name it, when every branch bounds that relation.
+	 * @param {EntityMetadata} metadata - Metadata of the entity the where filters.
+	 * @param {ReadonlyArray<unknown>} branches - Branches of the OR, each with its own bounds passed on.
+	 * @param {boolean} isDeletedIncluded - Whether the read includes soft-deleted rows.
+	 * @returns {ReadonlyArray<unknown>} The branches themselves when no relation qualifies, otherwise with copies of those that got a bound.
+	 */
+	private static boundEveryBranch(metadata: EntityMetadata, branches: ReadonlyArray<unknown>, isDeletedIncluded: boolean): ReadonlyArray<unknown> {
+		const bounds: ReadonlyArray<ReadonlyMap<RelationMetadata, ReadonlyArray<IApiSubqueryRawBound>>> = branches.map((branch: unknown): ReadonlyMap<RelationMetadata, ReadonlyArray<IApiSubqueryRawBound>> => (this.isBranch(branch) ? this.readBounds(metadata, branch) : new Map<RelationMetadata, ReadonlyArray<IApiSubqueryRawBound>>()));
+		const relations: ReadonlyArray<RelationMetadata> = [...(bounds[0]?.keys() ?? [])].filter((relation: RelationMetadata): boolean => this.isInnerJoined(relation, isDeletedIncluded) && bounds.every((branchBounds: ReadonlyMap<RelationMetadata, ReadonlyArray<IApiSubqueryRawBound>>): boolean => branchBounds.has(relation)) && branches.some((branch: unknown): boolean => this.isJoining(branch, relation)));
+
+		if (relations.length === 0) {
+			return branches;
+		}
+
+		return branches.map((branch: unknown, index: number): unknown => {
+			const unnamed: ReadonlyArray<RelationMetadata> = this.isBranch(branch) ? relations.filter((relation: RelationMetadata): boolean => !(relation.propertyPath in branch)) : [];
+
+			if (!this.isBranch(branch) || unnamed.length === 0) {
+				return branch;
+			}
+
+			const bounded: Record<string, unknown> = {};
+
+			for (const key in branch) {
+				bounded[key] = branch[key];
+			}
+
+			for (const relation of unnamed) {
+				bounded[relation.propertyPath] = this.addJoinedBounds({}, bounds[index]?.get(relation));
+			}
+
+			return bounded;
+		});
+	}
+
+	/**
 	 * Tells whether a condition compares its column only with constants, so it holds for any column with the same value.
 	 * @param {unknown} condition - Condition of a column.
 	 * @returns {boolean} Whether it is a plain value, an equality, an order comparison, a range, an IN, a library bound or an AND of them.
@@ -175,6 +205,28 @@ export class ApiFunctionJoinColumnBound {
 	}
 
 	/**
+	 * Tells whether TypeORM joins a relation of the read entity with INNER: its join columns are required and its target loses no soft-deleted row.
+	 * @param {RelationMetadata} relation - Owning to-one relation of the entity.
+	 * @param {boolean} isDeletedIncluded - Whether the read includes soft-deleted rows.
+	 * @returns {boolean} Whether the join is an INNER one.
+	 */
+	private static isInnerJoined(relation: RelationMetadata, isDeletedIncluded: boolean): boolean {
+		return !relation.embeddedMetadata && !relation.isNullable && (isDeletedIncluded || !relation.inverseEntityMetadata.deleteDateColumn);
+	}
+
+	/**
+	 * Tells whether a branch makes TypeORM join a relation: it holds a condition on the related entity.
+	 * @param {unknown} branch - Where branch.
+	 * @param {RelationMetadata} relation - Relation of the entity.
+	 * @returns {boolean} Whether the branch joins it.
+	 */
+	private static isJoining(branch: unknown, relation: RelationMetadata): boolean {
+		const condition: unknown = this.isBranch(branch) ? branch[relation.propertyPath] : undefined;
+
+		return this.isBranch(condition) && Object.keys(condition).length > 0;
+	}
+
+	/**
 	 * Tells whether two columns store a value the same way, so a bound on one means the same on the other.
 	 * @param {Driver} driver - Driver of the entity's DataSource, which names the database type of each column.
 	 * @param {TTypeOrmColumnMetadata} column - Join column of the row.
@@ -196,6 +248,32 @@ export class ApiFunctionJoinColumnBound {
 		const otherList: ReadonlyArray<ValueTransformer> = other === undefined ? [] : [other].flat();
 
 		return list.length === otherList.length && list.every((item: ValueTransformer, index: number): boolean => item === otherList[index]);
+	}
+
+	/**
+	 * Reads the constant bounds a branch states on join columns, by the relation they pass on to.
+	 * @param {EntityMetadata} metadata - Metadata of the entity the branch filters.
+	 * @param {Record<string, unknown>} branch - Where branch.
+	 * @returns {ReadonlyMap<RelationMetadata, ReadonlyArray<IApiSubqueryRawBound>>} Bounds per relation, on the columns the join columns reference.
+	 */
+	private static readBounds(metadata: EntityMetadata, branch: Record<string, unknown>): ReadonlyMap<RelationMetadata, ReadonlyArray<IApiSubqueryRawBound>> {
+		const ties: ReadonlyMap<string, ReadonlyArray<IJoinColumnTie>> = this.readTies(metadata);
+		const bounds: Map<RelationMetadata, Array<IApiSubqueryRawBound>> = new Map<RelationMetadata, Array<IApiSubqueryRawBound>>();
+
+		// TypeORM reads every enumerable key of a where branch, inherited ones included.
+		for (const key in branch) {
+			const condition: unknown = branch[key];
+
+			if (!this.isBound(condition)) {
+				continue;
+			}
+
+			for (const { referencedColumn, relation } of ties.get(key) ?? []) {
+				bounds.set(relation, [...(bounds.get(relation) ?? []), { column: referencedColumn, condition }]);
+			}
+		}
+
+		return bounds;
 	}
 
 	/**

@@ -11,12 +11,12 @@ import { FastifyAdapter } from "@nestjs/platform-fastify";
 import { Test } from "@nestjs/testing";
 import { getDataSourceToken, getRepositoryToken, TypeOrmModule } from "@nestjs/typeorm";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
-import { Between, Equal, MoreThanOrEqual } from "typeorm";
+import { Between, Equal, In, MoreThanOrEqual } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { ApiAuthorizationModule, ApiSubscriberModule, AuthorizationResolveDefaultPrincipal, EApiAuthorizationPrincipalType, EApiPolicyEffect, EApiPolicySourceType } from "../../src/index";
 
-import { E2E_PARTITION_CONTROLLERS, E2E_PARTITION_DDL, E2E_PARTITION_POLICY_NAMESPACE, E2ePartitionAccountEntity, E2ePartitionAuthGuard, E2ePartitionEntryEntity, E2ePartitionEntryService, E2ePartitionTransactionEntity } from "./join-column-bound";
+import { E2E_PARTITION_CONTROLLERS, E2E_PARTITION_DDL, E2E_PARTITION_POLICY_NAMESPACE, E2ePartitionAccountEntity, E2ePartitionAuthGuard, E2ePartitionEntryEntity, E2ePartitionEntryService, E2ePartitionRequiredEntryEntity, E2ePartitionRequiredEntryService, E2ePartitionTransactionEntity } from "./join-column-bound";
 
 type TExplainNode = { Plans?: Array<TExplainNode>; "Relation Name"?: string };
 type TStatement = { parameters: Array<unknown>; query: string };
@@ -131,8 +131,8 @@ describe("Join column bounds copied onto a partitioned target on PostgreSQL 17 (
 		const moduleReference = await Test.createTestingModule({
 			controllers: [...E2E_PARTITION_CONTROLLERS],
 			imports: [
-				TypeOrmModule.forRoot({ entities: [E2ePartitionAccountEntity, E2ePartitionEntryEntity, E2ePartitionTransactionEntity], logger, synchronize: true, type: "postgres", url: container.getConnectionUri() }),
-				TypeOrmModule.forFeature([E2ePartitionEntryEntity]),
+				TypeOrmModule.forRoot({ entities: [E2ePartitionAccountEntity, E2ePartitionEntryEntity, E2ePartitionRequiredEntryEntity, E2ePartitionTransactionEntity], logger, synchronize: true, type: "postgres", url: container.getConnectionUri() }),
+				TypeOrmModule.forFeature([E2ePartitionEntryEntity, E2ePartitionRequiredEntryEntity]),
 				ApiAuthorizationModule.forRoot({
 					iam: {
 						attachmentSources: [{ getAttachments: async () => await Promise.resolve({ attachments: [{ policyId: "partition-policy", principalId: "user-1", principalType: EApiAuthorizationPrincipalType.USER }], boundaries: [] }) }],
@@ -146,7 +146,7 @@ describe("Join column bounds copied onto a partitioned target on PostgreSQL 17 (
 				}),
 				ApiSubscriberModule,
 			],
-			providers: [E2ePartitionAuthGuard, E2ePartitionEntryService],
+			providers: [E2ePartitionAuthGuard, E2ePartitionEntryService, E2ePartitionRequiredEntryService],
 		}).compile();
 
 		app = moduleReference.createNestApplication(new FastifyAdapter());
@@ -239,6 +239,30 @@ describe("Join column bounds copied onto a partitioned target on PostgreSQL 17 (
 		expect(scoped.partitions).toEqual(["e2e_partition_transactions_d2"]);
 		expect(filtered.ids).toEqual(scoped.ids);
 		expect(filtered.partitions).toEqual(["e2e_partition_transactions_d2"]);
+	});
+
+	it("reads the day-two partition when only one branch of an OR names a required relation, as two grants of one actor do", async () => {
+		const service: E2ePartitionRequiredEntryService = app!.get(E2ePartitionRequiredEntryService);
+		const range = Between(new Date(String(DAY_TWO[0])), new Date(String(DAY_TWO[1])));
+		const named: ReadonlyArray<string> = [String(FIXTURE.find((entry: IFixtureEntry): boolean => isDayTwo(entry) && entry.state === "posted")?.id)];
+		const where = (): Array<FindOptionsWhere<E2ePartitionRequiredEntryEntity>> => [
+			{ transaction: { state: "pending" }, transactionCreatedAt: range },
+			{ id: In([...named]), transactionCreatedAt: range },
+		];
+
+		statements.length = 0;
+		const bound: Array<E2ePartitionRequiredEntryEntity> = (await service.getList({ take: 100, where: where() })).items;
+		const boundPartitions: Array<string> = await explainTransactions([...statements]);
+
+		statements.length = 0;
+		const unbound: Array<E2ePartitionRequiredEntryEntity> = await service.repository.find({ where: where() });
+		const unboundPartitions: Array<string> = await explainTransactions([...statements]);
+		const toIds = (entries: Array<E2ePartitionRequiredEntryEntity>): Array<string> => entries.map(({ id }: E2ePartitionRequiredEntryEntity): string => id).toSorted();
+
+		expect(toIds(bound)).toEqual(expected((entry: IFixtureEntry): boolean => isDayTwo(entry) && (entry.state === "pending" || named.includes(entry.id))));
+		expect(toIds(bound)).toEqual(toIds(unbound));
+		expect(boundPartitions).toEqual(["e2e_partition_transactions_d2"]);
+		expect(unboundPartitions).toEqual(["e2e_partition_transactions_d1", "e2e_partition_transactions_d2", "e2e_partition_transactions_d3"]);
 	});
 
 	it("keeps every partition when nothing bounds the join column", async () => {
