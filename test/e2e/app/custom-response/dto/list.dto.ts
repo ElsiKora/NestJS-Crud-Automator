@@ -9,6 +9,9 @@ export class E2eCustomResponseListDto {
 	@Expose({ name: "page" })
 	public currentPage!: number;
 
+	@Expose({ name: "isExact" })
+	public isTotalCountExact!: boolean;
+
 	@Expose({ name: "entries" })
 	@Type(() => E2eCustomResponseItemDto)
 	public items!: Array<E2eCustomResponseItemDto>;

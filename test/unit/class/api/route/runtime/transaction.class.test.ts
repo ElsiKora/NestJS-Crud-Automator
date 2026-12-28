@@ -239,6 +239,7 @@ function createRouteService(dataSource?: DataSource, storedRows: Array<RuntimeRo
 		return {
 			count: 0,
 			currentPage: 1,
+			isTotalCountExact: true,
 			items: [],
 			totalCount: 0,
 			totalPages: 0,
@@ -634,6 +635,7 @@ describe("ApiRouteRuntime generated transactions", () => {
 				return {
 					count: 0,
 					currentPage: 1,
+					isTotalCountExact: true,
 					items: [],
 					totalCount: 0,
 					totalPages: 0,

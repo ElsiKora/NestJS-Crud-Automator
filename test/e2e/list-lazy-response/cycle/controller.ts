@@ -1,5 +1,6 @@
 import { Inject } from "@nestjs/common";
 import { ApiProperty } from "@nestjs/swagger";
+import { Expose } from "class-transformer";
 
 import { ApiController, EApiControllerGetListQueryUnlistedFields, EApiControllerRequestTarget, EApiDtoType, EApiRouteType } from "../../../../src/index";
 
@@ -10,6 +11,10 @@ import { E2eListLazyResponseItemService } from "../service";
 import { E2eListLazyCycleItemDto } from "./index";
 
 class E2eListLazyCycleListDto {
+	@ApiProperty({ type: Boolean })
+	@Expose()
+	public isTotalCountExact!: boolean;
+
 	@ApiProperty({ type: () => [E2eListLazyCycleItemDto] })
 	public items!: Array<unknown>;
 }

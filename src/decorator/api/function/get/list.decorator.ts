@@ -1,4 +1,5 @@
 import type { IApiBaseEntity } from "@interface/api-base-entity.interface";
+import type { IApiFunctionKeyPageLoaderCountedPage } from "@interface/class/api/function/key-page-loader";
 import type { IApiSubscriberFunctionErrorExecutionContext } from "@interface/class/api/subscriber/function/error-execution-context.interface";
 import type { IApiSubscriberFunctionExecutionContext } from "@interface/class/api/subscriber/function/execution/context";
 import type { IApiSubscriberFunctionExecutionContextData } from "@interface/class/api/subscriber/function/execution/context/data.interface";
@@ -15,6 +16,7 @@ import { ApiFunctionContextStorage } from "@class/api/function/context-storage.c
 import { ApiFunctionKeyPageLoader } from "@class/api/function/key-page-loader.class";
 import { ApiFunctionPrincipalStorage } from "@class/api/function/principal-storage.class";
 import { ApiSubscriberExecutor } from "@class/api/subscriber/executor.class";
+import { LIST_DTO_CONSTANT } from "@constant/dto";
 import { EApiFunctionTransactionMode, EApiFunctionType, EApiSubscriberOnType } from "@enum/decorator/api";
 import { EErrorStringAction } from "@enum/utility";
 import { HttpException, InternalServerErrorException, NotFoundException } from "@nestjs/common";
@@ -42,6 +44,7 @@ export function ApiFunctionGetList<E extends IApiBaseEntity>(properties: IApiFun
 	return function (_target: unknown, propertyKey: string, descriptor: PropertyDescriptor): PropertyDescriptor {
 		descriptor.value = async function (this: { repository: Repository<E> }, getListProperties: TApiFunctionGetListProperties<E>): Promise<IApiGetListResponseResult<E>> {
 			const mandatoryWhere: TApiAuthorizationScopeWhere<E> | undefined = ApiControllerGeneratedReadScopeStorage.claim<E>(EApiFunctionType.GET_LIST, getListProperties);
+			const totalCountCeiling: number | undefined = ApiControllerGeneratedReadScopeStorage.isGeneratedList(getListProperties) ? LIST_DTO_CONSTANT.MAXIMUM_LIST_TOTAL_COUNT : undefined;
 
 			return await ApiFunctionExecuteWithTransaction({
 				callback: async (eventManager: EntityManager | undefined): Promise<IApiGetListResponseResult<E>> => {
@@ -92,7 +95,7 @@ export function ApiFunctionGetList<E extends IApiBaseEntity>(properties: IApiFun
 						throw caughtError;
 					}
 
-					return executor<E>({ constructor: this.constructor as new (...arguments_: Array<unknown>) => unknown, entity, properties: finalProperties, repository });
+					return executor<E>({ constructor: this.constructor as new (...arguments_: Array<unknown>) => unknown, entity, properties: finalProperties, repository, totalCountCeiling });
 				},
 				entity,
 				functionType: EApiFunctionType.GET_LIST,
@@ -148,16 +151,17 @@ function calculateCurrentPage<E extends IApiBaseEntity>(properties: TApiFunction
  * @throws {InternalServerErrorException} If the list retrieval operation fails
  */
 async function executor<E extends IApiBaseEntity>(options: IApiFunctionGetListExecutorProperties<E>): Promise<IApiGetListResponseResult<E>> {
-	const { constructor, entity, properties, repository }: IApiFunctionGetListExecutorProperties<E> = options;
+	const { constructor, entity, properties, repository, totalCountCeiling }: IApiFunctionGetListExecutorProperties<E> = options;
 	const eventManager: EntityManager | undefined = ApiFunctionContextStorage.getEventManager();
 
 	try {
 		DatabaseTypeOrmAssertEffectiveWhere(properties.where);
-		const [items, totalCount]: [Array<E>, number] = await ApiFunctionKeyPageLoader.findAndCount(repository, properties);
+		const { isTotalCountExact, items, totalCount }: IApiFunctionKeyPageLoaderCountedPage<E> = await readPage<E>(repository, properties, totalCountCeiling);
 
 		const result: IApiGetListResponseResult<E> = {
 			count: items.length,
 			currentPage: calculateCurrentPage<E>(properties, items.length),
+			isTotalCountExact,
 			items,
 			totalCount,
 			totalPages: Math.ceil(totalCount / (properties.take ?? 1)),
@@ -213,4 +217,22 @@ async function executor<E extends IApiBaseEntity>(options: IApiFunctionGetListEx
 			{ cause: caughtError },
 		);
 	}
+}
+
+/**
+ * Reads the page and the total count of a list, up to a ceiling when the read has one.
+ * @template E The entity type
+ * @param {Repository<E>} repository - The repository to read from
+ * @param {TApiFunctionGetListProperties<E>} properties - The properties for the get-list function
+ * @param {number} [totalCountCeiling] - Highest total the read reports; every matching row is counted without it
+ * @returns {Promise<IApiFunctionKeyPageLoaderCountedPage<E>>} The page and its total
+ */
+async function readPage<E extends IApiBaseEntity>(repository: Repository<E>, properties: TApiFunctionGetListProperties<E>, totalCountCeiling?: number): Promise<IApiFunctionKeyPageLoaderCountedPage<E>> {
+	if (totalCountCeiling !== undefined) {
+		return await ApiFunctionKeyPageLoader.findAndCountUpTo(repository, properties, totalCountCeiling);
+	}
+
+	const [items, totalCount]: [Array<E>, number] = await ApiFunctionKeyPageLoader.findAndCount(repository, properties);
+
+	return { isTotalCountExact: true, items, totalCount };
 }

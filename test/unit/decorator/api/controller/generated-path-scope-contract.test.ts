@@ -251,6 +251,7 @@ class GeneratedReadContractService extends ApiServiceBase<GeneratedReadContractE
 		return {
 			count: 1,
 			currentPage: 1,
+			isTotalCountExact: true,
 			items: [
 				{
 					effectiveAt: new Date(EFFECTIVE_AT),

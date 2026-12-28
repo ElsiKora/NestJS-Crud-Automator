@@ -361,7 +361,7 @@
 						"format": "int32",
 						"nullable": false,
 						"example": 1,
-						"minimum": 1,
+						"minimum": 0,
 						"maximum": 100,
 						"readOnly": true
 					},
@@ -371,14 +371,21 @@
 						"format": "int32",
 						"nullable": false,
 						"example": 1,
-						"minimum": 1,
+						"minimum": 0,
 						"maximum": 100,
+						"readOnly": true
+					},
+					"isTotalCountExact": {
+						"type": "boolean",
+						"description": "E2eUuidTransactionEntity whether totalCount counts every matching item; false when more items match than are counted",
+						"nullable": false,
+						"example": true,
 						"readOnly": true
 					},
 					"items": {
 						"description": "Array of E2eUuidTransactionEntity ",
 						"nullable": false,
-						"minItems": 1,
+						"minItems": 0,
 						"maxItems": 100,
 						"uniqueItems": true,
 						"readOnly": true,
@@ -389,28 +396,29 @@
 					},
 					"totalCount": {
 						"type": "integer",
-						"description": "E2eUuidTransactionEntity Total number of items",
+						"description": "E2eUuidTransactionEntity Total number of items, at most the count ceiling",
 						"format": "int32",
 						"nullable": false,
 						"example": 1,
-						"minimum": 1,
-						"maximum": 100,
+						"minimum": 0,
+						"maximum": 10000,
 						"readOnly": true
 					},
 					"totalPages": {
 						"type": "integer",
-						"description": "E2eUuidTransactionEntity Total number of pages",
+						"description": "E2eUuidTransactionEntity Total number of pages of the counted items",
 						"format": "int32",
 						"nullable": false,
 						"example": 1,
-						"minimum": 1,
-						"maximum": 100,
+						"minimum": 0,
+						"maximum": 10000,
 						"readOnly": true
 					}
 				},
 				"required": [
 					"count",
 					"currentPage",
+					"isTotalCountExact",
 					"items",
 					"totalCount",
 					"totalPages"

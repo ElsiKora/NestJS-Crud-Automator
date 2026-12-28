@@ -1,4 +1,4 @@
-import type { IApiFunctionKeyPageLoaderExactPage, IApiFunctionKeyPageLoaderKeyPage, IApiFunctionKeyPageLoaderOrder, IApiFunctionKeyPageLoaderRead, IApiFunctionKeyPageLoaderSole, IApiFunctionKeyPageLoaderWalk } from "@interface/class/api/function/key-page-loader";
+import type { IApiFunctionKeyPageLoaderCountedPage, IApiFunctionKeyPageLoaderExactPage, IApiFunctionKeyPageLoaderKeyPage, IApiFunctionKeyPageLoaderOrder, IApiFunctionKeyPageLoaderRead, IApiFunctionKeyPageLoaderSole, IApiFunctionKeyPageLoaderWalk } from "@interface/class/api/function/key-page-loader";
 import type { TTypeOrmColumnMetadata } from "@type/utility/typeorm";
 import type { TTypeOrmJoinAttribute } from "@type/utility/typeorm/join-attribute.type";
 import type { DataSource, Driver, EntityMetadata, FindManyOptions, FindOneOptions, FindOperator, ObjectLiteral, QueryRunner, RelationMetadata, SelectQueryBuilder } from "typeorm";
@@ -7,6 +7,7 @@ import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 
 import { ApiFunctionBoundOperator } from "@class/api/function/bound-operator.class";
+import { ApiFunctionCappedCount } from "@class/api/function/capped-count.class";
 import { ApiFunctionJoinColumnBound } from "@class/api/function/join-column-bound.class";
 import { API_CONTROLLER_CURSOR_EXACT_TIMESTAMP_FORMAT } from "@constant/api-controller-cursor.constant";
 import { DATABASE_COLUMN_TYPE_CONSTANT } from "@constant/database-column-type.constant";
@@ -131,6 +132,47 @@ export class ApiFunctionKeyPageLoader {
 			const totalCount: number = await countBuilder.getCount();
 
 			return [items, totalCount];
+		});
+	}
+
+	/**
+	 * Finds entities like `findAndCount`, but stops counting the matches one row above a ceiling, so a page of a large list costs no full count.
+	 * A page that shows the total itself runs no count, as TypeORM skips it, and the ceiling applies to that total too.
+	 * The count carries only the joins that decide which entities match, see `keepNeededJoins`, and takes no row lock: the locked rows are those of the page.
+	 * @template E The entity type
+	 * @param {Repository<E>} repository - Repository to read from
+	 * @param {FindManyOptions<E>} readOptions - Find options of the read
+	 * @param {number} ceiling - Highest total the read reports
+	 * @returns {Promise<IApiFunctionKeyPageLoaderCountedPage<E>>} Entities of the page, the total up to the ceiling, and whether it is exact
+	 */
+	public static async findAndCountUpTo<E extends ObjectLiteral>(repository: Repository<E>, readOptions: FindManyOptions<E>, ceiling: number): Promise<IApiFunctionKeyPageLoaderCountedPage<E>> {
+		this.assertRelationLoad(repository, readOptions);
+
+		const options: FindManyOptions<E> = this.bindOptions(repository, readOptions);
+
+		return this.withQueryRunner(repository, async (queryRunner: QueryRunner): Promise<IApiFunctionKeyPageLoaderCountedPage<E>> => {
+			let items: Array<E>;
+
+			if (this.isRequired(repository, options)) {
+				items = await this.loadPage(repository, options, queryRunner);
+			} else {
+				const builder: SelectQueryBuilder<E> = this.createBuilder(repository, options, queryRunner);
+
+				this.hydrateByKeyText(builder);
+				items = await builder.getMany();
+			}
+
+			let totalCount: number | undefined = this.readShownTotal(options, items.length);
+
+			if (totalCount === undefined) {
+				// Only a dirty read stays: it changes what the count sees, where a row lock would lock every counted row. A named selection would make TypeORM join and select for it.
+				const countBuilder: SelectQueryBuilder<E> = this.createBuilder(repository, this.override(options, { lock: options.lock?.mode === "dirty_read" ? options.lock : undefined, select: undefined, skip: undefined, take: undefined }), queryRunner);
+
+				this.keepNeededJoins(repository, countBuilder, options, false);
+				totalCount = await ApiFunctionCappedCount.count(repository, countBuilder, ceiling + 1, queryRunner);
+			}
+
+			return { isTotalCountExact: totalCount <= ceiling, items, totalCount: Math.min(totalCount, ceiling) };
 		});
 	}
 
@@ -1313,6 +1355,20 @@ export class ApiFunctionKeyPageLoader {
 		}
 
 		return { builder: entityBuilder, keyCount: keyRows.length };
+	}
+
+	/**
+	 * Reads the total of a list from its page, by the rule TypeORM skips the count of `getManyAndCount` with: a page that is not full ends the list, unless an offset may have passed its end.
+	 * @template E The entity type
+	 * @param {FindManyOptions<E>} options - Find options of the read
+	 * @param {number} itemCount - Count of entities on the page
+	 * @returns {number | undefined} Count of all matching entities, or undefined when the page does not show it
+	 */
+	private static readShownTotal<E extends ObjectLiteral>(options: FindManyOptions<E>, itemCount: number): number | undefined {
+		const skip: number = options.skip ?? 0;
+		const isFull: boolean = typeof options.take === "number" && itemCount >= options.take;
+
+		return isFull || (itemCount === 0 && skip > 0) ? undefined : skip + itemCount;
 	}
 
 	/**

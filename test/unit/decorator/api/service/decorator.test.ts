@@ -135,7 +135,7 @@ describe("ApiService", () => {
 		});
 		const customGetList = vi.fn(async (_options: { skip?: number; take?: number }) => {
 			void _options;
-			return { count: 0, currentPage: 0, items: [], totalCount: 0, totalPages: 0 };
+			return { count: 0, currentPage: 0, isTotalCountExact: true, items: [], totalCount: 0, totalPages: 0 };
 		});
 
 		@ApiService({ entity: ServiceEntity })

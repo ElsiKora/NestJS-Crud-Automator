@@ -85,6 +85,10 @@ class HiddenHopItemDto {
 
 // A manual list response that leaves the publisher out.
 class HiddenHopListDto {
+	@ApiProperty({ type: Boolean })
+	@Expose()
+	public isTotalCountExact!: boolean;
+
 	@ApiProperty({ type: () => [HiddenHopItemDto] })
 	@Expose()
 	@TransformType(() => HiddenHopItemDto)

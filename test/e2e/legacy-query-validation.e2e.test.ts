@@ -266,7 +266,7 @@ describe.each([
 			const label = await fastify.inject({ method: "GET", url: `/legacy-query/custom/slim-items?${PAGE}&orderBy=label&orderDirection=asc` });
 
 			// A custom route leaves query validation to the host pipe, as before.
-			expect(rank.json()).toEqual(createPipe ? { error: "Bad Request", message: [SLIM_ORDER_BY_MESSAGE], statusCode: HttpStatus.BAD_REQUEST } : { count: 0, currentPage: 1, items: [], totalCount: 0, totalPages: 0 });
+			expect(rank.json()).toEqual(createPipe ? { error: "Bad Request", message: [SLIM_ORDER_BY_MESSAGE], statusCode: HttpStatus.BAD_REQUEST } : { count: 0, currentPage: 1, isTotalCountExact: true, items: [], totalCount: 0, totalPages: 0 });
 			expect(label.statusCode, JSON.stringify(label.json())).toBe(HttpStatus.OK);
 		});
 

@@ -177,8 +177,9 @@ describe("key pages over a microsecond-key ledger with required references on Po
 
 	describe.each(VARIANTS)("on $label", ({ prefix, table }) => {
 		it("joins a required reference behind an immediate foreign key only in the statement that loads the rows, with the same items and totalCount", async () => {
+			// Full pages: a page that is not full shows its total without a count statement.
 			for (const [query, names] of [
-				["limit=10&page=1", ["P1", "P2", "Q"]],
+				["limit=3&page=1", ["P1", "P2", "Q"]],
 				["limit=1&page=2", ["P2"]],
 			] as const) {
 				const { count, keyPage, page, rows } = await recordList(`/${prefix}-currency-entries?${query}`, table);
@@ -201,7 +202,7 @@ describe("key pages over a microsecond-key ledger with required references on Po
 		});
 
 		it("keeps the join of a required reference behind a deferrable foreign key in the key page and the count", async () => {
-			const { count, keyPage, page, rows } = await recordList(`/${prefix}-settlement-entries?limit=10&page=1`, table);
+			const { count, keyPage, page, rows } = await recordList(`/${prefix}-settlement-entries?limit=3&page=1`, table);
 
 			expect(page.totalCount).toBe(3);
 			expect(page.items.map((item: TItem): string => `${item.name}:${String(item.settlementCurrency?.id)}`)).toEqual(["P1:EUR", "P2:USD", "Q:EUR"]);
@@ -211,7 +212,7 @@ describe("key pages over a microsecond-key ledger with required references on Po
 		});
 
 		it.runIf(table === DAY_TABLE).each([["currency-entries"], ["settlement-entries"]])("a list of %s filtered to one UTC day scans only that day's partition", async (route) => {
-			const { page, statements } = await recordList(`/${prefix}-${route}?limit=10&page=1&${DAY_FILTER}`, table);
+			const { page, statements } = await recordList(`/${prefix}-${route}?limit=3&page=1&${DAY_FILTER}`, table);
 			const relations: Set<string> = new Set<string>();
 
 			for (const statement of statements) {

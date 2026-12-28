@@ -64,6 +64,10 @@ export class E2eLegacyQuerySlimListDto {
 	@Expose()
 	public currentPage!: number;
 
+	@ApiProperty()
+	@Expose()
+	public isTotalCountExact!: boolean;
+
 	@ApiProperty({ type: [E2eLegacyQuerySlimItemDto] })
 	@Expose()
 	@Type(() => E2eLegacyQuerySlimItemDto)
@@ -214,7 +218,7 @@ export class E2eLegacyQueryCustomSlimItemController {
 		route: { method: RequestMethod.GET, path: "slim-items", type: EApiRouteType.GET_LIST },
 	})
 	public list(@Query() query: Record<string, unknown>): E2eLegacyQuerySlimListDto {
-		return { count: 0, currentPage: Number(query.page), items: [], totalCount: 0, totalPages: 0 };
+		return { count: 0, currentPage: Number(query.page), isTotalCountExact: true, items: [], totalCount: 0, totalPages: 0 };
 	}
 }
 

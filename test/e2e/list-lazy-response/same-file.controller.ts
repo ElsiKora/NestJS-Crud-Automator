@@ -1,5 +1,6 @@
 import { Controller, HttpStatus, Inject, Query, RequestMethod } from "@nestjs/common";
 import { ApiProperty } from "@nestjs/swagger";
+import { Expose } from "class-transformer";
 
 import { ApiController, ApiRouteCustom, EApiControllerGetListQueryUnlistedFields, EApiControllerRequestTarget, EApiDtoType, EApiRouteType } from "../../../src/index";
 
@@ -8,11 +9,19 @@ import { LIST_LAZY_RESPONSE_DISABLED_ROUTES } from "./routes";
 import { E2eListLazyResponseItemService } from "./service";
 
 class E2eListLazySameFileListDto {
+	@ApiProperty({ type: Boolean })
+	@Expose()
+	public isTotalCountExact!: boolean;
+
 	@ApiProperty({ type: () => [E2eListLazySameFileItemDto] })
 	public items!: Array<unknown>;
 }
 
 class E2eListLazySameFileEmptyListDto {
+	@ApiProperty({ type: Boolean })
+	@Expose()
+	public isTotalCountExact!: boolean;
+
 	@ApiProperty({ type: () => [E2eListLazySameFileEmptyItemDto] })
 	public items!: Array<unknown>;
 }

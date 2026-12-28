@@ -155,6 +155,18 @@ export class ApiControllerFactory<E extends IApiBaseEntity, M extends EApiContro
 	}
 
 	/**
+	 * Fails startup when the manual GET_LIST response class of a PAGE route leaves out whether the total count is exact. The check waits until here because a property decorator deferred until its entity resolves exposes the field only by now.
+	 * @returns {void}
+	 */
+	assertListResponseTotal(): void {
+		const routeConfig: TApiControllerPropertiesRoute<E, EApiRouteType.GET_LIST> | undefined = this.properties.routes[EApiRouteType.GET_LIST];
+
+		if (routeConfig && routeConfig.generation?.isEnabled !== false) {
+			ApiControllerGetListQueryPlanCompiler.assertTotalExactnessPublished(this.target, routeConfig);
+		}
+	}
+
+	/**
 	 * Fails startup when a child entity of the table inheritance root was loaded after the controller was decorated, since that variant would be missing from Swagger and response serialization.
 	 * @returns {void}
 	 */

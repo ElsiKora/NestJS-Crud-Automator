@@ -1,6 +1,7 @@
 import type { TApiPropertyObjectDeclaredClass, TApiPropertyObjectWithDiscriminatorProperties } from "@type/decorator/api/property";
 
 import { LIST_DTO_CONSTANT } from "@constant/dto";
+import { ApiPropertyBoolean } from "@decorator/api/property/boolean.decorator";
 import { ApiPropertyNumber } from "@decorator/api/property/number.decorator";
 import { ApiPropertyObject } from "@decorator/api/property/object.decorator";
 import { EApiPropertyNumberType } from "@enum/decorator/api";
@@ -9,10 +10,13 @@ import { PickType } from "@nestjs/swagger";
 import { TDtoGenerateGetListResponseResourceClass } from "@type/utility";
 import { DtoSetGeneratedName } from "@utility/dto/set-generated-name.utility";
 
+const EXAMPLE_NUMBER: number = 1;
+
 /**
  * Generates a DTO for paginated list responses with appropriate metadata.
- * Creates a class with count, currentPage, items, totalCount, and totalPages properties,
+ * Creates a class with count, currentPage, isTotalCountExact, items, totalCount, and totalPages properties,
  * all properly decorated with Swagger and validation decorators.
+ * The bounds are those of a generated route: its query takes `limit` and `page` up to 100, and its count stops at 10,000 rows, which a `limit` of 1 turns into as many pages.
  * @param {TDtoGenerateGetListResponseResourceClass} resourceClass - The class representing the entity being listed
  * @param {Pick<TApiPropertyObjectWithDiscriminatorProperties, "discriminator" | "type"> | TDtoGenerateGetListResponseResourceClass} responseResourceClass - The response DTO class for individual items, or every item variant with the discriminator selecting it
  * @param {string} name - The name for the generated DTO class
@@ -26,7 +30,7 @@ export function DtoGenerateGetListResponse(resourceClass: TDtoGenerateGetListRes
 		@ApiPropertyNumber({
 			description: "Total number of items on page",
 			entity: resourceClass,
-			exampleValue: LIST_DTO_CONSTANT.MINIMUM_LIST_LENGTH,
+			exampleValue: EXAMPLE_NUMBER,
 			format: EApiPropertyNumberType.INTEGER,
 			isResponse: true,
 			maximum: LIST_DTO_CONSTANT.MAXIMUM_LIST_LENGTH,
@@ -38,7 +42,7 @@ export function DtoGenerateGetListResponse(resourceClass: TDtoGenerateGetListRes
 		@ApiPropertyNumber({
 			description: "Current page number",
 			entity: resourceClass,
-			exampleValue: LIST_DTO_CONSTANT.MINIMUM_LIST_PAGES_COUNT,
+			exampleValue: EXAMPLE_NUMBER,
 			format: EApiPropertyNumberType.INTEGER,
 			isResponse: true,
 			maximum: LIST_DTO_CONSTANT.MAXIMUM_LIST_PAGES_COUNT,
@@ -46,6 +50,13 @@ export function DtoGenerateGetListResponse(resourceClass: TDtoGenerateGetListRes
 			multipleOf: 1,
 		})
 		currentPage!: number;
+
+		@ApiPropertyBoolean({
+			description: "whether totalCount counts every matching item; false when more items match than are counted",
+			entity: resourceClass,
+			isResponse: true,
+		})
+		isTotalCountExact!: boolean;
 
 		@ApiPropertyObject({
 			entity: resourceClass,
@@ -59,24 +70,24 @@ export function DtoGenerateGetListResponse(resourceClass: TDtoGenerateGetListRes
 		items!: Array<TDtoGenerateGetListResponseResourceClass>;
 
 		@ApiPropertyNumber({
-			description: "Total number of items",
+			description: "Total number of items, at most the count ceiling",
 			entity: resourceClass,
-			exampleValue: LIST_DTO_CONSTANT.MINIMUM_LIST_LENGTH,
+			exampleValue: EXAMPLE_NUMBER,
 			format: EApiPropertyNumberType.INTEGER,
 			isResponse: true,
-			maximum: LIST_DTO_CONSTANT.MAXIMUM_LIST_LENGTH,
+			maximum: LIST_DTO_CONSTANT.MAXIMUM_LIST_TOTAL_COUNT,
 			minimum: LIST_DTO_CONSTANT.MINIMUM_LIST_LENGTH,
 			multipleOf: 1,
 		})
 		totalCount!: number;
 
 		@ApiPropertyNumber({
-			description: "Total number of pages",
+			description: "Total number of pages of the counted items",
 			entity: resourceClass,
-			exampleValue: LIST_DTO_CONSTANT.MINIMUM_LIST_PAGES_COUNT,
+			exampleValue: EXAMPLE_NUMBER,
 			format: EApiPropertyNumberType.INTEGER,
 			isResponse: true,
-			maximum: LIST_DTO_CONSTANT.MAXIMUM_LIST_PAGES_COUNT,
+			maximum: LIST_DTO_CONSTANT.MAXIMUM_LIST_TOTAL_COUNT,
 			minimum: LIST_DTO_CONSTANT.MINIMUM_LIST_PAGES_COUNT,
 			multipleOf: 1,
 		})

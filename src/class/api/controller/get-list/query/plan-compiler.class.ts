@@ -16,6 +16,7 @@ import type {
 import type { IApiControllerGetListQueryPlanPagination } from "@interface/class/api/controller/get-list/query/plan/pagination.interface";
 import type { IApiControllerPropertiesRouteGetListQueryFilter, IApiControllerPropertiesRouteGetListQueryFilterLink, IApiControllerPropertiesRouteGetListQueryOrder, IApiControllerPropertiesRouteGetListQueryOrderEntry, IApiControllerPropertiesRouteGetListQueryPagination } from "@interface/decorator/api";
 import type { IApiControllerPropertiesRouteGetListResponseDtoConfig } from "@interface/decorator/api/controller/properties/route";
+import type { IApiGetListResponseResult } from "@interface/decorator/api/get-list";
 import type { IApiEntity, IApiEntityColumn } from "@interface/entity";
 import type { CanActivate, Type } from "@nestjs/common";
 import type { TApiEntityReference } from "@type/api-entity-reference.type";
@@ -35,6 +36,7 @@ import { createHash } from "node:crypto";
 import { ApiControllerGetListQueryRelationFilterPath } from "@class/api/controller/get-list/query/relation-filter";
 import { API_CONTROLLER_CURSOR_TIMESTAMP_MAXIMUM_PRECISION, API_CONTROLLER_CURSOR_TOKEN_MAX_LENGTH } from "@constant/api-controller-cursor.constant";
 import { PROPERTY_DATE_DECORATOR_API_CONSTANT, PROPERTY_DESCRIBE_DECORATOR_API_CONSTANT } from "@constant/decorator/api";
+import { LIST_DTO_CONSTANT } from "@constant/dto";
 import { FILTER_OPERATOR_REGISTRY_CONSTANT, FILTER_RELATION_CONSTANT } from "@constant/filter";
 import { UNSAFE_OBJECT_PROPERTY_NAMES_CONSTANT } from "@constant/safe-object-property-names.constant";
 import { SWAGGER_METADATA_CONSTANT } from "@constant/swagger";
@@ -48,6 +50,7 @@ import { ApiControllerGetListResponsePublishedFields } from "@utility/api/contro
 import { ApiControllerGetListTransformGetRelationTarget } from "@utility/api/controller/get-list/transform/get-relation-target.utility";
 import { ApiControllerGetSchemaPrefix } from "@utility/api/controller/get/schema-prefix.utility";
 import { FilterOrderByFromEntity } from "@utility/api/filter-order-by-from-entity.utility";
+import { ClassTransformerGetStorage } from "@utility/class-transformer/get-storage.utility";
 import { DtoGenerateGetListQueryProperties } from "@utility/dto/generate/get-list/query-properties.utility";
 import { DtoGetDecoratorConfig } from "@utility/dto/get/decorator-config.utility";
 import { DtoIsPropertyExposedInListResponse } from "@utility/dto/is/property/exposed/in-list-response.utility";
@@ -60,11 +63,13 @@ import { GenerateRelationEntityInformation } from "@utility/generate-relation-en
 import { GetClassHierarchy } from "@utility/get/class-hierarchy.utility";
 import { IsDateFormatValue } from "@utility/is/date-format-value.utility";
 import { ResolveMetadataTarget } from "@utility/resolve/metadata-target.utility";
+import { TransformationType } from "class-transformer";
 import { getMetadataArgsStorage } from "typeorm";
 
 type TListResponseDto = IApiControllerPropertiesRouteGetListResponseDtoConfig | Type<unknown>;
 
 const CURSOR_RESPONSE_PROPERTY_COUNT: number = 3;
+const PAGE_TOTAL_EXACTNESS_PROPERTY: keyof IApiGetListResponseResult<unknown> = "isTotalCountExact";
 const CURSOR_MAXIMUM_ARRAY_INDEX_PROPERTY: number = 4_294_967_294;
 const CURSOR_BIGINT_COLUMN_TYPES: ReadonlySet<string> = new Set<string>(["bigint", "int8"]);
 const CURSOR_BOOLEAN_COLUMN_TYPES: ReadonlySet<string> = new Set<string>(["bool", "boolean", "boolean-constructor"]);
@@ -161,6 +166,32 @@ export class ApiControllerGetListQueryPlanCompiler {
 			if ((field as TApiControllerGetListQueryOrderField | undefined)?.isEnabled !== false && !publishedFields.has(path)) {
 				throw ErrorException(this.describeUnorderableOrderField(controller, entityMetadata, serverBaseline, path, routeConfig.security?.authentication?.guard, publishedFields));
 			}
+		}
+	}
+
+	/**
+	 * Fails startup when a PAGE route's manual list response class leaves out `isTotalCountExact`, without which a client cannot tell a total cut at the count ceiling from an exact one. The controller calls this once every class is loaded.
+	 * The response carries what the class exposes to class-transformer; a route that turns its response serialization off sends the field as it is, so there a documented property is enough. An `itemType` config gets the generated envelope, which has the field.
+	 * @template E - Entity type
+	 * @param {Type<unknown>} controller - Controller class, which the error names.
+	 * @param {TApiControllerPropertiesRoute<E, EApiRouteType.GET_LIST>} routeConfig - GET_LIST route configuration.
+	 * @returns {void}
+	 * @throws {Error} Naming the controller, the route, the response class and the field.
+	 */
+	public static assertTotalExactnessPublished<E>(controller: Type<unknown>, routeConfig: TApiControllerPropertiesRoute<E, EApiRouteType.GET_LIST>): void {
+		const responseDto: TListResponseDto | undefined = routeConfig.dto?.[EApiDtoType.RESPONSE];
+		const queryTarget: TApiControllerGetListQueryRequestTarget<E> | undefined = routeConfig.request?.[EApiControllerRequestTarget.QUERY];
+
+		if (typeof responseDto !== "function" || queryTarget?.pagination?.mode === EApiControllerGetListQueryPaginationMode.CURSOR) {
+			return;
+		}
+
+		const prototype: object = responseDto.prototype as object;
+		const isExposed: boolean = ClassTransformerGetStorage(prototype, PAGE_TOTAL_EXACTNESS_PROPERTY).getExposedProperties(responseDto, TransformationType.PLAIN_TO_CLASS).includes(PAGE_TOTAL_EXACTNESS_PROPERTY);
+		const isDocumentedAsSent: boolean = routeConfig.response?.serialization?.isEnabled === false && Reflect.getMetadata(SWAGGER_METADATA_CONSTANT.MODEL_PROPERTIES, prototype, PAGE_TOTAL_EXACTNESS_PROPERTY) !== undefined;
+
+		if (!isExposed && !isDocumentedAsSent) {
+			throw ErrorException(`Controller "${controller.name}" route "${EApiRouteType.GET_LIST}": the manual GET_LIST response DTO "${responseDto.name}" does not expose "${PAGE_TOTAL_EXACTNESS_PROPERTY}", so a client could not tell a total cut at ${String(LIST_DTO_CONSTANT.MAXIMUM_LIST_TOTAL_COUNT)} rows from an exact one. Add an exposed boolean property "${PAGE_TOTAL_EXACTNESS_PROPERTY}" to the DTO`);
 		}
 	}
 

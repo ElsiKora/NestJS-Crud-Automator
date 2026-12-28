@@ -399,6 +399,7 @@ describe("CRUD routes (E2E)", () => {
 					resourceId: "custom-list-2",
 				},
 			]),
+			isExact: true,
 			page: 1,
 			pageCount: 1,
 			totalItems: 2,
@@ -435,6 +436,7 @@ describe("CRUD routes (E2E)", () => {
 		expect(listResponse.json()).toEqual({
 			count: 2,
 			currentPage: 1,
+			isTotalCountExact: true,
 			items: expect.arrayContaining([
 				{
 					displayName: "CustomItemListOne",

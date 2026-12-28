@@ -3,6 +3,7 @@ import type { EntityManager, FindManyOptions, Repository } from "typeorm";
 import { ApiControllerGeneratedReadScopeStorage } from "@class/api/controller/generated";
 import { ApiControllerGeneratedRelationCacheContract } from "@class/api/controller/generated/relation-cache-contract.class";
 import { ApiFunctionTransactionScope } from "@class/api/function/transaction/scope.class";
+import { ApiFunctionKeyPageLoader } from "@class/api/function/key-page-loader.class";
 import { ApiSubscriberExecutor } from "@class/api/subscriber/executor.class";
 import { ApiFunctionGetList } from "@decorator/api/function/get/list.decorator";
 import { EApiFunctionType, EApiSubscriberOnType } from "@enum/decorator/api";
@@ -24,7 +25,7 @@ class GetListService {
 	public async getList(properties: { skip?: number; take?: number; where?: Partial<GetListEntity> }): Promise<IApiGetListResponseResult<GetListEntity>> {
 		void properties;
 
-		return { count: 0, currentPage: 0, items: [], totalCount: 0, totalPages: 0 };
+		return { count: 0, currentPage: 0, isTotalCountExact: true, items: [], totalCount: 0, totalPages: 0 };
 	}
 }
 
@@ -47,6 +48,7 @@ describe("ApiFunctionGetList", () => {
 		expect(result.totalCount).toBe(5);
 		expect(result.currentPage).toBe(2);
 		expect(result.totalPages).toBe(3);
+		expect(result.isTotalCountExact).toBe(true);
 	});
 
 	it("reapplies generated-route criteria after a before-subscriber replaces GET_LIST options", async () => {
@@ -54,6 +56,7 @@ describe("ApiFunctionGetList", () => {
 		const repository = {
 			findAndCount,
 		} as unknown as Repository<GetListEntity>;
+		const findAndCountUpTo = vi.spyOn(ApiFunctionKeyPageLoader, "findAndCountUpTo").mockResolvedValue({ isTotalCountExact: true, items: [], totalCount: 0 });
 		const service = new GetListService(repository);
 		const request = { take: 10, where: { name: "required" } };
 		const subscriberResult = Object.assign(Object.create({ cache: { id: "shared-generated-list" } }) as FindManyOptions<GetListEntity>, { take: 1, where: { name: "foreign" } });
@@ -63,7 +66,7 @@ describe("ApiFunctionGetList", () => {
 
 		await ApiControllerGeneratedReadScopeStorage.run(EApiFunctionType.GET_LIST, request, request.where, async () => await service.getList(request));
 
-		const protectedWhere = findAndCount.mock.calls[0]?.[0]?.where as Record<string, unknown>;
+		const protectedWhere = (findAndCountUpTo.mock.calls[0]?.[1] as FindManyOptions<GetListEntity> | undefined)?.where as Record<string, unknown>;
 
 		expect(protectedWhere.name).toMatchObject({
 			_type: "and",
@@ -72,14 +75,34 @@ describe("ApiFunctionGetList", () => {
 				{ _type: "equal", _value: "required" },
 			],
 		});
-		expect(findAndCount.mock.calls[0]?.[0]?.cache).toBe(false);
-		expect(Object.hasOwn(findAndCount.mock.calls[0]?.[0] ?? {}, "cache")).toBe(true);
+		expect(findAndCountUpTo.mock.calls[0]?.[1]?.cache).toBe(false);
+		expect(Object.hasOwn(findAndCountUpTo.mock.calls[0]?.[1] ?? {}, "cache")).toBe(true);
 
-		findAndCount.mockClear();
+		expect(findAndCount).not.toHaveBeenCalled();
+
 		await service.getList({ take: 5 });
 
 		expect(findAndCount.mock.calls[0]?.[0]?.cache).toEqual({ id: "shared-generated-list" });
 		expect(findAndCount.mock.calls[0]?.[0]).toMatchObject({ take: 1, where: { name: "foreign" } });
+	});
+
+	it("stops the count of a generated-route read at the ceiling, and counts every row of a direct call made while that read runs", async () => {
+		const findAndCount = vi.fn(async (_options?: FindManyOptions<GetListEntity>) => [[], 12_345] as [Array<GetListEntity>, number]);
+		const findAndCountUpTo = vi.spyOn(ApiFunctionKeyPageLoader, "findAndCountUpTo").mockResolvedValue({ isTotalCountExact: false, items: [], totalCount: 10_000 });
+		const repository = { findAndCount } as unknown as Repository<GetListEntity>;
+		const service = new GetListService(repository);
+		const request = { skip: 0, take: 30, where: { name: "required" } };
+
+		vi.spyOn(ApiSubscriberExecutor, "executeFunctionSubscribers").mockResolvedValue(undefined);
+
+		await ApiControllerGeneratedReadScopeStorage.run(EApiFunctionType.GET_LIST, request, request.where, async () => {
+			expect(await service.getList(request)).toMatchObject({ isTotalCountExact: false, totalCount: 10_000, totalPages: 334 });
+			expect(await service.getList({ take: 30 })).toMatchObject({ isTotalCountExact: true, totalCount: 12_345, totalPages: 412 });
+		});
+
+		expect(findAndCountUpTo).toHaveBeenCalledOnce();
+		expect(findAndCountUpTo.mock.calls[0]?.[2]).toBe(10_000);
+		expect(findAndCount).toHaveBeenCalledOnce();
 	});
 
 	it("dispatches protected GET_LIST setup failures exactly once through BEFORE_ERROR", async () => {

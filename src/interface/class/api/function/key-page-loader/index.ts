@@ -1,3 +1,4 @@
+export { type IApiFunctionKeyPageLoaderCountedPage } from "./counted-page.interface";
 export { type IApiFunctionKeyPageLoaderExactPage } from "./exact-page.interface";
 export { type IApiFunctionKeyPageLoaderKeyPage } from "./key-page.interface";
 export { type IApiFunctionKeyPageLoaderOrder } from "./order.interface";

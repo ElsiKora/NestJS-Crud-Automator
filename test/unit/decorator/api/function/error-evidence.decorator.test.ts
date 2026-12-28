@@ -49,7 +49,7 @@ class ErrorEvidenceService {
 	public async getList(properties: { skip?: number; take?: number; where?: Partial<ErrorEvidenceEntity> }): Promise<IApiGetListResponseResult<ErrorEvidenceEntity>> {
 		void properties;
 
-		return { count: 0, currentPage: 0, items: [], totalCount: 0, totalPages: 0 };
+		return { count: 0, currentPage: 0, isTotalCountExact: true, items: [], totalCount: 0, totalPages: 0 };
 	}
 
 	@ApiFunctionGetMany({ entity: ErrorEvidenceEntity })

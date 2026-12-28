@@ -31,6 +31,10 @@ export class E2eListHiddenManualItemDto {
 }
 
 export class E2eListHiddenManualListDto {
+	@ApiProperty({ type: Boolean })
+	@Expose()
+	public isTotalCountExact!: boolean;
+
 	@ApiProperty({ type: () => [E2eListHiddenManualItemDto] })
 	@Expose()
 	@Type(() => E2eListHiddenManualItemDto)

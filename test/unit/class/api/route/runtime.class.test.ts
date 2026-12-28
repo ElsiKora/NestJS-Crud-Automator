@@ -1072,6 +1072,7 @@ describe("ApiRouteRuntime", () => {
 			return {
 				count: 0,
 				currentPage: 1,
+				isTotalCountExact: true,
 				items: [],
 				totalCount: 0,
 				totalPages: 0,

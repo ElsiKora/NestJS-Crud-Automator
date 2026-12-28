@@ -1,16 +1,20 @@
-const MINIMUM_LIST_LENGTH: number = 1;
+const MINIMUM_LIST_LENGTH: number = 0;
 const MAXIMUM_LIST_LENGTH: number = 100;
-const MINIMUM_LIST_PAGES_COUNT: number = 1;
+// Rows a generated PAGE GET_LIST counts at most.
+const MAXIMUM_LIST_TOTAL_COUNT: number = 10_000;
+const MINIMUM_LIST_PAGES_COUNT: number = 0;
 const MAXIMUM_LIST_PAGES_COUNT: number = 100;
 
 export const LIST_DTO_CONSTANT: {
 	readonly MAXIMUM_LIST_LENGTH: number;
 	readonly MAXIMUM_LIST_PAGES_COUNT: number;
+	readonly MAXIMUM_LIST_TOTAL_COUNT: number;
 	readonly MINIMUM_LIST_LENGTH: number;
 	readonly MINIMUM_LIST_PAGES_COUNT: number;
 } = {
 	MAXIMUM_LIST_LENGTH,
 	MAXIMUM_LIST_PAGES_COUNT,
+	MAXIMUM_LIST_TOTAL_COUNT,
 	MINIMUM_LIST_LENGTH,
 	MINIMUM_LIST_PAGES_COUNT,
 } as const;

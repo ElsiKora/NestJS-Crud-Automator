@@ -110,6 +110,7 @@ class FactoryService extends ApiServiceBase<FactoryEntity> {
 		return {
 			count: 1,
 			currentPage: 1,
+			isTotalCountExact: true,
 			items: [{ id: "id-1", name: "item", count: 1 }],
 			totalCount: 1,
 			totalPages: 1,

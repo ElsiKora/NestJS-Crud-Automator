@@ -47,6 +47,7 @@ export const ApiController =
 		const runStartupCheck: () => void = (): void => {
 			factory.assertTableInheritanceChildren();
 			factory.assertListResponseOrder();
+			factory.assertListResponseTotal();
 			factory.assertListResponseFilters();
 			factory.assertGetListRelationTargets();
 			factory.assertGetListPublishedFilters();

@@ -86,7 +86,42 @@ function createUnresolvableResponseController(): new () => unknown {
 	return E2eListLazyUnresolvableController;
 }
 
+/**
+ * Declares a controller whose manual list response leaves out whether the total is exact.
+ * @returns {new () => unknown} The controller class.
+ */
+function createUnmarkedTotalController(): new () => unknown {
+	class E2eListLazyUnmarkedTotalListDto {
+		@ApiProperty({ type: () => [E2eListLazyResponseItemEntity] })
+		public items!: Array<unknown>;
+	}
+
+	@ApiController<E2eListLazyResponseItemEntity>({
+		entity: E2eListLazyResponseItemEntity,
+		name: "E2eListLazyUnmarkedTotal",
+		path: "list-lazy-response/unmarked-total",
+		routes: { ...LIST_LAZY_RESPONSE_DISABLED_ROUTES, [EApiRouteType.GET_LIST]: { dto: { [EApiDtoType.RESPONSE]: E2eListLazyUnmarkedTotalListDto } } },
+	})
+	class E2eListLazyUnmarkedTotalController {
+		@Inject(E2eListLazyResponseItemService)
+		public readonly service!: E2eListLazyResponseItemService;
+	}
+
+	return E2eListLazyUnmarkedTotalController;
+}
+
 describe("GET_LIST startup errors of a lazy list response (E2E)", () => {
+	it("fails the application start of a manual PAGE response that does not say whether its total is exact", async () => {
+		const start = async (): Promise<unknown> =>
+			await Test.createTestingModule({
+				controllers: [createUnmarkedTotalController()],
+				imports: [TypeOrmModule.forRoot({ database: ":memory:", dropSchema: true, entities: [E2eListLazyResponseItemEntity], synchronize: true, type: "better-sqlite3" }), TypeOrmModule.forFeature([E2eListLazyResponseItemEntity]), ApiAuthorizationModule.forRoot(), ApiSubscriberModule],
+				providers: [E2eListLazyResponseItemService],
+			}).compile();
+
+		await expect(start()).rejects.toThrow('Controller "E2eListLazyUnmarkedTotalController" route "getList": the manual GET_LIST response DTO "E2eListLazyUnmarkedTotalListDto" does not expose "isTotalCountExact"');
+	});
+
 	it("names the route when a typed order field is not published", () => {
 		const controller: new () => unknown = createUnpublishedOrderController();
 

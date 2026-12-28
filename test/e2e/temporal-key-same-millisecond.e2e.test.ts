@@ -287,7 +287,7 @@ describe("lists over a (id, createdAt timestamptz) key with two rows of one id i
 		});
 
 		it("keeps the account join a relation filter needs in the key page and the count, and lists only the filtered row", async () => {
-			const { count, keyPage, result } = await recordList(async (): Promise<TPage> => await getPage(`/${prefix}-reference-entries?limit=10&page=1&account.id[operator]=eq&account.id[value]=A2`), table);
+			const { count, keyPage, result } = await recordList(async (): Promise<TPage> => await getPage(`/${prefix}-reference-entries?limit=1&page=1&account.id[operator]=eq&account.id[value]=A2`), table);
 
 			expect(result).toMatchObject({ items: withAccounts([ITEMS[1] as TItem]), totalCount: 1 });
 			expect(keyPage[0]).toContain(`JOIN "${ACCOUNT_RELATION}"`);
@@ -297,7 +297,7 @@ describe("lists over a (id, createdAt timestamptz) key with two rows of one id i
 		it("keeps the account join an IAM scope over the account needs in the key page and the count", async () => {
 			allowedAccounts = ["A2"];
 
-			const { count, keyPage, result } = await recordList(async (): Promise<TPage> => await getPage(`/${prefix}-scoped-entries?limit=10&page=1`), table);
+			const { count, keyPage, result } = await recordList(async (): Promise<TPage> => await getPage(`/${prefix}-scoped-entries?limit=1&page=1`), table);
 
 			expect(result).toMatchObject({ items: [ITEMS[1]], totalCount: 1 });
 			expect(keyPage[0]).toContain(`JOIN "${ACCOUNT_RELATION}"`);

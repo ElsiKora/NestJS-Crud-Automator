@@ -79,7 +79,7 @@ describe("ApiControllerTransformData", () => {
 	});
 
 	it("applies transformers to get list response data", () => {
-		const response = { items: [], totalCount: 0, count: 0, currentPage: 1, totalPages: 1 };
+		const response = { count: 0, currentPage: 1, isTotalCountExact: true, items: [], totalCount: 0, totalPages: 1 };
 		const transformers = {
 			[EApiControllerResponseTarget.RESPONSE]: {
 				transformers: [{ key: "totalCount", type: EApiControllerRequestTransformerType.STATIC, value: "5" }],
