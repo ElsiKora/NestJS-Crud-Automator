@@ -109,6 +109,13 @@ describe("FormatErrorEvidenceForLog", () => {
 		expect(FormatErrorEvidenceForLog(new InternalServerErrorException(SECRET_SENTINEL, { cause: new TypeError(SECRET_SENTINEL) }))).toBe("errorType=InternalServerErrorException causeType=TypeError");
 	});
 
+	it("never prints the name of a cause that is not an error, which may be data", () => {
+		const named: () => void = function SecretName(): void {};
+
+		expect(FormatErrorEvidenceForLog(new Error(SECRET_SENTINEL, { cause: { id: 1, name: "AliceSmith" } }))).toBe("errorType=Error causeType=Object");
+		expect(FormatErrorEvidenceForLog(new Error(SECRET_SENTINEL, { cause: named }))).toBe("errorType=Error causeType=Function");
+	});
+
 	it("names no cause type for a cause that is not an object, a cause behind an accessor or a cycle", () => {
 		const accessor: Error = new Error(SECRET_SENTINEL);
 		const cyclic: Error = new Error(SECRET_SENTINEL);

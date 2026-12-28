@@ -281,7 +281,7 @@ export class ErrorReportingFilter implements ExceptionFilter<HttpException> {
 
 Use these instead:
 
-- `FormatErrorEvidenceForLog(exception.cause)` for logs and reports. It emits only a bounded error type, a validated SQLSTATE and, when the error has a `cause` of its own, the type of the innermost one, such as `errorType=QueryFailedError sqlState=23505`, or `errorType=InternalServerErrorException sqlState=23505 causeType=QueryFailedError` for the exception itself.
+- `FormatErrorEvidenceForLog(exception.cause)` for logs and reports. It emits only a bounded error type, a validated SQLSTATE and, when the error has a `cause` of its own, the type of the innermost one, such as `errorType=QueryFailedError sqlState=23505`, or `errorType=InternalServerErrorException sqlState=23505 causeType=QueryFailedError` for a failed read of a built-in function.
 - `exception.getResponse()` for the answer. After the interceptor or `CorrelationIDNormalizeException` it is always an object with `correlationID`, `statusCode`, and `timestamp`, and with `error` and `message` unless the thrown object response left them out. A raw exception that skipped normalization can still have a string response, so wrap it as in the example above.
 - To report anything else, pick the individual field by hand after checking that it is safe, never the whole object.
 

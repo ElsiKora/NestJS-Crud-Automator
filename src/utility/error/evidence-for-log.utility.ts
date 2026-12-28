@@ -15,7 +15,7 @@ export function FormatErrorEvidenceForLog(error: unknown): string {
 	const sqlState: string | undefined = findSqlState(error);
 	const cause: object | undefined = findInnermostCause(error);
 
-	return [`errorType=${errorType}`, ...(sqlState ? [`sqlState=${sqlState}`] : []), ...(cause ? [`causeType=${getErrorType(cause)}`] : [])].join(" ");
+	return [`errorType=${errorType}`, ...(sqlState ? [`sqlState=${sqlState}`] : []), ...(cause ? [`causeType=${getErrorType(cause, isErrorInstance(cause))}`] : [])].join(" ");
 }
 
 /**
@@ -82,14 +82,15 @@ function findSqlState(error: unknown): string | undefined {
 /**
  * Resolves a bounded ASCII type token without invoking an error accessor.
  * @param {unknown} error - Error-like value.
+ * @param {boolean} [isNameTrusted] - Whether an own `name` names the type. A cause may be a plain object whose `name` is data, so only that of a real error counts there.
  * @returns {string} Safe error type token.
  */
-function getErrorType(error: unknown): string {
+function getErrorType(error: unknown, isNameTrusted: boolean = true): string {
 	if (!isObject(error)) {
 		return "UnknownError";
 	}
 
-	const ownName: unknown = getOwnDataProperty(error, "name");
+	const ownName: unknown = isNameTrusted ? getOwnDataProperty(error, "name") : undefined;
 
 	if (isErrorTypeToken(ownName)) {
 		return ownName;
@@ -133,6 +134,19 @@ function getOwnDataProperty(value: object, property: PropertyKey): unknown {
 		return descriptor && "value" in descriptor ? descriptor.value : undefined;
 	} catch {
 		return undefined;
+	}
+}
+
+/**
+ * Tests whether a value is an error object, without letting a hostile proxy throw.
+ * @param {object} value - Candidate value.
+ * @returns {boolean} Whether the value inherits from Error.
+ */
+function isErrorInstance(value: object): boolean {
+	try {
+		return value instanceof Error;
+	} catch {
+		return false;
 	}
 }
 
