@@ -136,7 +136,7 @@ describe("ApiFunctionJoinColumnBound", () => {
 	});
 
 	it("binds a value list only once: a branch that does not name the relation gets no copy of it", () => {
-		const listed: Record<string, unknown> = { transactionId: In(["a", "b"]) };
+		const listed: Record<string, unknown> = { transactionId: And(In(["a", "b"]), Equal("a")) };
 		const ranged: Record<string, unknown> = { transactionCreatedAt: DAY_START, transactionId: In(["a", "b"]) };
 
 		expect((ApiFunctionJoinColumnBound.propagate(requiredMetadata, [{ transaction: { state: "posted" }, transactionId: "a" }, listed]) as Array<unknown>)[1]).toBe(listed);

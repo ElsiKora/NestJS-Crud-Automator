@@ -173,6 +173,15 @@ export class ApiFunctionJoinColumnBound {
 	}
 
 	/**
+	 * Tells whether a bound holds a value list (`In`), alone or in an `And`.
+	 * @param {unknown} condition - Bound of a column.
+	 * @returns {boolean} Whether it holds one.
+	 */
+	private static hasList(condition: unknown): boolean {
+		return InstanceChecker.isFindOperator(condition) && (condition.type === "in" || (condition.type === "and" && Array.isArray(condition.value) && (condition.value as Array<unknown>).some((child: unknown): boolean => this.hasList(child))));
+	}
+
+	/**
 	 * Tells whether a condition compares its column only with constants, so it holds for any column with the same value.
 	 * @param {unknown} condition - Condition of a column.
 	 * @returns {boolean} Whether it is a plain value, an equality, an order comparison, a range, an IN, a library bound or an AND of them.
@@ -267,7 +276,7 @@ export class ApiFunctionJoinColumnBound {
 		for (const key in branch) {
 			const condition: unknown = branch[key];
 
-			if (!this.isBound(condition) || (!isListIncluded && InstanceChecker.isFindOperator(condition) && condition.type === "in")) {
+			if (!this.isBound(condition) || (!isListIncluded && this.hasList(condition))) {
 				continue;
 			}
 
