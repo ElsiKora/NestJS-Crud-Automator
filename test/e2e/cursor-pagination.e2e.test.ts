@@ -251,6 +251,20 @@ describe("generated CURSOR pagination (E2E)", () => {
 		expect(CursorPaginationSubscriber.getManyBeforeCount).toBe(1);
 	});
 
+	it("runs the GET_MANY AFTER subscriber for the page and not for the row that looks back", async () => {
+		const first = (await fastify.inject({ method: "GET", url: "/cursor-items?limit=2" })).json() as { nextCursor: string };
+
+		// The window reads one row more than the page.
+		expect(CursorPaginationSubscriber.afterItemCounts).toEqual([3]);
+		CursorPaginationSubscriber.afterItemCounts = [];
+
+		const secondResponse = await fastify.inject({ method: "GET", url: `/cursor-items?limit=2&after=${first.nextCursor}` });
+
+		expect(secondResponse.statusCode).toBe(HttpStatus.OK);
+		expect((secondResponse.json() as { previousCursor: null | string }).previousCursor).toEqual(expect.any(String));
+		expect(CursorPaginationSubscriber.afterItemCounts).toHaveLength(1);
+	});
+
 	it("rejects page, two directions, and non-canonical tokens", async () => {
 		const firstResponse = await fastify.inject({ method: "GET", url: "/cursor-items?limit=2" });
 		const first = firstResponse.json() as { nextCursor: string };

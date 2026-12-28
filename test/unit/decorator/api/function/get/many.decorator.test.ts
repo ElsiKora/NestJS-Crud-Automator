@@ -169,6 +169,32 @@ describe("ApiFunctionGetMany", () => {
 		expect(items.map((item: GetManyEntity) => item.id)).toEqual(["id-1"]);
 	});
 
+	it("runs no AFTER subscriber for the opposite probe of a cursor page, and AFTER_ERROR when the probe fails", async () => {
+		const find = vi.fn(async (_properties?: FindManyOptions<GetManyEntity>) => [{ id: "id-1" }] as Array<GetManyEntity>);
+		const service = new GetManyService(createGeneratedRepository(find));
+		const request = { order: { id: "ASC" as const }, take: 1, where: { id: "scope" } };
+		const before = vi.spyOn(ApiSubscriberExecutor, "executeFunctionBeforeSubscribers").mockResolvedValue(undefined);
+		const after = vi.spyOn(ApiSubscriberExecutor, "executeFunctionSubscribers").mockResolvedValue(undefined);
+		const afterError = vi.spyOn(ApiSubscriberExecutor, "executeFunctionErrorSubscribers").mockResolvedValue(undefined);
+		const read = async (): Promise<Array<GetManyEntity>> => await ApiControllerGeneratedReadScopeStorage.run(EApiFunctionType.GET_MANY, request, request.where, async () => await service.getMany(request));
+
+		await ApiControllerGeneratedGetManyContract.run(request, async () => {
+			expect(await ApiControllerGeneratedGetManyContract.runWindow(undefined, read)).toHaveLength(1);
+			expect(after).toHaveBeenCalledTimes(1);
+			expect(await ApiControllerGeneratedGetManyContract.runProbe(undefined, read)).toHaveLength(1);
+			expect(after).toHaveBeenCalledTimes(1);
+			expect(before).toHaveBeenCalledTimes(1);
+
+			// A direct call made meanwhile keeps its own subscribers.
+			await ApiControllerGeneratedGetManyContract.runProbe(undefined, async () => await service.getMany(request));
+			expect(after).toHaveBeenCalledTimes(2);
+
+			find.mockRejectedValueOnce(new Error("probe failed"));
+			await expect(ApiControllerGeneratedGetManyContract.runProbe(undefined, read)).rejects.toMatchObject({ status: 500 });
+			expect(afterError).toHaveBeenCalledTimes(1);
+		});
+	});
+
 	it("reads a direct getMany inside a cursor window without the exact selection", async () => {
 		const find = vi.fn(async (_properties?: FindManyOptions<GetManyEntity>) => [] as Array<GetManyEntity>);
 		const service = new GetManyService(createGeneratedRepository(find));

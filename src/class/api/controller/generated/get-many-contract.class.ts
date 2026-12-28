@@ -47,6 +47,14 @@ export class ApiControllerGeneratedGetManyContract {
 		return this.STORAGE.getStore() !== undefined;
 	}
 
+	/**
+	 * Tells whether the active cursor statement is the opposite-direction probe, whose row no subscriber may see: it only tells whether a row exists.
+	 * @returns {boolean} Whether the statement is a probe.
+	 */
+	public static isProbe(): boolean {
+		return this.STORAGE.getStore()?.isProbe === true;
+	}
+
 	public static protect<E extends IApiBaseEntity>(properties: TApiFunctionGetManyProperties<E>, snapshot: TApiFunctionGetManyProperties<E>): TApiFunctionGetManyProperties<E> {
 		const session: IApiControllerGeneratedGetManySession | undefined = this.STORAGE.getStore();
 		const protectedProperties: TApiFunctionGetManyProperties<E> = Object.create(Object.getPrototypeOf(properties) as null | object) as TApiFunctionGetManyProperties<E>;
@@ -138,6 +146,22 @@ export class ApiControllerGeneratedGetManyContract {
 			},
 			callback,
 		);
+	}
+
+	/**
+	 * Runs the opposite-direction probe of a cursor window with its keyset predicate; the GET_MANY AFTER subscribers do not run for its row.
+	 * @template E - Entity type.
+	 * @template R - Callback result type.
+	 * @param {TApiFunctionGetManyProperties<E>["where"]} windowWhere - Keyset predicate of the probe.
+	 * @param {() => Promise<R>} callback - Runs the probe statement.
+	 * @returns {Promise<R>} Callback result.
+	 */
+	public static runProbe<E extends IApiBaseEntity, R>(windowWhere: TApiFunctionGetManyProperties<E>["where"], callback: () => Promise<R>): Promise<R> {
+		return this.runWindow<E, R>(windowWhere, (): Promise<R> => {
+			const session: IApiControllerGeneratedGetManySession | undefined = this.STORAGE.getStore();
+
+			return session ? this.STORAGE.run({ ...session, isProbe: true }, callback) : callback();
+		});
 	}
 
 	/**

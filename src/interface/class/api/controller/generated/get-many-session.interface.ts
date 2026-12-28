@@ -5,6 +5,8 @@ import type { TApiFunctionGetManyProperties } from "@type/decorator/api/function
 export interface IApiControllerGeneratedGetManySession {
 	baseProperties: TApiFunctionGetManyProperties<IApiBaseEntity>;
 	exactOrderCapture?: ApiControllerGeneratedExactOrderCapture;
+	/** Whether the statement only asks if a row exists on the other side of the window, so its row never leaves the library. */
+	isProbe?: boolean;
 	state: {
 		candidateProperties?: TApiFunctionGetManyProperties<IApiBaseEntity>;
 		isCandidateWhereScoped?: boolean;

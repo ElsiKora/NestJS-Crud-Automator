@@ -10,13 +10,22 @@ import { CursorPaginationEntity } from "./entity";
 @Injectable()
 @ApiFunctionSubscriber({ entity: CursorPaginationEntity })
 export class CursorPaginationSubscriber extends ApiFunctionSubscriberBase<CursorPaginationEntity> {
+	public static afterItemCounts: Array<number> = [];
+
 	public static getManyBeforeCount: number = 0;
 
 	public static shouldUseNondeterministicWhere: boolean = false;
 
 	public static reset(): void {
+		CursorPaginationSubscriber.afterItemCounts = [];
 		CursorPaginationSubscriber.getManyBeforeCount = 0;
 		CursorPaginationSubscriber.shouldUseNondeterministicWhere = false;
+	}
+
+	public onAfterGetMany(context: { result: Array<CursorPaginationEntity> }): undefined {
+		CursorPaginationSubscriber.afterItemCounts.push(context.result.length);
+
+		return undefined;
 	}
 
 	public onBeforeGetMany(context: { result: FindManyOptions<CursorPaginationEntity> }): FindManyOptions<CursorPaginationEntity> | undefined {

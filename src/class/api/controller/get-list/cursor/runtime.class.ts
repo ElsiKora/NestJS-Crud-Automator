@@ -424,7 +424,7 @@ export class ApiControllerGetListCursorRuntime {
 		const probeWhere: TApiAuthorizationScopeWhere<E> = AuthorizationScopeMergeWhere(ApiControllerGeneratedSecuritySnapshot.detach(baseWhere), probeWindowWhere);
 		const probeOrder: ReadonlyArray<IApiControllerGetListQueryPlanOrderEntry> = probeDirection === "before" ? this.reverseOrder(options.order) : options.order;
 
-		const probeItems: Array<E> = await ApiControllerGeneratedGetManyContract.runWindow(probeWindowWhere, (): Promise<Array<E>> =>
+		const probeItems: Array<E> = await ApiControllerGeneratedGetManyContract.runProbe(probeWindowWhere, (): Promise<Array<E>> =>
 			options.run({
 				order: this.toTypeOrmOrder<E>(probeOrder),
 				take: 1,

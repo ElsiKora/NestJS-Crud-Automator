@@ -171,6 +171,11 @@ async function executor<E extends IApiBaseEntity>(options: IApiFunctionGetManyEx
 			items = await ApiFunctionKeyPageLoader.findMany(readRepository, properties);
 		}
 
+		// The probe of a generated cursor page only tells whether a row exists, so what an AFTER subscriber reads for it would be thrown away.
+		if (generatedProperties && ApiControllerGeneratedGetManyContract.isProbe()) {
+			return items;
+		}
+
 		const executionContext: IApiSubscriberFunctionExecutionContext<E, Array<E>> = {
 			DATA: { eventManager, principal: ApiFunctionPrincipalStorage.get(), properties, repository },
 			ENTITY: new entity(),
