@@ -1,3 +1,35 @@
+# [6.0.0](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v5.5.2...v6.0.0) (2026-12-29)
+
+- feat(api)!: cap the total count of generated page lists at 10,000 rows ([6fe30d3](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/6fe30d3e7656f08a243cc88780778717616c773c))
+
+### Bug Fixes
+
+- **api:** always answer whether a page total is exact ([06a403d](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/06a403d61a683dc914d132fa5ccd7b70794d8766))
+- **api:** read frozen find options and operators ([fc0d574](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/fc0d5740de4ed03ddb23c7d34eff50692428f779))
+- **api:** transform a condition operand once per statement ([0beec26](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/0beec261c5679dca430d341a4d6d7b993fc412a1))
+- **error:** print the name of a cause only when it is an error ([00ea493](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/00ea493df4ef31dd8b251807b6d1dde7cfccfcef))
+- **get:** keep the find one method a repository defines itself ([f585f45](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/f585f454bc91c3dbaea1f710726bdb8856f74fe6))
+- **list:** complete a page order after the before subscribers ([c652139](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/c6521397924dbfb5a65a992ff3e6585fda042cad))
+- **list:** end every page order with the primary key ([061e83e](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/061e83e67bd596e84cbbda5a74d2b00e1bb3ce72))
+- **relations:** leave a value list inside a conjunction out of the copy ([b900e12](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/b900e12d659fcfd5a86527b9a27783f86f8e6281))
+- **relations:** leave the value list of a policy out of the copy too ([8adc619](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/8adc61929ad2130dee417affa56adf8959f506e2))
+- **relations:** make no join for an empty relation condition ([a58f11c](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/a58f11cb3cfa69e2c3fcded69ff37e46c043ed61))
+- **swagger:** describe the items of an array under items ([5380814](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/5380814e43e8d4f8894c6b7daa5bcbc5f6cd2b01))
+
+### Features
+
+- **error:** name the innermost cause type in log evidence ([35e524b](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/35e524b9a25dc9353ba110251f4519dcdaf2bfb1))
+
+### Performance Improvements
+
+- **cursor:** skip after subscribers for the row that looks back ([74faa19](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/74faa19427e7fa3d959fdc730d212fdd5565cc23))
+- **get:** read a joined row by its whole key in one statement ([7bacf20](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/7bacf202efa481dddd26f2226160a19000a17adb))
+- **relations:** bound an inner-joined relation in every where branch ([c01f37e](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/c01f37e46376d6bb5bacf64ac86d070ef5faa2ca))
+
+### BREAKING CHANGES
+
+- a generated PAGE GET_LIST response carries a new required field isTotalCountExact. Above 10,000 matching rows it is false, totalCount is 10000 and totalPages is ceil(10000 / limit). A manual PAGE response DTO class that does not expose isTotalCountExact fails at startup, and code that builds an IApiGetListResponseResult must set the field.
+
 ## [5.5.2](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v5.5.1...v5.5.2) (2026-12-27)
 
 ### Bug Fixes
