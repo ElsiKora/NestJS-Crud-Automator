@@ -1,3 +1,9 @@
+## [6.0.1](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v6.0.0...v6.0.1) (2026-12-29)
+
+### Performance Improvements
+
+- **api:** look the value rules of a dto class up once ([8e5582c](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/8e5582c2ba354c6614f251c746baa93f3d842b95))
+
 # [6.0.0](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v5.5.2...v6.0.0) (2026-12-29)
 
 - feat(api)!: cap the total count of generated page lists at 10,000 rows ([6fe30d3](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/6fe30d3e7656f08a243cc88780778717616c773c))
