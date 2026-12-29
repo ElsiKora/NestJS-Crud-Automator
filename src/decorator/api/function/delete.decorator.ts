@@ -75,7 +75,9 @@ export function ApiFunctionDelete<E extends IApiBaseEntity>(properties: IApiFunc
 						executionContext.result = result;
 					}
 
-					if (!repository) {
+					const isRepositoryMissing: boolean = !repository;
+
+					if (isRepositoryMissing) {
 						const errorExecutionContext: IApiSubscriberFunctionErrorExecutionContext<E, IApiSubscriberFunctionExecutionContextData<E>> = {
 							DATA: { criteria, eventManager, principal: ApiFunctionPrincipalStorage.get(), repository },
 							ENTITY: entityInstance,

@@ -81,7 +81,9 @@ export class ApiAuthorizationIamDateValue {
 			return undefined;
 		}
 
-		if (IsCalendarDate(value)) {
+		const isCalendar: boolean = IsCalendarDate(value);
+
+		if (isCalendar) {
 			return { epoch: Date.parse(`${value}T00:00:00.000Z`), isCalendar: true, text: value };
 		}
 

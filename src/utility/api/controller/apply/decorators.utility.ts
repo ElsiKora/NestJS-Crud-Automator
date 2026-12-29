@@ -144,7 +144,7 @@ export function ApiControllerApplyDecoratorsWithIdentityPlan<E extends IApiBaseE
 		}
 
 		default: {
-			throw ErrorException(`Method ${method as string} not implemented`);
+			throw ErrorException(`Method ${String(method)} not implemented`);
 		}
 	}
 

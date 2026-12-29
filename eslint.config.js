@@ -26,4 +26,11 @@ export default [
 		withUnicorn: true,
 		withYaml: true,
 	})),
+	{
+		files: ["**/*.ts"],
+		rules: {
+			// The code style of this project writes every type (the `typedef` rule), which this rule of typescript-eslint 8.79 forbids.
+			"@elsikora/typescript/no-unnecessary-type-annotations": "off",
+		},
+	},
 ];

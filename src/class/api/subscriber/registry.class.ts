@@ -150,7 +150,8 @@ class ApiSubscriberRegistry {
 		const isControllerMatching: boolean =
 			!properties.controllers?.length ||
 			properties.controllers.some((controllerReference: NonNullable<IApiRouteSubscriberProperties<IApiBaseEntity>["controllers"]>[number]) => {
-				const resolvedController: new (...arguments_: Array<unknown>) => unknown = typeof controllerReference === "function" && "prototype" in controllerReference ? (controllerReference as new (...arguments_: Array<unknown>) => unknown) : (controllerReference as () => new (...arguments_: Array<unknown>) => unknown)();
+				const isController: boolean = typeof controllerReference === "function" && "prototype" in controllerReference;
+				const resolvedController: new (...arguments_: Array<unknown>) => unknown = isController ? (controllerReference as new (...arguments_: Array<unknown>) => unknown) : (controllerReference as () => new (...arguments_: Array<unknown>) => unknown)();
 
 				return resolvedController === controller;
 			});

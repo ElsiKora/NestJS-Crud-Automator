@@ -106,18 +106,19 @@ export function DtoGenerateGetListQueryProperties<E>(
 		if (!relationEntityMetadata) continue;
 
 		for (const relationProperty of relationEntityMetadata.columns) {
+			const relationPropertyName: string = String(relationProperty.name);
 			const relationPropertyMetadata: TApiPropertyDescribeProperties | undefined = relationProperty.metadata?.[PROPERTY_DESCRIBE_DECORATOR_API_CONSTANT.METADATA_KEY] as TApiPropertyDescribeProperties | undefined;
 
 			if (!relationPropertyMetadata || relationPropertyMetadata.type === EApiPropertyDescribeType.RELATION || relationPropertyMetadata.type === EApiPropertyDescribeType.OBJECT) continue;
 
-			if (!DtoIsPropertyShouldBeMarked(EApiRouteType.GET_LIST, EApiDtoType.QUERY, relationProperty.name, relationPropertyMetadata, false, currentGuard)) continue;
+			if (!DtoIsPropertyShouldBeMarked(EApiRouteType.GET_LIST, EApiDtoType.QUERY, relationPropertyName, relationPropertyMetadata, false, currentGuard)) continue;
 
-			if (ApiControllerGetListIsHiddenColumn(entityMetadata, `${property.name as string}.${relationProperty.name as string}`, currentGuard)) continue;
+			if (ApiControllerGetListIsHiddenColumn(entityMetadata, `${property.name as string}.${relationPropertyName}`, currentGuard)) continue;
 
 			queryFilterProperties.push({
 				entityMetadata: relationEntityMetadata,
 				metadata: relationPropertyMetadata,
-				name: `${property.name as string}.${relationProperty.name as string}`,
+				name: `${property.name as string}.${relationPropertyName}`,
 			});
 		}
 	}

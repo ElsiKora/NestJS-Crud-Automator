@@ -36,9 +36,9 @@ export function TryResolvePropertyEntity(entity: TApiPropertyEntity): TApiEntity
 		return entity;
 	}
 
-	if (IsEntityFactory(entity)) {
-		const factory: () => TApiEntityReference | undefined = entity;
+	const factory: unknown = entity;
 
+	if (IsEntityFactory(factory)) {
 		return factory();
 	}
 

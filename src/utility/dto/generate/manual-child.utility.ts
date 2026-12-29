@@ -31,7 +31,9 @@ const contextualManualDtoInProgress: Map<Type<unknown>, Map<string, Type<unknown
 export function DtoGenerateContextualManualDto(sourceDto: Type<unknown>, method: EApiRouteType, dtoType: EApiDtoType, parentDtoName: string, propertyPathSegment: string): Type<unknown> {
 	const sourceName: string = sourceDto.name;
 
-	if (sourceDto === Object || IsContextualManualDto(sourceDto)) {
+	const isUsedAsIs: boolean = sourceDto === Object || IsContextualManualDto(sourceDto);
+
+	if (isUsedAsIs) {
 		return sourceDto;
 	}
 

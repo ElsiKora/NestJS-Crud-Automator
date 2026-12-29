@@ -85,7 +85,9 @@ export function ApiFunctionUpdate<E extends IApiBaseEntity>(properties: IApiFunc
 					const entityInstance: E = new entity();
 					const repository: Repository<E> = eventManager ? eventManager.getRepository<E>(entity) : this.repository;
 
-					if (!repository) {
+					const isRepositoryMissing: boolean = !repository;
+
+					if (isRepositoryMissing) {
 						const errorExecutionContext: IApiSubscriberFunctionErrorExecutionContext<E, IApiSubscriberFunctionExecutionContextData<E>> = {
 							DATA: { criteria: errorCriteria, eventManager, principal: ApiFunctionPrincipalStorage.get(), repository },
 							ENTITY: entityInstance,
