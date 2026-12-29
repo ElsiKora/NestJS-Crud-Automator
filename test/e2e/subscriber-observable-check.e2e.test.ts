@@ -82,12 +82,22 @@ abstract class SharedBaseService {
 @ApiServiceObservable()
 @Injectable()
 class MarkedNarrowedService extends SharedBaseService {
-	public override readonly repository: never = { metadata: { target: ObservableCheckEntity } } as never;
+	public override readonly repository: never = { target: ObservableCheckEntity } as never;
 }
 
 @Injectable()
 @ApiService({ entity: ObservableCheckOtherEntity })
 class PlainOtherChildService extends PlainService {}
+
+class PlainHolder {}
+
+const throwOnRead = (): never => {
+	throw new Error("read before it is ready");
+};
+
+// A TypeORM repository answers `metadata` through a getter, which throws until its DataSource is initialized.
+const UNREADY_REPOSITORY: object = Object.defineProperty({ target: ObservableCheckEntity }, "metadata", { enumerable: true, get: throwOnRead });
+const THROWING_PROXY: object = new Proxy({}, { get: throwOnRead, getOwnPropertyDescriptor: throwOnRead, ownKeys: throwOnRead });
 
 @ApiFunctionSubscriber({ entity: ObservableCheckEntity })
 @Injectable()
@@ -154,6 +164,8 @@ describe("Startup check of subscribers that never run (E2E)", () => {
 		["a marked service whose repository narrows the entity", [FunctionSubscriber, MarkedNarrowedService, PlainService], []],
 		["a marked service built per request by a factory", [FunctionSubscriber, { provide: MarkedService, scope: Scope.REQUEST, useFactory: (): MarkedService => new MarkedService() }, PlainService], []],
 		["marked services a factory returns in a record or a list", [FunctionSubscriber, { provide: "SERVICES", useFactory: (): object => ({ marked: new MarkedService() }) }, PlainService], []],
+		["a marked service whose repository has no metadata yet", [FunctionSubscriber, { provide: MarkedService, useFactory: (): MarkedService => Object.assign(new MarkedService(), { repository: UNREADY_REPOSITORY }) }], []],
+		["providers that throw when they are read", [FunctionSubscriber, MarkedService, { provide: "LAZY", useValue: { client: THROWING_PROXY } }, { provide: "HOLDER", useFactory: (): object => Object.assign(new PlainHolder(), { repository: UNREADY_REPOSITORY }) }], []],
 		["a marked service replaced by a mock", [FunctionSubscriber, { provide: MarkedService, useValue: {} }, PlainService], []],
 		["only a service that replaced the entity of its parent", [FunctionSubscriber, PlainOtherChildService], []],
 		["a marked class that runs the subscribers itself", [FunctionSubscriber, MarkedOwnExecutorService, PlainService], []],

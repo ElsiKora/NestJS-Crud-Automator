@@ -122,6 +122,25 @@ export class ApiSubscriberObservableCheck {
 	}
 
 	/**
+	 * Reads the class of a value Nest holds. The value can be anything the application provides, such as a lazy proxy that throws on access, so a failed read means that there is nothing to check.
+	 * @param {unknown} value - Provider instance, or a member of one.
+	 * @returns {object | undefined} The class, or undefined for a plain object, an array or a value that cannot be read.
+	 */
+	private static readClass(value: unknown): object | undefined {
+		if (typeof value !== "object" || value === null) {
+			return undefined;
+		}
+
+		try {
+			const constructor: unknown = Reflect.get(value, "constructor");
+
+			return typeof constructor === "function" && constructor !== Object && constructor !== Array ? constructor : undefined;
+		} catch {
+			return undefined;
+		}
+	}
+
+	/**
 	 * Reads the class of each wrapped instance once. A provider by value or factory is read through its instance, and a request-scoped one through the prototype Nest keeps for it.
 	 * @param {ReadonlyArray<InstanceWrapper>} wrappers - Nest wrappers.
 	 * @returns {ReadonlySet<TMetadataStorageTarget>} The classes.
@@ -130,10 +149,10 @@ export class ApiSubscriberObservableCheck {
 		const classes: Set<TMetadataStorageTarget> = new Set<TMetadataStorageTarget>();
 
 		for (const { instance } of wrappers) {
-			const constructor: unknown = typeof instance === "object" && instance !== null ? Reflect.get(instance as object, "constructor") : undefined;
+			const controller: object | undefined = this.readClass(instance);
 
-			if (typeof constructor === "function" && constructor !== Object) {
-				classes.add(constructor as TMetadataStorageTarget);
+			if (controller) {
+				classes.add(controller as TMetadataStorageTarget);
 			}
 		}
 
@@ -175,24 +194,49 @@ export class ApiSubscriberObservableCheck {
 	}
 
 	/**
-	 * Lists the class instances a provider holds: itself, or the members of an array or a plain object that a factory returns.
+	 * Lists the class instances a provider holds: itself, or the direct members of an array or a plain object that a factory returns.
 	 * @param {unknown} provided - What Nest holds for the provider.
 	 * @returns {ReadonlyArray<object>} The instances.
 	 */
 	private static readInstances(provided: unknown): ReadonlyArray<object> {
-		const isInstance = (value: unknown): value is object => typeof value === "object" && value !== null && typeof Reflect.get(value, "constructor") === "function" && !Array.isArray(value) && Reflect.get(value, "constructor") !== Object;
+		if (typeof provided !== "object" || provided === null) {
+			return [];
+		}
 
-		if (isInstance(provided)) {
+		if (this.readClass(provided)) {
 			return [provided];
 		}
 
-		const isContainer: boolean = Array.isArray(provided) || (typeof provided === "object" && provided !== null && Object.getPrototypeOf(provided) === Object.prototype);
+		const instances: Array<object> = [];
 
-		return isContainer
-			? Object.values(Object.getOwnPropertyDescriptors(provided as object))
-					.map(({ value }: PropertyDescriptor): unknown => value)
-					.filter((value: unknown): value is object => isInstance(value))
-			: [];
+		try {
+			for (const key of Object.keys(provided)) {
+				const member: unknown = Object.getOwnPropertyDescriptor(provided, key)?.value;
+
+				if (this.readClass(member)) {
+					instances.push(member as object);
+				}
+			}
+		} catch {
+			return [];
+		}
+
+		return instances;
+	}
+
+	/**
+	 * Reads the entity class of the repository a service holds as a property of its own. `target` is a plain property of a TypeORM repository, while `metadata` throws before its DataSource is ready.
+	 * @param {object} service - Service instance.
+	 * @returns {unknown} The entity class, or undefined when the service holds no readable repository.
+	 */
+	private static readRepositoryTarget(service: object): unknown {
+		try {
+			const repository: unknown = Object.getOwnPropertyDescriptor(service, "repository")?.value;
+
+			return typeof repository === "object" && repository !== null ? Reflect.get(repository, "target") : undefined;
+		} catch {
+			return undefined;
+		}
 	}
 
 	/**
@@ -205,29 +249,34 @@ export class ApiSubscriberObservableCheck {
 	private static readServices(wrappers: ReadonlyArray<InstanceWrapper>): ReadonlyArray<IObservableCandidate> {
 		const candidates: Array<IObservableCandidate> = [];
 
-		const add = (service: object, isInstancePresent: boolean, repositoryTarget?: unknown): void => {
+		const add = (service: object, instance?: object): void => {
 			const entities: Set<unknown> = new Set<unknown>(ApiFunctionReadDeclaredEntities(service));
 			const isObservable: boolean = Reflect.hasMetadata(SERVICE_API_DECORATOR_CONSTANT.OBSERVABLE_METADATA_KEY, service);
 
-			if (isObservable && entities.size > 0 && IsEntityConstructor(repositoryTarget)) {
-				entities.add(repositoryTarget);
+			if (isObservable && instance && entities.size > 0) {
+				const repositoryTarget: unknown = this.readRepositoryTarget(instance);
+
+				if (IsEntityConstructor(repositoryTarget)) {
+					entities.add(repositoryTarget);
+				}
 			}
 
-			if (isObservable || (isInstancePresent && entities.size > 0)) {
+			if (isObservable || (instance && entities.size > 0)) {
 				candidates.push({ entities, isObservable, name: String(Reflect.get(service, "name")) });
 			}
 		};
 
 		for (const wrapper of wrappers) {
 			for (const instance of this.readInstances(wrapper.instance)) {
-				const repository: unknown = Object.getOwnPropertyDescriptor(instance, "repository")?.value;
-				const metadata: unknown = typeof repository === "object" && repository !== null ? Reflect.get(repository, "metadata") : undefined;
+				const service: object | undefined = this.readClass(instance);
 
-				add(Reflect.get(instance, "constructor") as object, true, typeof metadata === "object" && metadata !== null ? Reflect.get(metadata, "target") : undefined);
+				if (service) {
+					add(service, instance);
+				}
 			}
 
 			if (typeof wrapper.token === "function") {
-				add(wrapper.token, false);
+				add(wrapper.token);
 			}
 		}
 

@@ -62,7 +62,6 @@ import { EnumValues } from "@utility/enum/values.utility";
 import { ErrorException } from "@utility/error/exception.utility";
 import { GenerateRelationEntityInformation } from "@utility/generate-relation-entity-information.utility";
 import { GetClassHierarchy } from "@utility/get/class-hierarchy.utility";
-import { IsBigIntColumnType } from "@utility/is/bigint-column-type.utility";
 import { IsDateFormatValue } from "@utility/is/date-format-value.utility";
 import { IsSignedBigIntText } from "@utility/is/signed-bigint-text.utility";
 import { ResolveMetadataTarget } from "@utility/resolve/metadata-target.utility";
@@ -519,7 +518,7 @@ export class ApiControllerGetListQueryPlanCompiler {
 
 		if (operand === EFilterOperand.VALUE) {
 			this.requireExactKeys(condition, ["operator", "value"], `GET_LIST filter ${label} for "${field.path}"`);
-			this.validateStaticValue(condition.value, field, controller, label);
+			this.validateStaticValue(condition.value, field, controller, label, operation);
 			const value: unknown = this.copyStaticValue(condition.value, field);
 
 			return Object.freeze({ operation, value });
@@ -532,7 +531,7 @@ export class ApiControllerGetListQueryPlanCompiler {
 		}
 
 		for (const value of condition.values as Array<unknown>) {
-			this.validateStaticValue(value, field, controller, label);
+			this.validateStaticValue(value, field, controller, label, operation);
 		}
 
 		const conditionValues: Array<unknown> = (condition.values as Array<unknown>).map((value: unknown): unknown => this.copyStaticValue(value, field));
@@ -1602,7 +1601,7 @@ export class ApiControllerGetListQueryPlanCompiler {
 		}
 	}
 
-	private static validateStaticValue(value: unknown, field: IApiControllerGetListQueryPlanFilterField, controller: Type<unknown>, label: string): void {
+	private static validateStaticValue(value: unknown, field: IApiControllerGetListQueryPlanFilterField, controller: Type<unknown>, label: string, operation: EFilterOperation): void {
 		let isValid: boolean;
 		const fieldType: EApiPropertyDescribeType = field.type;
 
@@ -1646,8 +1645,8 @@ export class ApiControllerGetListQueryPlanCompiler {
 			}
 
 			case EApiPropertyDescribeType.STRING: {
-				// A configured value follows the rule a client value does, so a mistake fails here instead of on every request.
-				isValid = typeof value === "string" && (!IsBigIntColumnType(field.columnType) || IsSignedBigIntText(value));
+				// Only a number compares by range, so a text here is a 64-bit integer held as text and follows the rule of a client value: a mistake fails now instead of on every request.
+				isValid = typeof value === "string" && (FILTER_OPERATOR_REGISTRY_CONSTANT.OPERATORS[operation].kinds.includes(EApiPropertyDescribeType.STRING) || IsSignedBigIntText(value));
 
 				break;
 			}

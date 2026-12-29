@@ -261,7 +261,7 @@ Do not point a placeholder at a column the entity does not have: from 5.4.0 star
 
 ## Range Filters On Bigint Text
 
-Do not list `gt`, `gte`, `lt`, `lte` or `between` for a `BIGINT_STRING` property unless its TypeORM column is `bigint` or `int8` (from 6.1.0): over `varchar`, `numeric`, `decimal`, an unsigned or array `bigint`, or a `@VirtualColumn` the route fails at bootstrap. A configured `defaultCondition` or `relationConditions` value on a `bigint` column must be canonical decimal text too. List them in `allowedOperations` of a typed filter field; an untyped route and an inherited field keep the string operations. Send the value as canonical decimal text, never as a JavaScript number, which loses digits above 2^53.
+Do not list `gt`, `gte`, `lt`, `lte` or `between` for a `BIGINT_STRING` property unless its TypeORM column is `bigint` or `int8` (from 6.1.0): over `varchar`, `numeric`, `decimal`, an unsigned or array `bigint`, or a `@VirtualColumn` the route fails at bootstrap. A `defaultCondition` or `relationConditions` value of such an operation must be canonical decimal text too, or the route fails at bootstrap. List them in `allowedOperations` of a typed filter field; an untyped route and an inherited field keep the string operations. Send the value as canonical decimal text, never as a JavaScript number, which loses digits above 2^53.
 
 ## IAM Deny Scope
 

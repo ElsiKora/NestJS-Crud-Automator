@@ -292,4 +292,23 @@ describe("GET_LIST range filters on integer text over another column (E2E)", () 
 			expect(related).toThrow("has an invalid typed value");
 		}
 	});
+
+	it("leaves a configured value of a text operation to the column, as before range filters", () => {
+		@Entity("bigint_range_priced")
+		class PricedEntity {
+			@describeInteger("id")
+			@PrimaryColumn({ type: "int" })
+			public id!: number;
+
+			@Column({ transformer: { from: (stored: string): string => (Number(stored) / 100).toFixed(2), to: (price: string): string => String(Math.round(Number(price) * 100)) }, type: "bigint" })
+			@describeBigInt("price")
+			public price!: string;
+		}
+
+		class PricedController {
+			public service!: never;
+		}
+
+		expect(() => ApiController<PricedEntity>({ entity: PricedEntity, name: "BigIntRangePriced", path: "bigint-range/priced", routes: routesOf(typed({ price: { allowedOperations: [EFilterOperation.EQ], defaultCondition: { operator: EFilterOperation.EQ, value: "12.50" }, isEnabled: true, missingBehavior: EApiControllerGetListQueryFilterMissingBehavior.USE_DEFAULT } })) })(PricedController)).not.toThrow();
+	});
 });
