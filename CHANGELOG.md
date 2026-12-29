@@ -1,3 +1,16 @@
+# [6.1.0](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v6.0.2...v6.1.0) (2026-12-29)
+
+### Bug Fixes
+
+- **filter:** check configured bigint values and refuse columns that share the type name ([5af6636](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/5af66360f63af38fb201fd2779c548f068c04274))
+- **subscriber:** never refuse a subscriber that an observable service runs ([537e1db](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/537e1dbe53af4725d9fd1145f7a2586512ab2412))
+- **subscriber:** read providers without breaking the start of an application ([5917b5b](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/5917b5bbb050e3b20737c1d883eaae77d0744a13))
+
+### Features
+
+- **filter:** take range operations on a bigint column held as text ([810822f](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/810822f0914debea40e7faf90f19a1211eba355a))
+- **subscriber:** refuse to start with a subscriber that can never run ([03fb992](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/03fb99229a790c1fafa442c1f2e0af03274fe784))
+
 ## [6.0.2](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v6.0.1...v6.0.2) (2026-12-29)
 
 ### Bug Fixes
