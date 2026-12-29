@@ -6,9 +6,10 @@ import type { TMetadataStorageTarget } from "@type/class";
 
 import { CONTROLLER_API_DECORATOR_CONSTANT } from "@constant/decorator/api/controller.constant";
 import { METHOD_API_DECORATOR_CONSTANT } from "@constant/decorator/api/method.constant";
-import { API_SERVICE_ENTITIES_METADATA_KEY } from "@constant/decorator/api/service-entities.constant";
 import { SERVICE_API_DECORATOR_CONSTANT } from "@constant/decorator/api/service.constant";
+import { ApiFunctionReadDeclaredEntities } from "@utility/api/function/read-declared-entities.utility";
 import { ErrorException } from "@utility/error/exception.utility";
+import { IsEntityConstructor } from "@utility/is/entity/constructor.utility";
 import { ResolveMetadataTarget } from "@utility/resolve/metadata-target.utility";
 import { ResolveSubscriberController } from "@utility/resolve/subscriber-controller.utility";
 
@@ -174,15 +175,62 @@ export class ApiSubscriberObservableCheck {
 	}
 
 	/**
+	 * Lists the class instances a provider holds: itself, or the members of an array or a plain object that a factory returns.
+	 * @param {unknown} provided - What Nest holds for the provider.
+	 * @returns {ReadonlyArray<object>} The instances.
+	 */
+	private static readInstances(provided: unknown): ReadonlyArray<object> {
+		const isInstance = (value: unknown): value is object => typeof value === "object" && value !== null && typeof Reflect.get(value, "constructor") === "function" && !Array.isArray(value) && Reflect.get(value, "constructor") !== Object;
+
+		if (isInstance(provided)) {
+			return [provided];
+		}
+
+		const isContainer: boolean = Array.isArray(provided) || (typeof provided === "object" && provided !== null && Object.getPrototypeOf(provided) === Object.prototype);
+
+		return isContainer
+			? Object.values(Object.getOwnPropertyDescriptors(provided as object))
+					.map(({ value }: PropertyDescriptor): unknown => value)
+					.filter((value: unknown): value is object => isInstance(value))
+			: [];
+	}
+
+	/**
 	 * Reads which entities the functions of each provider handle, as `@ApiService` and the `@ApiFunction*` decorators declare them.
+	 * An observable service also counts for the entity of its repository, which the function subscribers are looked up by at run time and which a subclass can narrow.
+	 * It counts by its class token too, when a test replaces it or a factory builds it per request, so Nest holds no instance of it at startup.
 	 * @param {ReadonlyArray<InstanceWrapper>} wrappers - Providers of the application.
-	 * @returns {ReadonlyArray<IObservableCandidate>} The providers.
+	 * @returns {ReadonlyArray<IObservableCandidate>} The services, without the providers that are neither observable nor declare an entity.
 	 */
 	private static readServices(wrappers: ReadonlyArray<InstanceWrapper>): ReadonlyArray<IObservableCandidate> {
-		return [...this.readClasses(wrappers)].map((service: { name: string }): IObservableCandidate => ({
-			entities: new Set<unknown>(Reflect.getMetadata(API_SERVICE_ENTITIES_METADATA_KEY, service) as ReadonlyArray<unknown> | undefined),
-			isObservable: Reflect.hasMetadata(SERVICE_API_DECORATOR_CONSTANT.OBSERVABLE_METADATA_KEY, service),
-			name: service.name,
-		}));
+		const candidates: Array<IObservableCandidate> = [];
+
+		const add = (service: object, isInstancePresent: boolean, repositoryTarget?: unknown): void => {
+			const entities: Set<unknown> = new Set<unknown>(ApiFunctionReadDeclaredEntities(service));
+			const isObservable: boolean = Reflect.hasMetadata(SERVICE_API_DECORATOR_CONSTANT.OBSERVABLE_METADATA_KEY, service);
+
+			if (isObservable && entities.size > 0 && IsEntityConstructor(repositoryTarget)) {
+				entities.add(repositoryTarget);
+			}
+
+			if (isObservable || (isInstancePresent && entities.size > 0)) {
+				candidates.push({ entities, isObservable, name: String(Reflect.get(service, "name")) });
+			}
+		};
+
+		for (const wrapper of wrappers) {
+			for (const instance of this.readInstances(wrapper.instance)) {
+				const repository: unknown = Object.getOwnPropertyDescriptor(instance, "repository")?.value;
+				const metadata: unknown = typeof repository === "object" && repository !== null ? Reflect.get(repository, "metadata") : undefined;
+
+				add(Reflect.get(instance, "constructor") as object, true, typeof metadata === "object" && metadata !== null ? Reflect.get(metadata, "target") : undefined);
+			}
+
+			if (typeof wrapper.token === "function") {
+				add(wrapper.token, false);
+			}
+		}
+
+		return candidates;
 	}
 }

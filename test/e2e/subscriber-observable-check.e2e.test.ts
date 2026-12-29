@@ -71,6 +71,24 @@ class MarkedChildService extends MarkedService {}
 @Injectable()
 class MarkedOwnExecutorService {}
 
+abstract class SharedBaseService {
+	public readonly repository!: never;
+
+	@ApiFunctionCustom({ action: "observable-check.shared", entity: ObservableCheckOtherEntity })
+	public async shared(): Promise<void> {}
+}
+
+// Its subscribers are looked up by the entity of its repository, not by the one its inherited method names.
+@ApiServiceObservable()
+@Injectable()
+class MarkedNarrowedService extends SharedBaseService {
+	public override readonly repository: never = { metadata: { target: ObservableCheckEntity } } as never;
+}
+
+@Injectable()
+@ApiService({ entity: ObservableCheckOtherEntity })
+class PlainOtherChildService extends PlainService {}
+
 @ApiFunctionSubscriber({ entity: ObservableCheckEntity })
 @Injectable()
 class FunctionSubscriber extends ApiFunctionSubscriberBase<ObservableCheckEntity> {}
@@ -133,6 +151,11 @@ describe("Startup check of subscribers that never run (E2E)", () => {
 		["a service that inherits the entity and the mark", [FunctionSubscriber, MarkedChildService], []],
 		["no controller and no service of the entity, as in a worker", [FunctionSubscriber, EntityRouteSubscriber], [OtherController]],
 		["a service replaced by a plain value, as in a test", [FunctionSubscriber, { provide: PlainService, useValue: {} }], []],
+		["a marked service whose repository narrows the entity", [FunctionSubscriber, MarkedNarrowedService, PlainService], []],
+		["a marked service built per request by a factory", [FunctionSubscriber, { provide: MarkedService, scope: Scope.REQUEST, useFactory: (): MarkedService => new MarkedService() }, PlainService], []],
+		["marked services a factory returns in a record or a list", [FunctionSubscriber, { provide: "SERVICES", useFactory: (): object => ({ marked: new MarkedService() }) }, PlainService], []],
+		["a marked service replaced by a mock", [FunctionSubscriber, { provide: MarkedService, useValue: {} }, PlainService], []],
+		["only a service that replaced the entity of its parent", [FunctionSubscriber, PlainOtherChildService], []],
 		["a marked class that runs the subscribers itself", [FunctionSubscriber, MarkedOwnExecutorService, PlainService], []],
 	])("starts with %s", async (_case: string, providers: Array<Provider>, controllers: Array<Type<unknown>>) => {
 		await expect(start(providers, controllers)).resolves.toBeUndefined();

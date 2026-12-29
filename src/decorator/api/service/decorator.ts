@@ -6,10 +6,10 @@ import type { TApiServiceProperties } from "@type/decorator/api/service";
 import { ApiControllerGeneratedDisabledFunction } from "@class/api/controller/generated/disabled-function.class";
 import { ApiControllerGeneratedFunctionCapability } from "@class/api/controller/generated/function-capability.class";
 import { ApiServiceBase } from "@class/api/service-base.class";
+import { API_SERVICE_ENTITIES_METADATA_CONSTANT } from "@constant/decorator/api/service-entities.constant";
 import { ApiFunction } from "@decorator/api/function";
 import { EApiFunctionTransactionMode, EApiFunctionType } from "@enum/decorator/api";
 import { ApiFunctionAssertUpdatePersistence } from "@utility/api/function/assert-update-persistence.utility";
-import { ApiFunctionDeclareEntity } from "@utility/api/function/declare-entity.utility";
 import { ErrorException } from "@utility/error/exception.utility";
 
 /**
@@ -42,7 +42,7 @@ export function ApiService<E extends IApiBaseEntity>(properties: TApiServiceProp
 			ApiFunctionAssertUpdatePersistence(target, EApiFunctionType.UPDATE, functions?.[EApiFunctionType.UPDATE]?.persistenceMode, functions?.[EApiFunctionType.UPDATE]?.transaction?.mode);
 		}
 
-		ApiFunctionDeclareEntity(target, entity);
+		Reflect.defineMetadata(API_SERVICE_ENTITIES_METADATA_CONSTANT.GENERATED_METADATA_KEY, entity, target);
 
 		const originalConstructor: TFunction = target;
 

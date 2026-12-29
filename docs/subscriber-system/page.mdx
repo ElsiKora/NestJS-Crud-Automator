@@ -113,6 +113,12 @@ From 6.1.0 the application refuses to start when a subscriber can never run, and
 - A function subscriber: at least one service whose functions handle its entity must carry `@ApiServiceObservable()`.
 - An application with no controller or service of the entity starts, so a worker can share a module with the API.
 
+What counts as a service of an entity is what its functions declare: the entity of `@ApiService`, or of an `@ApiFunction` or `@ApiFunctionCustom` method. An observable service also counts for the entity of its repository. Three cases to know:
+
+- A service that calls `ApiSubscriberExecutor` itself for an entity its functions do not declare is not counted for that entity. Give it an `@ApiFunctionCustom({ entity })` method, or mark another service of the entity.
+- An observable class whose functions declare no entity at all may run any subscriber by itself, so the function check passes while such a class is registered.
+- The check sees the providers of this application at startup, not a service that `LazyModuleLoader` loads later or one of a second application in the same process.
+
 A second service or controller of the entity without the decorator is accepted, and the subscriber stays silent for that one. The check runs in `ApiSubscriberModule`, so tests that leave this module out do not run it.
 
 ## Quick Example
