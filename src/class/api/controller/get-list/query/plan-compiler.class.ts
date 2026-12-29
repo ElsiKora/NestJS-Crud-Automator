@@ -62,7 +62,9 @@ import { EnumValues } from "@utility/enum/values.utility";
 import { ErrorException } from "@utility/error/exception.utility";
 import { GenerateRelationEntityInformation } from "@utility/generate-relation-entity-information.utility";
 import { GetClassHierarchy } from "@utility/get/class-hierarchy.utility";
+import { IsBigIntColumnType } from "@utility/is/bigint-column-type.utility";
 import { IsDateFormatValue } from "@utility/is/date-format-value.utility";
+import { IsSignedBigIntText } from "@utility/is/signed-bigint-text.utility";
 import { ResolveMetadataTarget } from "@utility/resolve/metadata-target.utility";
 import { TransformationType } from "class-transformer";
 import { getMetadataArgsStorage } from "typeorm";
@@ -393,7 +395,7 @@ export class ApiControllerGetListQueryPlanCompiler {
 					continue;
 				}
 
-				fields[path] = this.createFilterField(path, metadata, this.isColumnNullable(entity, path, metadata), column.type);
+				fields[path] = this.createFilterField(path, metadata, this.isColumnNullable(entity, path, metadata), column);
 
 				continue;
 			}
@@ -422,7 +424,7 @@ export class ApiControllerGetListQueryPlanCompiler {
 
 				const nestedPath: string = `${path}.${nestedName}`;
 
-				fields[nestedPath] = this.createFilterField(nestedPath, nestedMetadata, this.isColumnNullable(relationTarget, nestedName, nestedMetadata), relationColumn.type);
+				fields[nestedPath] = this.createFilterField(nestedPath, nestedMetadata, this.isColumnNullable(relationTarget, nestedName, nestedMetadata), relationColumn);
 			}
 		}
 
@@ -889,7 +891,7 @@ export class ApiControllerGetListQueryPlanCompiler {
 				}
 
 				const compiled: IApiControllerGetListQueryPlanCondition = this.withRouteInError(conditionContext, (): IApiControllerGetListQueryPlanCondition => {
-					const conditionField: IApiControllerGetListQueryPlanFilterField = this.createFilterField(`${path}: ${row.name}.${String(field)}`, metadata, this.isColumnNullable(row.entity, String(field), metadata), column.type);
+					const conditionField: IApiControllerGetListQueryPlanFilterField = this.createFilterField(`${path}: ${row.name}.${String(field)}`, metadata, this.isColumnNullable(row.entity, String(field), metadata), column);
 
 					return this.compileDefaultCondition({ operator, ...operand }, conditionField, this.compileAllowedOperations([operator], conditionField, false), controller, "relationConditions value");
 				});
@@ -947,7 +949,7 @@ export class ApiControllerGetListQueryPlanCompiler {
 			throw ErrorException(`${context}: operation "${absence}" asks about absence, and a relation filter means that a related row exists that matches, so it cannot mean the same`);
 		}
 
-		const base: IApiControllerGetListQueryPlanFilterField = this.createFilterField(path, metadata, this.isColumnNullable(leafEntity, leafProperty, metadata), column.type);
+		const base: IApiControllerGetListQueryPlanFilterField = this.createFilterField(path, metadata, this.isColumnNullable(leafEntity, leafProperty, metadata), column);
 		const entry: IApiControllerGetListQueryPlanFilterField = this.withRouteInError(context, (): IApiControllerGetListQueryPlanFilterField => this.compileFilterEntry(path, field, base, isCursor, controller, true));
 
 		const relationFilter: IApiControllerGetListQueryPlanFilterRelation = Object.freeze({
@@ -1022,7 +1024,7 @@ export class ApiControllerGetListQueryPlanCompiler {
 		return fingerprint;
 	}
 
-	private static createFilterField(path: string, metadata: TApiPropertyDescribeProperties, isNullable: boolean, columnType: unknown): IApiControllerGetListQueryPlanFilterField {
+	private static createFilterField(path: string, metadata: TApiPropertyDescribeProperties, isNullable: boolean, column: Pick<IApiEntityColumn<unknown>, "isSignedBigInt" | "type">): IApiControllerGetListQueryPlanFilterField {
 		const allowedOperations: ReadonlyArray<EFilterOperation> = Object.freeze(
 			Object.values(EFilterOperation).filter((operation: EFilterOperation): boolean => {
 				const descriptor: IApiControllerGetListQueryOperator = FILTER_OPERATOR_REGISTRY_CONSTANT.OPERATORS[operation];
@@ -1034,9 +1036,10 @@ export class ApiControllerGetListQueryPlanCompiler {
 
 		return Object.freeze({
 			allowedOperations,
-			columnType,
+			columnType: column.type,
 			isEnabled: true,
 			isNullable,
+			...(column.isSignedBigInt && { isSignedBigIntColumn: true }),
 			metadata: planMetadata,
 			missingBehavior: EApiControllerGetListQueryFilterMissingBehavior.OMIT,
 			path,
@@ -1643,7 +1646,8 @@ export class ApiControllerGetListQueryPlanCompiler {
 			}
 
 			case EApiPropertyDescribeType.STRING: {
-				isValid = typeof value === "string";
+				// A configured value follows the rule a client value does, so a mistake fails here instead of on every request.
+				isValid = typeof value === "string" && (!IsBigIntColumnType(field.columnType) || IsSignedBigIntText(value));
 
 				break;
 			}

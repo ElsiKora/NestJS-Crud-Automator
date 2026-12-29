@@ -6,6 +6,8 @@ export interface IApiEntityColumn<E> {
 	isPrimary: boolean;
 	/** False for a column TypeORM leaves out of every query unless asked (`select: false`); unset for a relation property. */
 	isSelected?: boolean;
+	/** Whether the table stores one signed 64-bit integer in the column: not an array, an unsigned or a computed (`@VirtualColumn`) one, which only share the type name. */
+	isSignedBigInt?: boolean;
 	metadata?: Record<string, unknown>;
 	name: keyof E;
 	/** Declared precision of a column, when its options name one. */

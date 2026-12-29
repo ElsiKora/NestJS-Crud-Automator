@@ -14,10 +14,10 @@ import { Test } from "@nestjs/testing";
 import { InjectRepository, TypeOrmModule } from "@nestjs/typeorm";
 import { MySqlContainer } from "@testcontainers/mysql";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
-import { Column, Entity, JoinColumn, ManyToOne, OneToMany, PrimaryColumn, Repository } from "typeorm";
+import { Column, Entity, JoinColumn, ManyToOne, OneToMany, PrimaryColumn, Repository, VirtualColumn } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { ApiAuthorizationModule, ApiController, ApiPropertyDescribe, ApiService, ApiServiceBase, ApiSubscriberModule, EApiControllerGetListQueryUnlistedFields, EApiControllerRequestTarget, EApiPropertyDescribeType, EApiPropertyNumberType, EApiPropertyStringType, EApiRouteType, EFilterOperation } from "../../src/index";
+import { ApiAuthorizationModule, ApiController, ApiPropertyDescribe, ApiService, ApiServiceBase, ApiSubscriberModule, EApiControllerGetListQueryFilterMissingBehavior, EApiControllerGetListQueryUnlistedFields, EApiControllerRequestTarget, EApiPropertyDescribeType, EApiPropertyNumberType, EApiPropertyStringType, EApiRouteType, EFilterOperation } from "../../src/index";
 
 const describeInteger = (description: string): PropertyDecorator => ApiPropertyDescribe({ description, exampleValue: 1, format: EApiPropertyNumberType.INTEGER, maximum: 1000, minimum: 0, multipleOf: 1, type: EApiPropertyDescribeType.NUMBER });
 const describeBigInt = (description: string): PropertyDecorator => ApiPropertyDescribe({ description, exampleValue: "1000", format: EApiPropertyStringType.BIGINT_STRING, maxLength: 20, minLength: 1, pattern: "/^(0|-?[1-9][0-9]{0,18})$/", type: EApiPropertyDescribeType.STRING });
@@ -91,6 +91,12 @@ class BigIntRangeUntypedController {
 	public readonly service!: BigIntRangeEntryService;
 }
 
+@ApiController<BigIntRangeEntryEntity>({ entity: BigIntRangeEntryEntity, name: "BigIntRangeInherited", path: "bigint-range/inherited", routes: routesOf({ request: { [EApiControllerRequestTarget.QUERY]: { filter: { fields: { id: { allowedOperations: [EFilterOperation.EQ], isEnabled: true } }, unlistedFields: EApiControllerGetListQueryUnlistedFields.INHERIT } } } }) })
+class BigIntRangeInheritedController {
+	@Inject(BigIntRangeEntryService)
+	public readonly service!: BigIntRangeEntryService;
+}
+
 const MAXIMUM: string = "9223372036854775807";
 const MINIMUM: string = "-9223372036854775808";
 // 2^53 and 2^53 + 1 are one number to JavaScript and to a double.
@@ -152,7 +158,7 @@ describe.each([
 		}
 
 		const moduleReference = await Test.createTestingModule({
-			controllers: [BigIntRangeAccountController, BigIntRangeEntryController, BigIntRangeUntypedController],
+			controllers: [BigIntRangeAccountController, BigIntRangeEntryController, BigIntRangeInheritedController, BigIntRangeUntypedController],
 			imports: [TypeOrmModule.forRoot(connection), TypeOrmModule.forFeature(entities), ApiAuthorizationModule, ApiSubscriberModule],
 			providers: [BigIntRangeAccountService, BigIntRangeEntryService],
 		}).compile();
@@ -192,9 +198,9 @@ describe.each([
 		}
 	});
 
-	it("opens no range filter on a route that does not list one", async () => {
-		expect((await fastify.inject({ method: "GET", url: "/bigint-range/untyped?limit=50&page=1&amount[operator]=gte&amount[value]=1" })).statusCode).toBe(HttpStatus.BAD_REQUEST);
-		expect((await fastify.inject({ method: "GET", url: "/bigint-range/untyped?limit=50&page=1&amount[operator]=eq&amount[value]=9" })).statusCode).toBe(HttpStatus.OK);
+	it.each(["inherited", "untyped"])("opens no range filter on a route that does not list one: %s", async (path: string) => {
+		expect((await fastify.inject({ method: "GET", url: `/bigint-range/${path}?limit=50&page=1&amount[operator]=gte&amount[value]=1` })).statusCode).toBe(HttpStatus.BAD_REQUEST);
+		expect((await fastify.inject({ method: "GET", url: `/bigint-range/${path}?limit=50&page=1&amount[operator]=eq&amount[value]=9` })).statusCode).toBe(HttpStatus.OK);
 	});
 
 	it("publishes the range operations and the text form of their values", () => {
@@ -237,5 +243,53 @@ describe("GET_LIST range filters on integer text over another column (E2E)", () 
 		}
 
 		expect(() => declare(EFilterOperation.EQ)).not.toThrow();
+	});
+
+	it.each<[string, () => PropertyDecorator]>([
+		["a computed column", (): PropertyDecorator => VirtualColumn({ query: (): string => "SELECT 1", type: "bigint" })],
+		["an array column", (): PropertyDecorator => Column({ array: true, type: "bigint" })],
+		["an unsigned column", (): PropertyDecorator => Column({ type: "bigint", unsigned: true })],
+	])("refuses %s, which only shares the type name", (name: string, column: () => PropertyDecorator) => {
+		@Entity(`bigint_range_shape_${name.replaceAll(" ", "_")}`)
+		class ShapeEntity {
+			@describeInteger("id")
+			@PrimaryColumn({ type: "int" })
+			public id!: number;
+
+			@column()
+			@describeBigInt("amount")
+			public amount!: string;
+		}
+
+		class ShapeController {
+			public service!: never;
+		}
+
+		expect(() => ApiController<ShapeEntity>({ entity: ShapeEntity, name: `Shape ${name}`, path: "bigint-range/shape", routes: routesOf(typed({ amount: { allowedOperations: [EFilterOperation.GTE], isEnabled: true } })) })(ShapeController)).toThrow('GET_LIST filter operation "gte" is incompatible with field "amount"');
+	});
+
+	it.each<[string, string, boolean]>([
+		["canonical text", MAXIMUM, true],
+		["text that is no number", "abc", false],
+		["a fraction", "1.5", false],
+		["a value past 64 bits", "9223372036854775808", false],
+	])("checks a configured value when the controller is declared: %s", (_name: string, value: string, isAccepted: boolean) => {
+		const declare = (entity: new () => object, fields: object): (() => void) => {
+			class ConfiguredController {
+				public service!: never;
+			}
+
+			return (): void => void ApiController({ entity, name: `Configured${value}`, path: "bigint-range/configured", routes: routesOf(typed(fields)) } as never)(ConfiguredController);
+		};
+		const direct: () => void = declare(BigIntRangeEntryEntity, { amount: { allowedOperations: [EFilterOperation.LT], defaultCondition: { operator: EFilterOperation.LT, value }, isEnabled: true, missingBehavior: EApiControllerGetListQueryFilterMissingBehavior.USE_DEFAULT } });
+		const related: () => void = declare(BigIntRangeAccountEntity, { "entries.id": { allowedOperations: [EFilterOperation.EQ], isEnabled: true, relationConditions: [{ field: "amount", operator: EFilterOperation.LT, value }] } });
+
+		if (isAccepted) {
+			expect(direct).not.toThrow();
+			expect(related).not.toThrow();
+		} else {
+			expect(direct).toThrow("has an invalid typed value");
+			expect(related).toThrow("has an invalid typed value");
+		}
 	});
 });

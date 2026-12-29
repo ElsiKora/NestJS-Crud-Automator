@@ -8,6 +8,7 @@ import type { TTypeOrmColumnMetadataArguments, TTypeOrmRelationMetadataArguments
 import { MetadataStorage } from "@class/metadata-storage.class";
 import { ErrorException } from "@utility/error/exception.utility";
 import { GetClassHierarchy } from "@utility/get/class-hierarchy.utility";
+import { IsBigIntColumnType } from "@utility/is/bigint-column-type.utility";
 import { ResolveMetadataTarget } from "@utility/resolve/metadata-target.utility";
 import { DefaultNamingStrategy, getMetadataArgsStorage } from "typeorm";
 
@@ -48,12 +49,13 @@ export function GenerateEntityInformation<E>(entity: TApiEntityReference): IApiE
 	const relationList: Array<TTypeOrmRelationMetadataArguments> = getMetadataArgsStorage().filterRelations(entityHierarchy);
 
 	const entityColumns: Array<IApiEntityColumn<E>> = [
-		...columnList.map(({ options, propertyName }: TTypeOrmColumnMetadataArguments) => {
+		...columnList.map(({ mode, options, propertyName }: TTypeOrmColumnMetadataArguments) => {
 			const metadata: Record<string, unknown> | undefined = storage.getMetadata(metadataTarget, propertyName);
 
 			return {
 				isPrimary: Boolean(options.primary),
 				isSelected: options.select !== false,
+				...(IsBigIntColumnType(options.type) && options.array !== true && options.unsigned !== true && mode !== "virtual-property" && { isSignedBigInt: true }),
 				metadata,
 				name: propertyName as keyof E,
 				precision: options.precision,

@@ -11,6 +11,8 @@ export interface IApiControllerGetListQueryPlanFilterField {
 	defaultCondition?: IApiControllerGetListQueryPlanCondition;
 	isEnabled: boolean;
 	isNullable: boolean;
+	/** Whether the column stores one signed 64-bit integer, so its values held as text compare as numbers. */
+	isSignedBigIntColumn?: boolean;
 	/** Most values a membership operator of this field takes; the global limit when left out. */
 	maxValues?: number;
 	metadata: Readonly<TApiPropertyDescribeProperties>;
