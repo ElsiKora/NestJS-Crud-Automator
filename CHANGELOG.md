@@ -1,3 +1,9 @@
+## [6.0.2](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v6.0.1...v6.0.2) (2026-12-29)
+
+### Bug Fixes
+
+- **filter:** match inl and notinl on a list without a filter plan ([7342059](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/73420599fc3de37a2a80ff44f5e604a37fc856b1))
+
 ## [6.0.1](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v6.0.0...v6.0.1) (2026-12-29)
 
 ### Performance Improvements
