@@ -12,6 +12,7 @@ import { ApiFunctionGetMany } from "@decorator/api/function/get/many.decorator";
 import { ApiFunctionUpdate } from "@decorator/api/function/update.decorator";
 import { EApiFunctionTransactionMode, EApiFunctionType } from "@enum/decorator/api";
 import { ApiFunctionAssertUpdatePersistence } from "@utility/api/function/assert-update-persistence.utility";
+import { ApiFunctionDeclareEntity } from "@utility/api/function/declare-entity.utility";
 import { ErrorException } from "@utility/error/exception.utility";
 
 /**
@@ -31,6 +32,8 @@ export function ApiFunction<E extends IApiBaseEntity, R>(properties: TApiFunctio
 	}
 
 	return function (target: unknown, propertyKey: string, descriptor: PropertyDescriptor): PropertyDescriptor {
+		ApiFunctionDeclareEntity(target, entity);
+
 		// The update decorator is built at call time, so a misconfigured PATCH is checked here, when the method is declared.
 		if (type === EApiFunctionType.UPDATE) ApiFunctionAssertUpdatePersistence(target, propertyKey, properties.persistenceMode, properties.transaction?.mode);
 		const originalMethod: unknown = descriptor.value;

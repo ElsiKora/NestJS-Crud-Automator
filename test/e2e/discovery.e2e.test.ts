@@ -72,6 +72,7 @@ describe("Discovery services (E2E)", () => {
 		const functionSpy = vi.spyOn(apiSubscriberRegistry, "registerFunctionSubscriber");
 		const routeSpy = vi.spyOn(apiSubscriberRegistry, "registerRouteSubscriber");
 		const discoveryService = {
+			getControllers: () => [],
 			getProviders: () => [
 				{
 					instance: new FunctionSubscriber(),
@@ -119,6 +120,7 @@ describe("Discovery services (E2E)", () => {
 		const functionSpy = vi.spyOn(apiSubscriberRegistry, "unregisterFunctionSubscriber");
 		const routeSpy = vi.spyOn(apiSubscriberRegistry, "unregisterRouteSubscriber");
 		const discoveryService = {
+			getControllers: () => [],
 			getProviders: () => [
 				{ instance: functionSubscriber, metatype: FunctionSubscriber, name: "FunctionSubscriber" },
 				{ instance: routeSubscriber, metatype: RouteSubscriber, name: "RouteSubscriber" },

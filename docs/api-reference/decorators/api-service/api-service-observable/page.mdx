@@ -12,6 +12,7 @@ Marks a service as observable so function subscribers are executed before/after 
 
 - Adds the `SERVICE_API_DECORATOR_CONSTANT.OBSERVABLE_METADATA_KEY` flag to the service constructor.
 - `ApiFunctionSubscriber` registries inspect this metadata before invoking subscribers, preventing accidental fan-out on services that are not opt-in.
+- From 6.1.0 the application does not start when a function subscriber can never run: when it has services whose functions handle the entity of the subscriber and none of them carries this decorator. One observable service is enough. An application without any service of that entity, such as a worker that loads the same module, starts as before.
 - Works with both `@ApiService`-generated methods and custom methods that manually execute `ApiSubscriberExecutor`.
 
 ## Example

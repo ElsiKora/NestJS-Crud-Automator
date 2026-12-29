@@ -22,6 +22,7 @@ import { EErrorStringAction } from "@enum/utility";
 import { HttpException, InternalServerErrorException, NotFoundException } from "@nestjs/common";
 import { ApiControllerGetListQueryCompleteOrder } from "@utility/api/controller/get-list/query/complete-order.utility";
 import { ApiFunctionExecuteWithTransaction } from "@utility/api/function-transaction.utility";
+import { ApiFunctionDeclareEntity } from "@utility/api/function/declare-entity.utility";
 import { DatabaseTypeOrmAssertEffectiveWhere } from "@utility/database/typeorm/assert/effective-where.utility";
 import { DatabaseTypeOrmIsEntityMetadataNotFound } from "@utility/database/typeorm/is/entity/metadata-not-found.utility";
 import { DatabaseTypeOrmIsEntityNotFound } from "@utility/database/typeorm/is/entity/not-found.utility";
@@ -41,7 +42,9 @@ export function ApiFunctionGetList<E extends IApiBaseEntity>(properties: IApiFun
 	const { entity }: IApiFunctionProperties<E> = properties;
 	const transactionMode: EApiFunctionTransactionMode = properties.transaction?.mode ?? EApiFunctionTransactionMode.SUPPORTS;
 
-	return function (_target: unknown, propertyKey: string, descriptor: PropertyDescriptor): PropertyDescriptor {
+	return function (target: unknown, propertyKey: string, descriptor: PropertyDescriptor): PropertyDescriptor {
+		ApiFunctionDeclareEntity(target, entity);
+
 		descriptor.value = async function (this: { repository: Repository<E> }, getListProperties: TApiFunctionGetListProperties<E>): Promise<IApiGetListResponseResult<E>> {
 			const mandatoryWhere: TApiAuthorizationScopeWhere<E> | undefined = ApiControllerGeneratedReadScopeStorage.claim<E>(EApiFunctionType.GET_LIST, getListProperties);
 

@@ -3,6 +3,7 @@ import type { IApiSubscriberFunction } from "@interface/class/api/subscriber/fun
 import type { IApiSubscriberRoute } from "@interface/class/api/subscriber/route.interface";
 
 import { ApiFunctionSubscriberBase } from "@class/api/subscriber/function-base.class";
+import { ApiSubscriberObservableCheck } from "@class/api/subscriber/observable-check.class";
 import { apiSubscriberRegistry } from "@class/api/subscriber/registry.class";
 import { ApiRouteSubscriberBase } from "@class/api/subscriber/route-base.class";
 import { SUBSCRIBER_API_DECORATOR_CONSTANT } from "@constant/decorator/api/subscriber.constant";
@@ -58,14 +59,25 @@ export class ApiSubscriberDiscoveryService implements OnApplicationShutdown, OnM
 			}
 		}
 
-		this.registerFunctionSubscribers(providers);
-		this.registerRouteSubscribers(providers);
+		const functionSubscribers: Array<InstanceWrapper> = providers.filter((wrapper: InstanceWrapper) => wrapper.instance && wrapper.metatype && wrapper.instance instanceof ApiFunctionSubscriberBase && Reflect.hasMetadata(SUBSCRIBER_API_DECORATOR_CONSTANT.FUNCTION_METADATA_KEY, wrapper.metatype));
+		const routeSubscribers: Array<InstanceWrapper> = providers.filter((wrapper: InstanceWrapper) => wrapper.instance && wrapper.metatype && wrapper.instance instanceof ApiRouteSubscriberBase && Reflect.hasMetadata(SUBSCRIBER_API_DECORATOR_CONSTANT.ROUTE_METADATA_KEY, wrapper.metatype));
+
+		// Before the first registration, so a refused start leaves nothing in the registry, which outlives the application.
+		if (functionSubscribers.length > 0 || routeSubscribers.length > 0) {
+			ApiSubscriberObservableCheck.assert({
+				controllers: this.discoveryService.getControllers(),
+				functionSubscribers: functionSubscribers.map((wrapper: InstanceWrapper): { name: string; properties: IApiFunctionSubscriberProperties<IApiBaseEntity> } => ({ name: String(wrapper.name), properties: Reflect.getMetadata(SUBSCRIBER_API_DECORATOR_CONSTANT.FUNCTION_METADATA_KEY, wrapper.metatype as object) as IApiFunctionSubscriberProperties<IApiBaseEntity> })),
+				providers,
+				routeSubscribers: routeSubscribers.map((wrapper: InstanceWrapper): { name: string; properties: IApiRouteSubscriberProperties<IApiBaseEntity> } => ({ name: String(wrapper.name), properties: Reflect.getMetadata(SUBSCRIBER_API_DECORATOR_CONSTANT.ROUTE_METADATA_KEY, wrapper.metatype as object) as IApiRouteSubscriberProperties<IApiBaseEntity> })),
+			});
+		}
+
+		this.registerFunctionSubscribers(functionSubscribers);
+		this.registerRouteSubscribers(routeSubscribers);
 		subscriberLogger.verbose("Subscriber discovery finished.");
 	}
 
-	private registerFunctionSubscribers(providers: Array<InstanceWrapper>): void {
-		const functionSubscribers: Array<InstanceWrapper> = providers.filter((wrapper: InstanceWrapper) => wrapper.instance && wrapper.metatype && wrapper.instance instanceof ApiFunctionSubscriberBase && Reflect.hasMetadata(SUBSCRIBER_API_DECORATOR_CONSTANT.FUNCTION_METADATA_KEY, wrapper.metatype));
-
+	private registerFunctionSubscribers(functionSubscribers: Array<InstanceWrapper>): void {
 		for (const wrapper of functionSubscribers) {
 			// eslint-disable-next-line @elsikora/typescript/no-non-null-assertion
 			const properties: IApiFunctionSubscriberProperties<IApiBaseEntity> = Reflect.getMetadata(SUBSCRIBER_API_DECORATOR_CONSTANT.FUNCTION_METADATA_KEY, wrapper.metatype!) as IApiFunctionSubscriberProperties<IApiBaseEntity>;
@@ -76,9 +88,7 @@ export class ApiSubscriberDiscoveryService implements OnApplicationShutdown, OnM
 		}
 	}
 
-	private registerRouteSubscribers(providers: Array<InstanceWrapper>): void {
-		const routeSubscribers: Array<InstanceWrapper> = providers.filter((wrapper: InstanceWrapper) => wrapper.instance && wrapper.metatype && wrapper.instance instanceof ApiRouteSubscriberBase && Reflect.hasMetadata(SUBSCRIBER_API_DECORATOR_CONSTANT.ROUTE_METADATA_KEY, wrapper.metatype));
-
+	private registerRouteSubscribers(routeSubscribers: Array<InstanceWrapper>): void {
 		for (const wrapper of routeSubscribers) {
 			// eslint-disable-next-line @elsikora/typescript/no-non-null-assertion
 			const properties: IApiRouteSubscriberProperties<IApiBaseEntity> = Reflect.getMetadata(SUBSCRIBER_API_DECORATOR_CONSTANT.ROUTE_METADATA_KEY, wrapper.metatype!) as IApiRouteSubscriberProperties<IApiBaseEntity>;

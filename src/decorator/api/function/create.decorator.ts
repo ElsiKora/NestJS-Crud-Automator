@@ -22,6 +22,7 @@ import { EErrorStringAction } from "@enum/utility";
 import { ConflictException, HttpException, InternalServerErrorException, NotFoundException } from "@nestjs/common";
 import { ApiFunctionGetTransactionRepository } from "@utility/api/function-transaction-repository.utility";
 import { ApiFunctionExecuteWithTransaction } from "@utility/api/function-transaction.utility";
+import { ApiFunctionDeclareEntity } from "@utility/api/function/declare-entity.utility";
 import { DatabaseTypeOrmIsConcurrencyConflict } from "@utility/database/typeorm/is/concurrency-conflict.utility";
 import { DatabaseTypeOrmIsEntityMetadataNotFound } from "@utility/database/typeorm/is/entity/metadata-not-found.utility";
 import { DatabaseTypeOrmIsEntityNotFound } from "@utility/database/typeorm/is/entity/not-found.utility";
@@ -45,7 +46,9 @@ export function ApiFunctionCreate<E extends IApiBaseEntity>(properties: IApiFunc
 	const { entity }: IApiFunctionProperties<E> = properties;
 	const transactionMode: EApiFunctionTransactionMode = properties.transaction?.mode ?? EApiFunctionTransactionMode.SUPPORTS;
 
-	return function (_target: unknown, propertyKey: string, descriptor: PropertyDescriptor): PropertyDescriptor {
+	return function (target: unknown, propertyKey: string, descriptor: PropertyDescriptor): PropertyDescriptor {
+		ApiFunctionDeclareEntity(target, entity);
+
 		descriptor.value = async function (this: { repository: Repository<E> }, createProperties: TApiFunctionCreateProperties<E>): Promise<IApiBaseEntity> {
 			const reportInsertedKey: ((key: ObjectLiteral | undefined) => void) | undefined = ApiControllerGeneratedInsertedKeyStorage.claim(createProperties, entity.name);
 			ApiControllerGeneratedReadScopeStorage.claim(EApiFunctionType.CREATE, createProperties);

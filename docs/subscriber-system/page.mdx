@@ -104,6 +104,17 @@ export class PostService extends ApiServiceBase<PostEntity> {
 }
 ```
 
+### What Happens Without The Decorators
+
+From 6.1.0 the application refuses to start when a subscriber can never run, and the error names the subscriber and the class that lacks the decorator. Before, such a subscriber was silent: the route answered `200` without what the subscriber adds.
+
+- A route subscriber with `controllers`: every controller it names must carry `@ApiControllerObservable()`.
+- A route subscriber without `controllers`: at least one controller with routes of its entity must carry it. The entity of `@ApiController` and the `resource.entity` of an `@ApiRouteCustom` route both count.
+- A function subscriber: at least one service whose functions handle its entity must carry `@ApiServiceObservable()`.
+- An application with no controller or service of the entity starts, so a worker can share a module with the API.
+
+A second service or controller of the entity without the decorator is accepted, and the subscriber stays silent for that one. The check runs in `ApiSubscriberModule`, so tests that leave this module out do not run it.
+
 ## Quick Example
 
 ### Route Subscriber (Auditing)

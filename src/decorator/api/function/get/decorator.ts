@@ -22,6 +22,7 @@ import { EErrorStringAction } from "@enum/utility";
 import { ConflictException, HttpException, InternalServerErrorException, NotFoundException } from "@nestjs/common";
 import { ApiFunctionGetTransactionRepository } from "@utility/api/function-transaction-repository.utility";
 import { ApiFunctionExecuteWithTransaction } from "@utility/api/function-transaction.utility";
+import { ApiFunctionDeclareEntity } from "@utility/api/function/declare-entity.utility";
 import { DatabaseTypeOrmAssertRequiredWhere } from "@utility/database/typeorm/assert/required-where.utility";
 import { DatabaseTypeOrmIsEntityMetadataNotFound } from "@utility/database/typeorm/is/entity/metadata-not-found.utility";
 import { DatabaseTypeOrmIsEntityNotFound } from "@utility/database/typeorm/is/entity/not-found.utility";
@@ -41,7 +42,9 @@ export function ApiFunctionGet<E extends IApiBaseEntity>(properties: IApiFunctio
 	const { entity }: IApiFunctionProperties<E> = properties;
 	const transactionMode: EApiFunctionTransactionMode = properties.transaction?.mode ?? EApiFunctionTransactionMode.SUPPORTS;
 
-	return function (_target: unknown, propertyKey: string, descriptor: PropertyDescriptor): PropertyDescriptor {
+	return function (target: unknown, propertyKey: string, descriptor: PropertyDescriptor): PropertyDescriptor {
+		ApiFunctionDeclareEntity(target, entity);
+
 		descriptor.value = async function (this: { repository: Repository<E> }, getProperties: TApiFunctionGetProperties<E>): Promise<E> {
 			const mandatoryWhere: TApiAuthorizationScopeWhere<E> | undefined = ApiControllerGeneratedReadScopeStorage.claim<E>(EApiFunctionType.GET, getProperties);
 			const isWriteHydration: boolean = mandatoryWhere ? ApiControllerGeneratedReadScopeStorage.isWriteHydration(EApiFunctionType.GET, getProperties) : false;

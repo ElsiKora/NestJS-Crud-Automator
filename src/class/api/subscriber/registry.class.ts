@@ -9,6 +9,7 @@ import { SubscriberWrapper } from "@class/api/subscriber/wrapper.class";
 import { AssertEntityClass } from "@utility/assert/entity-class.utility";
 import { LoggerUtility } from "@utility/logger.utility";
 import { ResolveMetadataTarget } from "@utility/resolve/metadata-target.utility";
+import { ResolveSubscriberController } from "@utility/resolve/subscriber-controller.utility";
 
 const subscriberRegistryLogger: LoggerUtility = LoggerUtility.getLogger("ApiSubscriberRegistry");
 
@@ -147,14 +148,7 @@ class ApiSubscriberRegistry {
 			return true;
 		}
 
-		const isControllerMatching: boolean =
-			!properties.controllers?.length ||
-			properties.controllers.some((controllerReference: NonNullable<IApiRouteSubscriberProperties<IApiBaseEntity>["controllers"]>[number]) => {
-				const isController: boolean = typeof controllerReference === "function" && "prototype" in controllerReference;
-				const resolvedController: new (...arguments_: Array<unknown>) => unknown = isController ? (controllerReference as new (...arguments_: Array<unknown>) => unknown) : (controllerReference as () => new (...arguments_: Array<unknown>) => unknown)();
-
-				return resolvedController === controller;
-			});
+		const isControllerMatching: boolean = !properties.controllers?.length || properties.controllers.some((reference: NonNullable<IApiRouteSubscriberProperties<IApiBaseEntity>["controllers"]>[number]): boolean => ResolveSubscriberController(reference) === controller);
 		const isRouteMatching: boolean = !properties.routes?.length || (routeType !== undefined && properties.routes.includes(routeType));
 		const isActionMatching: boolean = !properties.actions?.length || (action !== undefined && properties.actions.includes(action));
 

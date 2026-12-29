@@ -29,6 +29,7 @@ import { BadRequestException, HttpException, InternalServerErrorException, NotFo
 import { ApiControllerParametersIsDecimalColumn, ApiControllerParametersIsIntegerColumn } from "@utility/api/controller/parameters/column/numeric-type.utility";
 import { ApiFunctionExecuteWithTransaction } from "@utility/api/function-transaction.utility";
 import { ApiFunctionAssertUpdatePersistence } from "@utility/api/function/assert-update-persistence.utility";
+import { ApiFunctionDeclareEntity } from "@utility/api/function/declare-entity.utility";
 import { AuthorizationScopeMergeWhere } from "@utility/authorization/scope-merge-where.utility";
 import { DatabaseTypeOrmAssertRequiredWhere } from "@utility/database/typeorm/assert/required-where.utility";
 import { DatabaseTypeOrmIsEntityMetadataNotFound } from "@utility/database/typeorm/is/entity/metadata-not-found.utility";
@@ -69,6 +70,8 @@ export function ApiFunctionUpdate<E extends IApiBaseEntity>(properties: IApiFunc
 	let getFunction: ((this: { repository: Repository<E> }, properties: TApiFunctionGetProperties<E>) => Promise<E>) | undefined;
 
 	return function (target: unknown, propertyKey: string, descriptor: PropertyDescriptor): PropertyDescriptor {
+		ApiFunctionDeclareEntity(target, entity);
+
 		// A misconfigured PATCH fails when the service is declared, so the application does not start instead of refusing every update.
 		ApiFunctionAssertUpdatePersistence(target, propertyKey, persistenceMode, transactionMode);
 

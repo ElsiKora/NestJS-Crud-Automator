@@ -9,6 +9,7 @@ import { ApiServiceBase } from "@class/api/service-base.class";
 import { ApiFunction } from "@decorator/api/function";
 import { EApiFunctionTransactionMode, EApiFunctionType } from "@enum/decorator/api";
 import { ApiFunctionAssertUpdatePersistence } from "@utility/api/function/assert-update-persistence.utility";
+import { ApiFunctionDeclareEntity } from "@utility/api/function/declare-entity.utility";
 import { ErrorException } from "@utility/error/exception.utility";
 
 /**
@@ -40,6 +41,8 @@ export function ApiService<E extends IApiBaseEntity>(properties: TApiServiceProp
 		if (!disabledFunctionTypes.has(EApiFunctionType.UPDATE)) {
 			ApiFunctionAssertUpdatePersistence(target, EApiFunctionType.UPDATE, functions?.[EApiFunctionType.UPDATE]?.persistenceMode, functions?.[EApiFunctionType.UPDATE]?.transaction?.mode);
 		}
+
+		ApiFunctionDeclareEntity(target, entity);
 
 		const originalConstructor: TFunction = target;
 

@@ -12,6 +12,7 @@ Marks a controller as observable so its CRUD lifecycle emits events to route sub
 
 - Sets the `CONTROLLER_API_DECORATOR_CONSTANT.OBSERVABLE_METADATA_KEY` metadata flag on the controller class.
 - `ApiRouteSubscriber` instances targeting the same entity receive `before`, `after`, and `error` hooks for each generated route once the flag is present.
+- From 6.1.0 the application does not start when a route subscriber can never run because this decorator is missing: when a controller the subscriber names in `controllers` does not carry it, or when the subscriber names no controller and none of the controllers with routes of its entity carries it. The error names every such subscriber and controller.
 - Has no runtime cost unless subscribers exist. Unmarked controllers skip the observable pipeline entirely.
 
 ## Usage example

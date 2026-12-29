@@ -156,7 +156,7 @@ Use local source as the contract:
 
 ## Subscriber Model
 
-- Import `ApiSubscriberModule`, register subscriber classes as Nest providers, and mark observed controllers/services with `@ApiControllerObservable()` / `@ApiServiceObservable()`.
+- Import `ApiSubscriberModule`, register subscriber classes as Nest providers, and mark observed controllers/services with `@ApiControllerObservable()` / `@ApiServiceObservable()`. From 6.1.0 startup fails when a subscriber can never run: a controller named in `controllers` lacks the mark, or no controller (route subscriber without `controllers`) or service (function subscriber) of the entity in the application has it. No controller or service of the entity at all is allowed.
 - Route subscribers receive route-shaped results such as `{ body, parameters, query, headers, ip, authenticationRequest }` in before hooks.
 - Custom route subscribers receive `{ body?, parameters?, query? }` in `context.result`; read auth/header/IP data from `context.DATA`.
 - `@ApiRouteSubscriber({ routes })` filters by route type: it runs on the generated route and on every `@ApiRouteCustom` route with that `route.type` alike (a custom route without `route.type` runs the `Custom` hooks). A custom route always sets `context.action` to its required `resource.action`, before, after and error; a generated route never does. So `actions` matches custom routes only, and `if (context.action !== undefined) return context.result;` keeps a hook on generated routes only. There is no other selector.
