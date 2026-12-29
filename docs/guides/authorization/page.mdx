@@ -708,6 +708,8 @@ A statement writes exactly one of `Action` and `NotAction`, and exactly one of `
 
 A `resource.*` key of the same statement applies as usual: an Allow keeps the rows no pattern names where its keys hold, and a Deny also keeps the rows where a key fails. A NULL placeholder renders as `""`, so `NotResource: ["gameport:admin:item/item-1"]` in an Allow includes the row whose `id` is NULL, as it does in memory.
 
+On a list, a `NotResource` that names some rows makes the list shorter and does not refuse it (see [A Policy Can Shorten A List Without A Refusal](#a-policy-can-shorten-a-list-without-a-refusal)).
+
 ```typescript filename="authorization/not-resource-document.ts" copy
 const document = {
 	Statement: [
@@ -937,7 +939,7 @@ A wall-clock column stores no zone, so the two instants of a repeated daylight s
 Generated routes evaluate IAM once, before the resource is loaded. A matched Deny statement (its action, resource, and non-resource keys hold) then behaves as follows:
 
 - **No `resource.*` keys** — the whole request is denied with `403`.
-- **`resource.*` keys that all compile** — the Deny becomes a row exclusion: its condition is negated and ANDed with the Allow scope. Lists omit excluded rows, and `GET`, `UPDATE`, `PARTIAL_UPDATE`, and `DELETE` of an excluded row answer `404`, exactly like a row outside an Allow scope. On `UPDATE` and `PARTIAL_UPDATE` the exclusion also applies to the row after the write: a body that moves a row into the excluded state answers `403` and is rolled back (see [Scoped UPDATE](#scoped-update)).
+- **`resource.*` keys that all compile** — the Deny becomes a row exclusion: its condition is negated and ANDed with the Allow scope. Lists omit excluded rows, and `GET`, `UPDATE`, `PARTIAL_UPDATE`, and `DELETE` of an excluded row answer `404`, exactly like a row outside an Allow scope. The list answers `200` and says nothing about it (see [A Policy Can Shorten A List Without A Refusal](#a-policy-can-shorten-a-list-without-a-refusal)). On `UPDATE` and `PARTIAL_UPDATE` the exclusion also applies to the row after the write: a body that moves a row into the excluded state answers `403` and is rolled back (see [Scoped UPDATE](#scoped-update)).
 - **Any `resource.*` key that cannot compile** (a field the controller does not map, or does not mark `isFilterable`, a `queryPath` TypeORM cannot resolve to a column, an unresolved `${...}` variable, a value that resolves to `null` or `""`, a value other than `true` or `false` on a boolean column) — the whole request is denied with `403`.
 - **`CREATE`** — a Deny with `resource.*` keys denies the whole request, because there is no stored row to exclude. Custom routes whose action is `<policyNamespace>:create` follow the same rule. A `NotResource` that names some rows denies the whole request, because the id of the new row is not known yet. A Deny whose `Resource` names rows, such as `gameport:admin:item/item-1`, `gameport:admin:item/abc*` or `gameport:tenant/t-1/item/item-?`, is read as a list reads it (see [Row-scoped Deny on lists](#row-scoped-deny-on-lists)): it becomes a row exclusion, and the generated `CREATE` reads the stored row back through it before it commits, so a row the Deny names answers `403` and is not stored, while any other row is created. A pattern that maps to the row in more than one way, such as `gameport:tenant/t-1/*` over `{tenantId}/item/{id}`, denies every `CREATE` with `403`, as it denies the list. A custom create route must apply `decision.scope.where` to the row it stores, as with any scope (see [Scoped CREATE](#scoped-create)).
 
@@ -1023,6 +1025,52 @@ A glob compares letter case on every database: `LIKE` on PostgreSQL, `LIKE` unde
 Actions are never widened: a Deny on `read` does not hide rows from `list`, and a row-scoped Deny on `list` does not affect `read`. On a row route the resource string names one resource. A pattern that matches the path text exactly, such as a Deny of `gameport:admin:item/secret` on `GET /items/secret`, denies the request with `403`. The pattern is also compiled into the row scope on the stored column, as on a list, so another spelling that the column's collation finds, such as `/items/SECRET`, `/items/secret%20` or `/items/s%C3%A9cret` for the row `secret`, answers `404` and writes nothing. An Allow `Resource` of `gameport:admin:item/secret` scopes the row route to that row in the same way. This holds whether or not a filterable field maps the placeholder, while a list of the same resource still needs an `isFilterable` field, so a Deny of one row with no such field denies the list, while the other rows still answer on their row routes. On a dialect that cannot compare a pattern exactly, such as a PostgreSQL `char(n)` column, the row route fails closed: an Allow grants nothing and a Deny denies it with `403`.
 
 A value that holds `/`, or another character other than a letter or a digit that the `resourcePath` writes between or after its placeholders, names no resource, since it would move where the next placeholder starts: `/tenants/t-1%2Fitem%2Fx/items` is not a list of tenant `t-1`. Such a value, in the path or in a create or update body, makes an Allow grant nothing and a Deny deny the request with `403`. A loaded row, as the simulator or custom code passes it, is matched by its text as its list reads it, separators and all.
+
+### A Policy Can Shorten A List Without A Refusal
+
+A statement that names some rows makes a list shorter; it does not refuse it. The list answers `200`, `items` and `totalCount` agree with each other, and nothing in the response says that rows are missing. Rows that are created later and fall under the condition are missing too. For a principal who holds an Allow on every row, each of these is enough:
+
+- a Deny whose `Resource` names one row or a pattern of rows, such as `gameport:admin:item/item-1`
+- a Deny with a condition on a declared `resource.*` field
+- a Deny with `NotResource`, which keeps only the rows it names
+- a new version of the Allow that uses `NotResource`, or a condition such as `StringNotEquals`
+
+So whoever can write policies or attach them can hide rows from another principal, their own rows included. Only a Deny that leaves no row, or that cannot be compiled, refuses the whole list with `403` (see [Deny semantics](#deny-semantics)). Restrict who may write policies and attachments, and record or announce every such write: the reader of the list cannot notice it.
+
+The decision tells whether the policy put a condition on the rows. `decision.scope?.where` is `undefined` when the policy allows every row, and is set when it does not. The same decision reaches:
+
+- a route subscriber, as `context.DATA.authorizationDecision`
+- an interceptor or a custom handler, through `AuthorizationDecisionResolveFromRequest(request)`
+- an audit sink, and the caller of `ApiAuthorizationSimulator`
+
+A staff screen that must say "you may not see every row" can read it from a header that an interceptor of the route sets:
+
+```typescript filename="authorization/row-condition.interceptor.ts" copy
+import type { CallHandler, ExecutionContext, NestInterceptor } from "@nestjs/common";
+import type { IApiAuthenticationRequest } from "@elsikora/nestjs-crud-automator";
+import type { Observable } from "rxjs";
+
+import { AuthorizationDecisionResolveFromRequest } from "@elsikora/nestjs-crud-automator";
+import { Injectable } from "@nestjs/common";
+
+@Injectable()
+export class RowConditionInterceptor implements NestInterceptor {
+	public intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
+		const request = context.switchToHttp().getRequest<IApiAuthenticationRequest>();
+		const hasRowCondition: boolean = AuthorizationDecisionResolveFromRequest<ItemEntity>(request)?.scope?.where !== undefined;
+
+		context.switchToHttp().getResponse<{ header: (name: string, value: string) => void }>().header("x-has-row-condition", String(hasRowCondition));
+
+		return next.handle();
+	}
+}
+
+// In the controller: routes: { [EApiRouteType.GET_LIST]: { execution: { interceptors: [RowConditionInterceptor] } } }
+```
+
+- The condition says that rows may be missing, not that some are: a Deny of a row that does not exist sets it too. An ordinary tenant scope sets it as well.
+- It covers the policy only. A `pathScope`, a filter of the request, and a condition that a subscriber adds are not in it.
+- Do not send `scope.where` itself to the client: it can name the very rows the policy hides.
 
 ### Route-bound placeholders
 
