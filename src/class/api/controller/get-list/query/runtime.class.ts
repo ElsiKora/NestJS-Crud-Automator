@@ -12,6 +12,7 @@ import { EApiControllerGetListQueryFilterMissingBehavior, EApiControllerGetListQ
 import { EFilterOperand, EFilterOperation, EFilterOrderDirection } from "@enum/filter";
 import { BadRequestException } from "@nestjs/common";
 import { ApiControllerGetListQueryGetPaginationMode } from "@utility/api/controller/get-list/query/get-pagination-mode.utility";
+import { ApiControllerGetListQueryIsOperationCompatible } from "@utility/api/controller/get-list/query/is-operation-compatible.utility";
 import { ApiControllerGetListQueryParseValue } from "@utility/api/controller/get-list/query/parse-value.utility";
 import { EnumIsValue } from "@utility/enum/is-value.utility";
 import { IsCalendarDateTime } from "@utility/is/calendar-date-time.utility";
@@ -289,7 +290,7 @@ export class ApiControllerGetListQueryRuntime {
 
 		const descriptor: IApiControllerGetListQueryOperator = FILTER_OPERATOR_REGISTRY_CONSTANT.OPERATORS[operation];
 
-		if (!descriptor.kinds.includes(field.type) || (descriptor.operand === EFilterOperand.NONE && !field.isNullable)) {
+		if (!ApiControllerGetListQueryIsOperationCompatible(operation, field)) {
 			throw new BadRequestException("FILTER_NOT_VALID");
 		}
 

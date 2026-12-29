@@ -45,6 +45,7 @@ import { EApiControllerGetListQueryFilterMissingBehavior, EApiControllerGetListQ
 import { EFilterOperand, EFilterOperation, EFilterOrderDirection } from "@enum/filter";
 import { EManualDtoPropertyMetadataDecorator } from "@enum/utility/manual-dto-property-metadata-decorator.enum";
 import { ApiControllerGetListIsHiddenColumn } from "@utility/api/controller/get-list/is-hidden-column.utility";
+import { ApiControllerGetListQueryIsOperationCompatible } from "@utility/api/controller/get-list/query/is-operation-compatible.utility";
 import { ApiControllerGetListQueryResolveCursorOrderFields } from "@utility/api/controller/get-list/query/resolve-cursor-order-fields.utility";
 import { ApiControllerGetListResponsePublishedFields } from "@utility/api/controller/get-list/response-published-fields.utility";
 import { ApiControllerGetListTransformGetRelationTarget } from "@utility/api/controller/get-list/transform/get-relation-target.utility";
@@ -486,9 +487,7 @@ export class ApiControllerGetListQueryPlanCompiler {
 				throw ErrorException(`GET_LIST filter field "${field.path}" contains an unknown operation`);
 			}
 
-			const descriptor: IApiControllerGetListQueryOperator = FILTER_OPERATOR_REGISTRY_CONSTANT.OPERATORS[rawOperation];
-
-			if (!descriptor.kinds.includes(field.type) || (descriptor.operand === EFilterOperand.NONE && !field.isNullable)) {
+			if (!ApiControllerGetListQueryIsOperationCompatible(rawOperation, field)) {
 				throw ErrorException(`GET_LIST filter operation "${rawOperation}" is incompatible with field "${field.path}"`);
 			}
 

@@ -259,6 +259,10 @@ Do not write `?` in a pattern to mean a literal question mark: `?` matches exact
 
 Do not point a placeholder at a column the entity does not have: from 5.4.0 startup fails. For a controller whose rows are no entity of the application, keep the entity as an anchor for its own condition columns and list the placeholder in `resourceDefinition.routeParameters`, such as `routeParameters: ["id"]`, instead of mapping `resource.id` to an unrelated column. Do not expect a one-id Deny of a route-bound placeholder to hide one row of a list: it refuses the whole list or create with `403`, so give such a Deny the row actions (`read`, `update`) only; an Allow of one id does not apply to a list or a create. Do not list a placeholder in `routeParameters` that is a column of the entity: startup fails, so remove it to compare the column. A route-bound id described with `ApiPropertyString` is case-sensitive text compared letter by letter, so a Deny of `<type>/Secret` does not refuse `/secret`: the handler must read the row by exactly the text of the path value, never case-folded or trimmed, or describe the id with `ApiPropertyUUID` or an integer `ApiPropertyNumber`, whose canonical form refuses other spellings with `400`.
 
+## Range Filters On Bigint Text
+
+Do not list `gt`, `gte`, `lt`, `lte` or `between` for a `BIGINT_STRING` property unless its TypeORM column is `bigint` or `int8` (from 6.1.0): over `varchar`, `numeric` or `decimal` the route fails at bootstrap. List them in `allowedOperations` of a typed filter field; an untyped route and an inherited field keep the string operations. Send the value as canonical decimal text, never as a JavaScript number, which loses digits above 2^53.
+
 ## IAM Deny Scope
 
 Do not assume a resource-conditioned Deny blocks the whole request. Generated routes evaluate IAM before loading the row, so a Deny whose `resource.*` keys compile is a row exclusion: the list omits those rows and GET/UPDATE/DELETE answer `404`, not `403`. Only Deny statements without `resource.*` keys, non-compilable ones, `resource.*` Deny on CREATE, and an UPDATE whose body moves the row into the excluded state return `403`.
