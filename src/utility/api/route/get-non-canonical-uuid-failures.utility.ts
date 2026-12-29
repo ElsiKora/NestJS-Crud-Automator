@@ -15,7 +15,7 @@ interface IDtoValueRules {
 	uuidProperties: ReadonlySet<string>;
 }
 
-// Rules a DTO class declares, kept because class-validator walks every decorated class of the application to find the inherited ones, and no rule is added once requests arrive.
+// Rules a DTO class declares, kept because class-validator walks every decorated class of the application to find the inherited ones, and no rule is added once the application serves requests. A value checked before that, in the tick that declares its DTO, keeps the rules known by then.
 const VALUE_RULES_BY_DTO: WeakMap<ClassConstructor<unknown>, IDtoValueRules> = new WeakMap<ClassConstructor<unknown>, IDtoValueRules>();
 
 /**
