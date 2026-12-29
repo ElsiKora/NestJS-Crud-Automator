@@ -179,12 +179,10 @@ export class ApiSubscriberObservableCheck {
 	 * @returns {ReadonlyArray<IObservableCandidate>} The providers.
 	 */
 	private static readServices(wrappers: ReadonlyArray<InstanceWrapper>): ReadonlyArray<IObservableCandidate> {
-		return [...this.readClasses(wrappers)].map(
-			(service: { name: string }): IObservableCandidate => ({
-				entities: new Set<unknown>(Reflect.getMetadata(API_SERVICE_ENTITIES_METADATA_KEY, service) as ReadonlyArray<unknown> | undefined),
-				isObservable: Reflect.hasMetadata(SERVICE_API_DECORATOR_CONSTANT.OBSERVABLE_METADATA_KEY, service),
-				name: service.name,
-			}),
-		);
+		return [...this.readClasses(wrappers)].map((service: { name: string }): IObservableCandidate => ({
+			entities: new Set<unknown>(Reflect.getMetadata(API_SERVICE_ENTITIES_METADATA_KEY, service) as ReadonlyArray<unknown> | undefined),
+			isObservable: Reflect.hasMetadata(SERVICE_API_DECORATOR_CONSTANT.OBSERVABLE_METADATA_KEY, service),
+			name: service.name,
+		}));
 	}
 }
