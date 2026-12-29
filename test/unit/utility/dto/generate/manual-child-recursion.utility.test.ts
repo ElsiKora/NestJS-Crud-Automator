@@ -36,7 +36,7 @@ class RecursionGroupDto {
 
 describe("DtoGenerateContextualManualDto recursion", () => {
 	const wrapper: Type<unknown> = DtoGenerateContextualManualDto(RecursionGroupDto, EApiRouteType.CREATE, EApiDtoType.BODY, "RecursionParentCreateBodyDTO", "condition");
-	const conditions: { discriminator: { mapping: Record<string, string> }; oneOf: Array<{ $ref: string }> } = Reflect.getMetadata(SWAGGER_METADATA_CONSTANT.MODEL_PROPERTIES, wrapper.prototype as object, "conditions") as never;
+	const { items: conditions }: { items: { discriminator: { mapping: Record<string, string> }; oneOf: Array<{ $ref: string }> } } = Reflect.getMetadata(SWAGGER_METADATA_CONSTANT.MODEL_PROPERTIES, wrapper.prototype as object, "conditions") as never;
 
 	it("points a DTO that lists itself at its own wrapper instead of wrapping it again at every level", () => {
 		expect(wrapper.name).toBe("RecursionParentCreateBodyConditionDTO");
@@ -52,6 +52,6 @@ describe("DtoGenerateContextualManualDto recursion", () => {
 		const responseWrapper: Type<unknown> = DtoGenerateContextualManualDto(RecursionGroupDto, EApiRouteType.GET, EApiDtoType.RESPONSE, "RecursionParentGetResponseDTO", "condition");
 
 		expect(responseWrapper).not.toBe(wrapper);
-		expect((Reflect.getMetadata(SWAGGER_METADATA_CONSTANT.MODEL_PROPERTIES, responseWrapper.prototype as object, "conditions") as { oneOf: Array<{ $ref: string }> }).oneOf).toContainEqual({ $ref: "#/components/schemas/RecursionParentGetResponseConditionDTO" });
+		expect((Reflect.getMetadata(SWAGGER_METADATA_CONSTANT.MODEL_PROPERTIES, responseWrapper.prototype as object, "conditions") as { items: { oneOf: Array<{ $ref: string }> } }).items.oneOf).toContainEqual({ $ref: "#/components/schemas/RecursionParentGetResponseConditionDTO" });
 	});
 });

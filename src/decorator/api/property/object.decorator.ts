@@ -144,6 +144,15 @@ function buildApiPropertyOptions(properties: TApiPropertyObjectProperties): ApiP
 		apiPropertyOptions.maxItems = properties.maxItems;
 		apiPropertyOptions.uniqueItems = properties.isUniqueItems;
 		apiPropertyOptions.description = `Array of ${String(properties.entity.name)} ${properties.description ?? ""}`;
+
+		// The forms and the discriminator that selects one describe an item, so they stand under `items`: Swagger moves the forms there, not the discriminator.
+		if (apiPropertyOptions.oneOf) {
+			const { discriminator, oneOf }: ApiPropertyOptions = apiPropertyOptions;
+
+			apiPropertyOptions.items = { ...(discriminator && { discriminator }), oneOf };
+			delete apiPropertyOptions.discriminator;
+			delete apiPropertyOptions.oneOf;
+		}
 	}
 
 	return apiPropertyOptions;

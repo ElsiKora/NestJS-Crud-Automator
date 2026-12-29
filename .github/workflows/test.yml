@@ -141,7 +141,7 @@ jobs:
         run: npm run test:unit
 
       - name: Run Swagger E2E tests
-        run: npm run test:e2e -- test/e2e/swagger.e2e.test.ts test/e2e/typed-query-swagger.e2e.test.ts
+        run: npm run test:e2e -- test/e2e/swagger.e2e.test.ts test/e2e/typed-query-swagger.e2e.test.ts test/e2e/openapi-array-items.e2e.test.ts
 
       - name: Load built package
         run: |

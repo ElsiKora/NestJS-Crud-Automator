@@ -42,14 +42,13 @@ describe("recursive polymorphic object properties (E2E)", () => {
 		expect(document.components?.schemas?.E2eRecursionGroupDTO).toMatchObject({
 			properties: {
 				conditions: {
-					discriminator: { mapping: { condition: "#/components/schemas/E2eRecursionConditionDTO", group: "#/components/schemas/E2eRecursionGroupDTO" }, propertyName: "kind" },
-					items: { oneOf: [{ $ref: "#/components/schemas/E2eRecursionConditionDTO" }, { $ref: "#/components/schemas/E2eRecursionGroupDTO" }] },
+					items: { discriminator: { mapping: { condition: "#/components/schemas/E2eRecursionConditionDTO", group: "#/components/schemas/E2eRecursionGroupDTO" }, propertyName: "kind" }, oneOf: [{ $ref: "#/components/schemas/E2eRecursionConditionDTO" }, { $ref: "#/components/schemas/E2eRecursionGroupDTO" }] },
 					type: "array",
 				},
 			},
 		});
 		expect(document.components?.schemas?.E2eRecursionNodeDTO).toMatchObject({
-			properties: { children: { discriminator: { mapping: { node: "#/components/schemas/E2eRecursionNodeDTO" }, propertyName: "kind" }, items: { oneOf: [{ $ref: "#/components/schemas/E2eRecursionNodeDTO" }] }, type: "array" } },
+			properties: { children: { items: { discriminator: { mapping: { node: "#/components/schemas/E2eRecursionNodeDTO" }, propertyName: "kind" }, oneOf: [{ $ref: "#/components/schemas/E2eRecursionNodeDTO" }] }, type: "array" } },
 		});
 	});
 
@@ -91,8 +90,7 @@ describe("recursive polymorphic object properties (E2E)", () => {
 		expect(document.components?.schemas?.[`${prefix}ConditionDTO`]).toMatchObject({
 			properties: {
 				conditions: {
-					discriminator: { mapping: { condition: `#/components/schemas/${prefix}ConditionConditionsConditionDTO`, group: `#/components/schemas/${prefix}ConditionDTO` }, propertyName: "kind" },
-					items: { oneOf: [{ $ref: `#/components/schemas/${prefix}ConditionConditionsConditionDTO` }, { $ref: `#/components/schemas/${prefix}ConditionDTO` }] },
+					items: { discriminator: { mapping: { condition: `#/components/schemas/${prefix}ConditionConditionsConditionDTO`, group: `#/components/schemas/${prefix}ConditionDTO` }, propertyName: "kind" }, oneOf: [{ $ref: `#/components/schemas/${prefix}ConditionConditionsConditionDTO` }, { $ref: `#/components/schemas/${prefix}ConditionDTO` }] },
 				},
 			},
 		});

@@ -133,21 +133,31 @@ function buildApiPropertyOptions(properties: TApiPropertyNumberProperties): ApiP
 		type: properties.format === EApiPropertyNumberType.DOUBLE ? EApiPropertyDataType.NUMBER : EApiPropertyDataType.INTEGER,
 	};
 
+	const isMultipleOfPublished: boolean = !properties.isResponse && properties.multipleOf != undefined;
+
 	if (properties.isArray) {
-		apiPropertyOptions.isArray = true;
+		// The array is written out instead of `isArray`, because Swagger before 12.2 leaves `multipleOf` at the array or drops it.
+		apiPropertyOptions.items = {
+			format: apiPropertyOptions.format,
+			maximum: properties.maximum,
+			minimum: properties.minimum,
+			...(isMultipleOfPublished && { multipleOf: properties.multipleOf }),
+			type: apiPropertyOptions.type as string,
+		};
+		delete apiPropertyOptions.format;
+		apiPropertyOptions.type = "array";
 		apiPropertyOptions.minItems = properties.minItems;
 		apiPropertyOptions.maxItems = properties.maxItems;
 		apiPropertyOptions.uniqueItems = properties.isUniqueItems;
 		apiPropertyOptions.example = Array.isArray(properties.exampleValue) ? properties.exampleValue : [properties.exampleValue];
 	} else {
 		apiPropertyOptions.example = properties.exampleValue;
-	}
+		apiPropertyOptions.minimum = properties.minimum;
+		apiPropertyOptions.maximum = properties.maximum;
 
-	apiPropertyOptions.minimum = properties.minimum;
-	apiPropertyOptions.maximum = properties.maximum;
-
-	if ((properties.isResponse === false || properties.isResponse === undefined) && properties.multipleOf != undefined) {
-		apiPropertyOptions.multipleOf = properties.multipleOf;
+		if (isMultipleOfPublished) {
+			apiPropertyOptions.multipleOf = properties.multipleOf;
+		}
 	}
 
 	return apiPropertyOptions;

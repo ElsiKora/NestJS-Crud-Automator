@@ -14,6 +14,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ApiAuthorizationModule, ApiController, ApiMethod, ApiPropertyDescribe, ApiPropertyObject, ApiRouteCustom, ApiService, ApiServiceBase, EApiAuthenticationType, EApiDtoType, EApiPropertyDescribeType, EApiPropertyStringType, EApiRouteType } from "../../src/index";
 import { expectEveryComponentToBeReachable } from "./expect-every-component-to-be-reachable";
 
+import { expectEveryArrayKeywordAtItsPlace } from "./expect-every-array-keyword-at-its-place";
+
 type TSwaggerMethod = "delete" | "get" | "patch" | "post" | "put";
 type TSwaggerOperation = NonNullable<NonNullable<OpenAPIObject["paths"][string]>[TSwaggerMethod]>;
 
@@ -713,6 +715,10 @@ describe("Swagger request DTO documentation (E2E)", () => {
 			},
 			propertyName: "channel",
 		});
+	});
+
+	it("states every keyword of one value at the items of an array", () => {
+		expectEveryArrayKeywordAtItsPlace(document);
 	});
 
 	it("documents configured response media types on the success response only, and every error response as JSON", () => {

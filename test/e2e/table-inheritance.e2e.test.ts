@@ -287,21 +287,21 @@ describe("table inheritance read responses (E2E)", () => {
 
 		it("describes page list items as oneOf with a discriminator mapping", () => {
 			const schema: Record<string, unknown> = responseSchema("/payment-details");
-			const wrapper: { properties: { items: { discriminator: { mapping: Record<string, string>; propertyName: string }; items: { oneOf?: Array<unknown> }; oneOf?: Array<unknown>; type: string } } } = componentSchema(schema.$ref) as never;
+			const wrapper: { properties: { items: { items: { discriminator: { mapping: Record<string, string>; propertyName: string }; oneOf?: Array<unknown> }; type: string } } } = componentSchema(schema.$ref) as never;
 
 			expect(schema.$ref).toBe("#/components/schemas/PaymentDetailGetListPageDTO");
 			expect(wrapper.properties.items.type).toBe("array");
 			expect(wrapper.properties.items.items.oneOf).toHaveLength(4);
-			expect(wrapper.properties.items.discriminator.propertyName).toBe("kind");
-			expect(wrapper.properties.items.discriminator.mapping[EPaymentDetailKind.QR]).toBe("#/components/schemas/PaymentDetailGetListResponseQrDTO");
+			expect(wrapper.properties.items.items.discriminator.propertyName).toBe("kind");
+			expect(wrapper.properties.items.items.discriminator.mapping[EPaymentDetailKind.QR]).toBe("#/components/schemas/PaymentDetailGetListResponseQrDTO");
 		});
 
 		it("registers every model a discriminator mapping points to", () => {
-			const listWrapper: { properties: { items: { discriminator: { mapping: Record<string, string> } } } } = componentSchema(responseSchema("/payment-details").$ref) as never;
-			const cursorWrapper: { properties: { items: { discriminator: { mapping: Record<string, string> } } } } = componentSchema(responseSchema("/payment-details-cursor").$ref) as never;
+			const listWrapper: { properties: { items: { items: { discriminator: { mapping: Record<string, string> } } } } } = componentSchema(responseSchema("/payment-details").$ref) as never;
+			const cursorWrapper: { properties: { items: { items: { discriminator: { mapping: Record<string, string> } } } } } = componentSchema(responseSchema("/payment-details-cursor").$ref) as never;
 			const getMapping: Record<string, string> = (responseSchema("/payment-details/{id}").discriminator as { mapping: Record<string, string> }).mapping;
 
-			for (const reference of [...Object.values(getMapping), ...Object.values(listWrapper.properties.items.discriminator.mapping), ...Object.values(cursorWrapper.properties.items.discriminator.mapping)]) {
+			for (const reference of [...Object.values(getMapping), ...Object.values(listWrapper.properties.items.items.discriminator.mapping), ...Object.values(cursorWrapper.properties.items.items.discriminator.mapping)]) {
 				expect(componentSchema(reference)).toBeDefined();
 			}
 		});

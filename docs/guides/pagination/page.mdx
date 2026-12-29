@@ -371,6 +371,7 @@ In 6.0.0, a generated PAGE route counts at most 10,000 rows, see [Total Count Ce
 - `onAfterGetMany` no longer runs for the look-back row of a cursor page, only for the rows of the window.
 - Log lines from `FormatErrorEvidenceForLog` may end with `causeType=<type>`. Adjust a log parser that expects the old end of the line.
 - The OpenAPI bounds of the PAGE envelope now match what a route answers: `totalCount` and `totalPages` are at most 10000, and every number, and the length of `items`, may be 0.
+- In the OpenAPI document, the `discriminator` of a list with several item forms now stands under `items`, beside the `oneOf` it selects from, and `multipleOf` of a number array under `items` too. The answers do not change. Generate typed clients again; a script that reads the discriminator from the array itself must read it from `items`.
 
 In 5.5.1, rows of one id in one millisecond are read as the rows they are on PostgreSQL and CockroachDB.
 
