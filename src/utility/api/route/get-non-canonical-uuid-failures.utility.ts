@@ -9,6 +9,15 @@ import { ClassTransformerResolveItemDto } from "@utility/class-transformer/resol
 import { IsSignedBigIntText } from "@utility/is/signed-bigint-text.utility";
 import { getMetadataStorage, IS_UUID, isUUID } from "class-validator";
 
+interface IDtoValueRules {
+	bigIntProperties: ReadonlySet<string>;
+	propertyNames: ReadonlySet<string>;
+	uuidProperties: ReadonlySet<string>;
+}
+
+// Rules a DTO class declares, kept because class-validator walks every decorated class of the application to find the inherited ones, and no rule is added once requests arrive.
+const VALUE_RULES_BY_DTO: WeakMap<ClassConstructor<unknown>, IDtoValueRules> = new WeakMap<ClassConstructor<unknown>, IDtoValueRules>();
+
 /**
  * Lists each UUID a request value sends in another letter case than lower case, where its DTO validates the property as a UUID, and each value of a
  * written signed 64-bit integer column that is not its canonical decimal text in that range.
@@ -78,21 +87,7 @@ function collectFailures(dto: ClassConstructor<unknown>, value: unknown, path: s
 	}
 
 	const storage: ReturnType<typeof ClassTransformerGetStorage> = ClassTransformerGetStorage(dto.prototype as object, "*");
-	const uuidProperties: Set<string> = new Set<string>();
-	const bigIntProperties: Set<string> = new Set<string>();
-	const propertyNames: Set<string> = new Set<string>();
-
-	for (const metadata of getMetadataStorage().getTargetValidationMetadatas(dto, "", true, false)) {
-		propertyNames.add(metadata.propertyName);
-
-		if (metadata.name === IS_UUID) {
-			uuidProperties.add(metadata.propertyName);
-		}
-
-		if (metadata.name === SIGNED_BIGINT_TEXT_FAILURE_CONSTANT.NOT_SIGNED_BIGINT_TEXT_CONSTRAINT) {
-			bigIntProperties.add(metadata.propertyName);
-		}
-	}
+	const { bigIntProperties, propertyNames, uuidProperties }: IDtoValueRules = readValueRules(dto);
 
 	for (const propertyName of propertyNames) {
 		const wireName: string = storage.findExposeMetadata(dto, propertyName)?.options?.name ?? propertyName;
@@ -159,4 +154,40 @@ function collectUuidFailures(sent: unknown, path: string, failures: Array<Valida
  */
 function joinPath(path: string, segment: string): string {
 	return path ? `${path}.${segment}` : segment;
+}
+
+/**
+ * Reads which properties of a DTO class carry validation rules, and which of them hold a UUID or a signed 64-bit integer, once per class.
+ * @param {ClassConstructor<unknown>} dto - DTO class of the value.
+ * @returns {IDtoValueRules} The property names, inherited ones included.
+ * @private
+ */
+function readValueRules(dto: ClassConstructor<unknown>): IDtoValueRules {
+	const kept: IDtoValueRules | undefined = VALUE_RULES_BY_DTO.get(dto);
+
+	if (kept) {
+		return kept;
+	}
+
+	const bigIntProperties: Set<string> = new Set<string>();
+	const propertyNames: Set<string> = new Set<string>();
+	const uuidProperties: Set<string> = new Set<string>();
+
+	for (const metadata of getMetadataStorage().getTargetValidationMetadatas(dto, "", true, false)) {
+		propertyNames.add(metadata.propertyName);
+
+		if (metadata.name === IS_UUID) {
+			uuidProperties.add(metadata.propertyName);
+		}
+
+		if (metadata.name === SIGNED_BIGINT_TEXT_FAILURE_CONSTANT.NOT_SIGNED_BIGINT_TEXT_CONSTRAINT) {
+			bigIntProperties.add(metadata.propertyName);
+		}
+	}
+
+	const rules: IDtoValueRules = { bigIntProperties, propertyNames, uuidProperties };
+
+	VALUE_RULES_BY_DTO.set(dto, rules);
+
+	return rules;
 }

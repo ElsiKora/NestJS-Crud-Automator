@@ -8,8 +8,8 @@ import { ApiRequestValidationException } from "@class/api/request-validation-exc
 import { SIGNED_BIGINT_TEXT_FAILURE_CONSTANT } from "@constant/signed-bigint-text-failure.constant";
 import { ApiRouteGetNonCanonicalUuidFailures } from "@utility/api/route/get-non-canonical-uuid-failures.utility";
 import { Expose, Type } from "class-transformer";
-import { IsUUID, ValidateBy, ValidateNested } from "class-validator";
-import { describe, expect, it } from "vitest";
+import { getMetadataStorage, IsUUID, ValidateBy, ValidateNested } from "class-validator";
+import { describe, expect, it, vi } from "vitest";
 
 const LOWER_UUID: string = "6f1b0c7e-5c3b-4c0a-8a1a-0d6f3e2b1a11";
 const UPPER_UUID: string = LOWER_UUID.toUpperCase();
@@ -136,5 +136,42 @@ describe("ApiRouteGetNonCanonicalUuidFailures on a signed 64-bit integer value",
 	it("leaves a missing or null value to the presence validators", () => {
 		expect(readBigInt({ amount: null })).toEqual([]);
 		expect(readBigInt({})).toEqual([]);
+	});
+});
+
+describe("ApiRouteGetNonCanonicalUuidFailures and the rules of a DTO class", () => {
+	class KeptRulesParentDto {
+		@IsUUID()
+		public parentId!: string;
+	}
+
+	class KeptRulesItemDto extends KeptRulesParentDto {
+		@IsUUID()
+		public id!: string;
+	}
+
+	class KeptRulesBodyDto {
+		@Type(() => KeptRulesItemDto)
+		@ValidateNested({ each: true })
+		public items!: Array<KeptRulesItemDto>;
+	}
+
+	it("looks the rules up once per class, inherited ones included, and answers every later request alike", () => {
+		const lookup = vi.spyOn(getMetadataStorage(), "getTargetValidationMetadatas");
+		const body = {
+			items: [
+				{ id: UPPER_UUID, parentId: LOWER_UUID },
+				{ id: LOWER_UUID, parentId: UPPER_UUID },
+			],
+		};
+		const paths = (): Array<string> => ApiRouteGetNonCanonicalUuidFailures(KeptRulesBodyDto, body, "").map(({ property }: { property: string }): string => property);
+
+		try {
+			expect(paths()).toEqual(["items.0.id", "items.1.parentId"]);
+			expect(paths()).toEqual(["items.0.id", "items.1.parentId"]);
+			expect(lookup.mock.calls.map(([dto]: Array<unknown>): unknown => dto)).toEqual([KeptRulesBodyDto, KeptRulesItemDto]);
+		} finally {
+			lookup.mockRestore();
+		}
 	});
 });
