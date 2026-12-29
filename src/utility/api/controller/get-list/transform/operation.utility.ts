@@ -2,7 +2,7 @@ import type { FindOperator } from "typeorm";
 
 import { EFilterOperation } from "@enum/filter";
 import { ApiControllerGetListQueryLike } from "@utility/api/controller/get-list/query/like.utility";
-import { Between, Equal, In, IsNull, LessThan, LessThanOrEqual, MoreThan, MoreThanOrEqual, Not } from "typeorm";
+import { Between, Equal, In, IsNull, LessThan, LessThanOrEqual, MoreThan, MoreThanOrEqual, Not, Or } from "typeorm";
 
 /**
  * Converts filter operation enum values to TypeORM query operators.
@@ -66,7 +66,7 @@ export function ApiControllerGetListTransformOperation(operation: EFilterOperati
 		}
 
 		case EFilterOperation.INL: {
-			return In((Array.isArray(value) ? value : [value]).map((item: unknown) => ApiControllerGetListQueryLike(String(item), { hasLeadingWildcard: false, hasTrailingWildcard: false, isCaseInsensitive: true }, driverType)));
+			return matchAnyIgnoringCase(value, driverType);
 		}
 
 		case EFilterOperation.ISNULL: {
@@ -94,7 +94,7 @@ export function ApiControllerGetListTransformOperation(operation: EFilterOperati
 		}
 
 		case EFilterOperation.NOTINL: {
-			return Not(In((Array.isArray(value) ? value : [value]).map((item: unknown) => ApiControllerGetListQueryLike(String(item), { hasLeadingWildcard: false, hasTrailingWildcard: false, isCaseInsensitive: true }, driverType))));
+			return Not(matchAnyIgnoringCase(value, driverType));
 		}
 
 		case EFilterOperation.NOTNULL: {
@@ -109,6 +109,17 @@ export function ApiControllerGetListTransformOperation(operation: EFilterOperati
 			return ApiControllerGetListQueryLike(String(value), { hasLeadingWildcard: false, hasTrailingWildcard: true, isCaseInsensitive: true }, driverType);
 		}
 	}
+}
+
+/**
+ * Matches a text that equals one of the values in any letter case.
+ * Each value is an operator of its own, so they combine with OR; `In` would bind the operators as values, which no text equals.
+ * @param {unknown} value - Parsed filter value or list of values
+ * @param {string} [driverType] - Driver type of the DataSource the list reads.
+ * @returns {FindOperator<unknown>} The combined condition
+ */
+function matchAnyIgnoringCase(value: unknown, driverType?: string): FindOperator<unknown> {
+	return Or(...(Array.isArray(value) ? value : [value]).map((item: unknown): FindOperator<string> => ApiControllerGetListQueryLike(String(item), { hasLeadingWildcard: false, hasTrailingWildcard: false, isCaseInsensitive: true }, driverType)));
 }
 
 /**

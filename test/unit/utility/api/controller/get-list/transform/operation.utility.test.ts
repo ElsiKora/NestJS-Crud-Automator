@@ -61,13 +61,14 @@ describe("ApiControllerGetListTransformOperation", () => {
 		expect(excll.type).toBe("not");
 		expect(gt.type).toBe("moreThan");
 		expect(gte.type).toBe("moreThanOrEqual");
-		expect(inl.type).toBe("in");
+		expect(inl.type).toBe("or");
 		expect(lt.type).toBe("lessThan");
 		expect(lte.type).toBe("lessThanOrEqual");
 		expect(ne.type).toBe("not");
 		expect(nel.type).toBe("not");
 		expect(notIn.type).toBe("not");
 		expect(notInl.type).toBe("not");
+		expect((notInl as unknown as { child?: { type?: string } }).child?.type).toBe("or");
 		expect(notNull.type).toBe("not");
 		expect(startsl.type).toBe("ilike");
 	});
