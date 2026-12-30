@@ -1,10 +1,13 @@
 import "reflect-metadata";
 
 import { ApiPropertyBoolean } from "@decorator/api/property/boolean.decorator";
+import { ApiPropertyDate } from "@decorator/api/property/date.decorator";
+import { ApiPropertyEnum } from "@decorator/api/property/enum.decorator";
 import { ApiPropertyNumber } from "@decorator/api/property/number.decorator";
 import { ApiPropertyObject } from "@decorator/api/property/object.decorator";
 import { ApiPropertyString } from "@decorator/api/property/string.decorator";
-import { EApiDtoType, EApiPropertyNumberType, EApiPropertyStringType, EApiRouteType } from "@enum/decorator/api";
+import { ApiPropertyUUID } from "@decorator/api/property/uuid.decorator";
+import { EApiDtoType, EApiPropertyDateIdentifier, EApiPropertyDateType, EApiPropertyNumberType, EApiPropertyStringType, EApiRouteType } from "@enum/decorator/api";
 import { PickType } from "@nestjs/swagger";
 import { DtoAutoContextPop, DtoAutoContextPush } from "@utility/dto/auto/context";
 import { DtoRequestWireBindDto } from "@utility/dto/request-wire/bind";
@@ -170,7 +173,7 @@ describe("DtoRequestWireBindDto", () => {
 		}).toThrow("DTO ScalarDto is read from text in the query of route a and from a JSON body in the body of route b");
 	});
 
-	it("lets a class without number or boolean properties serve a body and a query", () => {
+	it("lets a class without number, boolean or list properties serve a body and a query", () => {
 		class TextDto {
 			@ApiPropertyString({ description: "name", entity: RequestWireEntity, exampleValue: "a", format: EApiPropertyStringType.STRING, isRequired: false, maxLength: 5, minLength: 1, pattern: "/^.+$/" })
 			public name?: string;
@@ -181,6 +184,31 @@ describe("DtoRequestWireBindDto", () => {
 		expect(() => {
 			DtoRequestWireBindDto(TextDto, EApiDtoType.QUERY, "the query of route b");
 		}).not.toThrow();
+	});
+
+	it.each([
+		["date", ApiPropertyDate({ description: "items", entity: RequestWireEntity, format: EApiPropertyDateType.DATE, identifier: EApiPropertyDateIdentifier.DATE, isArray: true, isRequired: false, isUniqueItems: false, maxItems: 5, minItems: 1 } as never), "2024-03-10"],
+		["enum", ApiPropertyEnum({ description: "items", entity: RequestWireEntity, enum: { ACTIVE: "active" }, enumName: "RequestWireStatus", isArray: true, isRequired: false, isUniqueItems: false, maxItems: 5, minItems: 1 } as never), "active"],
+		["string", ApiPropertyString({ description: "items", entity: RequestWireEntity, exampleValue: ["a"], format: EApiPropertyStringType.STRING, isArray: true, isRequired: false, isUniqueItems: false, maxItems: 5, maxLength: 5, minItems: 1, minLength: 1, pattern: "/^.+$/" }), "a"],
+		["UUID", ApiPropertyUUID({ description: "items", entity: RequestWireEntity, isArray: true, isRequired: false, isUniqueItems: false, maxItems: 5, minItems: 1 } as never), "cccccccc-cccc-4ccc-8ccc-cccccccccccc"],
+	])("takes a lone %s value of a list in a query class only, and refuses that class for a body", (_type: string, decorator: PropertyDecorator, value: string) => {
+		class ListDto {
+			public items?: Array<string>;
+		}
+
+		decorator(ListDto.prototype, "items");
+
+		class ListQueryDto extends ListDto {}
+
+		DtoRequestWireBindDto(ListQueryDto, EApiDtoType.QUERY, "the query of route a");
+		DtoRequestWireBindDto(ListDto, EApiDtoType.BODY, "the body of route b");
+
+		expect(read(ListQueryDto, { items: value })).toEqual({ errors: [], instance: { items: [value] } });
+		expect(read(ListDto, { items: value }).errors).toEqual(["items"]);
+		expect(read(ListDto, { items: [value] })).toEqual({ errors: [], instance: { items: [value] } });
+		expect(() => {
+			DtoRequestWireBindDto(ListQueryDto, EApiDtoType.BODY, "the body of route c");
+		}).toThrow("DTO ListQueryDto is read from text in the query of route a and from a JSON body in the body of route c");
 	});
 
 	it.each([Object, String, Number, undefined, "text"])("ignores %s, which is no DTO class", (value: unknown) => {

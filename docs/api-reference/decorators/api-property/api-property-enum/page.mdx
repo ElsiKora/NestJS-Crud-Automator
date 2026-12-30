@@ -22,6 +22,7 @@ Documents and validates DTO fields that map to TypeScript enums. Supports string
 
 - Adds `@ApiProperty` with the enum schema and example value. Arrays automatically expose `items`.
 - Applies `IsEnum`, presence guards, and array validators for request DTOs.
+- Reads a lone value of a request array as a one-item list where the request carries text: in a query, a path, and a form or multipart body. A JSON body must send a list, otherwise it returns `400` (from 7.0.0). See [Text And JSON Values](/docs/nestjs-crud-automator/guides/validation#text-and-json-values).
 - Emits `ApiResponseProperty`, `Expose`, or `Exclude` when `isResponse` is `true`.
 
 ## Example

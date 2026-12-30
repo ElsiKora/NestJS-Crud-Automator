@@ -77,6 +77,9 @@ class E2eArrayItemsManualDto {
 	public references!: Array<string>;
 }
 
+// A list reads a lone value in a query and not in a JSON body, so the query has a class of its own.
+class E2eArrayItemsManualQueryDto extends E2eArrayItemsManualDto {}
+
 class E2eArrayItemsManualResponseDto {
 	@ApiPropertyDate({ ...ARRAY_BOUNDS, ...DATE_OPTIONS, description: "dates", entity: E2eArrayItemsEntity, isResponse: true })
 	public dates!: Array<Date>;
@@ -99,7 +102,7 @@ class E2eArrayItemsManualController {
 	}
 
 	@Get()
-	public query(@Query() query: E2eArrayItemsManualDto): E2eArrayItemsManualDto {
+	public query(@Query() query: E2eArrayItemsManualQueryDto): E2eArrayItemsManualQueryDto {
 		return query;
 	}
 }

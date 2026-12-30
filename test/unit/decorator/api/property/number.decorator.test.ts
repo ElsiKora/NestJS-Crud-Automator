@@ -209,9 +209,10 @@ describe("ApiPropertyNumber", () => {
 		expect(validateSync(instance).map((error) => Object.keys(error.constraints ?? {}))).toEqual([["arrayMinSize"]]);
 	});
 
-	it("wraps a single JSON body value into a one-item array without converting it", () => {
-		expect(plainToInstance(NumberArrayDto, { values: 2 }).values).toEqual([2]);
-		expect(plainToInstance(NumberArrayDto, { values: "2" }).values).toEqual(["2"]);
+	it("keeps a single JSON body value as sent for the array validator to refuse", () => {
+		expect(plainToInstance(NumberArrayDto, { values: 2 }).values).toBe(2);
+		expect(plainToInstance(NumberArrayDto, { values: "2" }).values).toBe("2");
+		expect(validateSync(plainToInstance(NumberArrayDto, { values: 2 }))[0]?.constraints?.isArray).toBe("values must be an array");
 	});
 
 	it("validates double formats with divisibility rules", () => {

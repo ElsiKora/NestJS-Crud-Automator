@@ -1,5 +1,8 @@
 import "reflect-metadata";
 
+import type { ValidationError } from "class-validator";
+
+import { DtoFormBodySource } from "@class/utility/dto/form-body-source.class";
 import { ApiPropertyBoolean } from "@decorator/api/property/boolean.decorator";
 import { ApiPropertyDate } from "@decorator/api/property/date.decorator";
 import { ApiPropertyEnum } from "@decorator/api/property/enum.decorator";
@@ -8,7 +11,7 @@ import { ApiPropertyString } from "@decorator/api/property/string.decorator";
 import { ApiPropertyUUID } from "@decorator/api/property/uuid.decorator";
 import { EApiDtoType, EApiPropertyDateIdentifier, EApiPropertyDateType, EApiPropertyNumberType, EApiPropertyStringType } from "@enum/decorator/api";
 import { DtoRequestWireBindDto } from "@utility/dto/request-wire/bind";
-import { plainToInstance } from "class-transformer";
+import { Expose, plainToInstance } from "class-transformer";
 import { validateSync } from "class-validator";
 import { describe, expect, it } from "vitest";
 
@@ -55,6 +58,25 @@ class RequestListDto {
 	@ApiPropertyEnum({ description: "statuses", entity: RequestListEntity, enum: ListStatusEnum, enumName: "ListStatus", isArray: true, isRequired: false, isUniqueItems: false, maxItems: 5, minItems: 1 } as never)
 	public statuses?: Array<string>;
 }
+
+class RequestListRenamedDto {
+	@ApiPropertyString({ description: "names", entity: RequestListEntity, exampleValue: ["abc"], format: EApiPropertyStringType.STRING, isArray: true, isRequired: false, isUniqueItems: false, maxItems: 5, maxLength: 16, minItems: 1, minLength: 1, pattern: "/^[a-z]+$/" } as never)
+	@Expose({ name: "name_list" })
+	public names?: Array<string>;
+}
+
+// One valid value per list property; the numbers and booleans are JSON values.
+const LONE_VALUES: ReadonlyArray<[string, unknown]> = [
+	["amounts", 1.5],
+	["counts", 7],
+	["days", "2024-03-10"],
+	["flags", false],
+	["ids", LIST_UUID],
+	["labels", "abc"],
+	["moments", "2024-03-10T12:00:00.000Z"],
+	["names", "abc"],
+	["statuses", "active"],
+];
 
 // These are the rules of a query, whose values are text; a JSON body of the same DTO converts no text.
 class RequestListQueryDto extends RequestListDto {}
@@ -156,12 +178,55 @@ describe.each([false, true])("request list and number rules of a JSON body, impl
 	it.each([
 		["amount", 1.5, 1.5],
 		["amounts", [1.5, 2], [1.5, 2]],
-		["counts", 7, [7]],
+		["counts", [7], [7]],
 		["flags", [true, false], [true, false]],
 	])("accepts the JSON value of %s %j", (key: string, sent: unknown, received: unknown) => {
 		const instance: Record<string, unknown> = plainToInstance(RequestListDto, { [key]: sent }, { enableImplicitConversion: isImplicit }) as unknown as Record<string, unknown>;
 
 		expect(validateSync(instance)).toEqual([]);
 		expect(instance[key]).toEqual(received);
+	});
+
+	it.each(LONE_VALUES)("refuses a lone %s value %j, since JSON can send a list of one", (key: string, sent: unknown) => {
+		const lone: Record<string, unknown> = plainToInstance(RequestListDto, { [key]: sent }, { enableImplicitConversion: isImplicit }) as unknown as Record<string, unknown>;
+		const list: Record<string, unknown> = plainToInstance(RequestListDto, { [key]: [sent] }, { enableImplicitConversion: isImplicit }) as unknown as Record<string, unknown>;
+		const errors: Array<ValidationError> = validateSync(lone);
+
+		expect(errors.map((error: ValidationError): string => error.property)).toEqual([key]);
+		expect(errors[0]?.constraints?.isArray).toBe(`${key} must be an array`);
+		expect(validateSync(list)).toEqual([]);
+	});
+
+	it.each([
+		["amounts", "1.5", [1.5]],
+		["counts", "7", [7]],
+		["days", "2024-03-10", ["2024-03-10"]],
+		["flags", "false", [false]],
+		["ids", LIST_UUID, [LIST_UUID]],
+		["labels", "abc", ["abc"]],
+		["moments", "2024-03-10T12:00:00.000Z", [new Date("2024-03-10T12:00:00.000Z")]],
+		["names", "abc", ["abc"]],
+		["statuses", "active", ["active"]],
+	])("reads a lone %s value %j of a form body as a one-item list", (key: string, sent: string, received: Array<unknown>) => {
+		const body: Record<string, unknown> = { [key]: sent };
+
+		DtoFormBodySource.mark("application/x-www-form-urlencoded", body);
+
+		const instance: Record<string, unknown> = plainToInstance(RequestListDto, body, { enableImplicitConversion: isImplicit }) as unknown as Record<string, unknown>;
+
+		expect(validateSync(instance)).toEqual([]);
+		expect(instance[key]).toEqual(received);
+	});
+
+	it.each(["amounts", "counts", "days", "flags", "ids", "labels", "moments", "names", "statuses"])("leaves a missing %s out", (key: string) => {
+		const instance: Record<string, unknown> = plainToInstance(RequestListDto, {}, { enableImplicitConversion: isImplicit }) as unknown as Record<string, unknown>;
+
+		expect(validateSync(instance)).toEqual([]);
+		expect(instance[key]).toBeUndefined();
+	});
+
+	it("refuses a lone value under an exposed name", () => {
+		expect(validateSync(plainToInstance(RequestListRenamedDto, { name_list: "abc" }, { enableImplicitConversion: isImplicit }))[0]?.constraints?.isArray).toBe("names must be an array");
+		expect(validateSync(plainToInstance(RequestListRenamedDto, { name_list: ["abc"] }, { enableImplicitConversion: isImplicit }))).toEqual([]);
 	});
 });

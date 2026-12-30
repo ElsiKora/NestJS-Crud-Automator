@@ -26,6 +26,7 @@ const COUNT = { description: "count", entity: E2eScalarWireEntityReference, exam
 const COUNTS = { ...COUNT, description: "counts", exampleValue: [1] as Array<number>, isArray: true, isUniqueItems: false, maxItems: 5, minItems: 1 } as const;
 const RATIO = { description: "ratio", entity: E2eScalarWireEntityReference, exampleValue: 1.5, format: EApiPropertyNumberType.DOUBLE, isRequired: false, maximum: 100, minimum: 0 } as never;
 const FLAG = { description: "flag", entity: E2eScalarWireEntityReference, isRequired: false } as const;
+const NAMES = { description: "names", entity: E2eScalarWireEntityReference, exampleValue: ["abc"] as Array<string>, format: EApiPropertyStringType.STRING, isArray: true, isRequired: false, isUniqueItems: false, maxItems: 5, maxLength: 10, minItems: 1, minLength: 1, pattern: "/^[a-z]+$/" } as const;
 const FLAGS = { ...FLAG, description: "flags", isArray: true, isUniqueItems: false, maxItems: 5, minItems: 1 } as never;
 
 class E2eScalarWireNestedDto {
@@ -48,6 +49,9 @@ class E2eScalarWireBodyDto {
 
 	@ApiPropertyBoolean(FLAGS)
 	public flags?: Array<boolean>;
+
+	@ApiPropertyString(NAMES)
+	public names?: Array<string>;
 
 	@ApiPropertyObject({ description: "nested", entity: E2eScalarWireEntityReference, isRequired: false, shouldValidateNested: true, type: E2eScalarWireNestedDto })
 	public nested?: E2eScalarWireNestedDto;
@@ -75,6 +79,9 @@ class E2eScalarWireQueryDto {
 
 	@ApiPropertyBoolean(FLAGS)
 	public flags?: Array<boolean>;
+
+	@ApiPropertyString(NAMES)
+	public names?: Array<string>;
 
 	@ApiPropertyNumber(RATIO)
 	public ratio?: number;
@@ -121,6 +128,10 @@ class E2eScalarWireItemEntity {
 	@ApiPropertyDescribe({ description: "rank", exampleValue: 1, format: EApiPropertyNumberType.INTEGER, maximum: 100, minimum: 0, multipleOf: 1, type: EApiPropertyDescribeType.NUMBER })
 	@Column({ type: "integer" })
 	public rank!: number;
+
+	@ApiPropertyDescribe({ description: "tags", exampleValue: ["abc"], format: EApiPropertyStringType.STRING, isArray: true, isUniqueItems: false, maxItems: 5, maxLength: 10, minItems: 1, minLength: 1, pattern: "/^[a-z]+$/", properties: { [EApiRouteType.CREATE]: { [EApiDtoType.BODY]: { isRequired: false } }, [EApiRouteType.UPDATE]: { [EApiDtoType.BODY]: { isRequired: false } } }, type: EApiPropertyDescribeType.STRING })
+	@Column({ default: "[]", type: "simple-json" })
+	public tags!: Array<string>;
 }
 
 @Injectable()
@@ -269,9 +280,9 @@ describe.each([
 		});
 
 		it("reads a lone query value of a list as a one-item list", async () => {
-			const response: IE2eScalarWireResponse = await send(`${base}/scalar-wire/query?counts=7&flags=true`, "GET");
+			const response: IE2eScalarWireResponse = await send(`${base}/scalar-wire/query?counts=7&flags=true&names=abc`, "GET");
 
-			expect(response).toEqual({ body: { counts: [7], flags: [true] }, status: HttpStatus.OK });
+			expect(response).toEqual({ body: { counts: [7], flags: [true], names: ["abc"] }, status: HttpStatus.OK });
 		});
 
 		it.each(["count=05", "count=abc", "flag=yes", "flag=1", "counts=1&counts=x", "flags=true&flags=TRUE"])("refuses the non-canonical query %s", async (search: string) => {
@@ -320,6 +331,17 @@ describe.each([
 			expect(response.body.message).toContain(message);
 		});
 
+		it.each([
+			["POST", { counts: 7 }, "counts must be an array"],
+			["PUT", { flags: true }, "flags must be an array"],
+			["PATCH", { names: "abc" }, "names must be an array"],
+		])("refuses a lone value of a list in a %s body %j", async (method: string, body: Record<string, unknown>, message: string) => {
+			const response: IE2eScalarWireResponse = await send(`${base}/scalar-wire/body`, method, body);
+
+			expect(response.status).toBe(HttpStatus.BAD_REQUEST);
+			expect(response.body.message).toContain(message);
+		});
+
 		it("answers number text in a body exactly as any other invalid number", async () => {
 			const text: IE2eScalarWireResponse = await send(`${base}/scalar-wire/body`, "POST", { count: "5" });
 			const invalid: IE2eScalarWireResponse = await send(`${base}/scalar-wire/body`, "POST", { count: "abc" });
@@ -355,6 +377,12 @@ describe.each([
 			expect(response).toEqual({ body: { count: 5, counts: [1, 2], flag: true }, status: HttpStatus.OK });
 		});
 
+		it("reads a lone value of a list in a form body as a one-item list", async () => {
+			const response: IE2eScalarWireResponse = await send(`${base}/scalar-wire/body`, "POST", "counts=7&flags=true&names=abc", "application/x-www-form-urlencoded");
+
+			expect(response).toEqual({ body: { counts: [7], flags: [true], names: ["abc"] }, status: HttpStatus.OK });
+		});
+
 		it("refuses non-canonical text in a form body", async () => {
 			expect((await send(`${base}/scalar-wire/body`, "POST", "count=05", "application/x-www-form-urlencoded")).status).toBe(HttpStatus.BAD_REQUEST);
 		});
@@ -379,6 +407,24 @@ describe.each([
 			expect(response.status).toBe(HttpStatus.CREATED);
 			expect(response.body).toEqual(expect.objectContaining({ isActive: true, rank: 5 }));
 			id = response.body.id as number;
+		});
+
+		it("refuses a lone list value in a generated CREATE, PUT and PATCH body, and stores a list of one", async () => {
+			for (const [method, path, body] of [
+				["POST", "", { isActive: true, rank: 5 }],
+				["PUT", `/${String(id)}`, { isActive: true, rank: 5 }],
+				["PATCH", `/${String(id)}`, {}],
+			] as const) {
+				const lone: IE2eScalarWireResponse = await send(`${base}/scalar-wire-items${path}`, method, { ...body, tags: "abc" });
+
+				expect(lone.status).toBe(HttpStatus.BAD_REQUEST);
+				expect(lone.body.message).toContain("tags must be an array");
+			}
+
+			const list: IE2eScalarWireResponse = await send(`${base}/scalar-wire-items/${String(id)}`, "PATCH", { tags: ["abc"] });
+
+			expect(list.status).toBe(HttpStatus.OK);
+			expect(list.body.tags).toEqual(["abc"]);
 		});
 
 		it("reads the row by its path text", async () => {

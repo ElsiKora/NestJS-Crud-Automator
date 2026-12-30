@@ -17,6 +17,7 @@ import { ApplyAutoExpose } from "@utility/apply-auto-expose.utility";
 import { ClassTransformerAutomatorTransform } from "@utility/class-transformer/automator-transform.utility";
 import { ClassTransformerGetStorage } from "@utility/class-transformer/get-storage.utility";
 import { RegisterManualDtoPropertyMetadata } from "@utility/dto/manual/property-metadata/register.utility";
+import { DtoRequestWireTransform } from "@utility/dto/request-wire/transform.utility";
 import { ErrorException } from "@utility/error/exception.utility";
 import { IsDateFormatValue } from "@utility/is/date-format-value.utility";
 import { WithResolvedPropertyEntity } from "@utility/with-resolved-property-entity.utility";
@@ -264,7 +265,7 @@ function buildResponseDecorators(properties: TApiPropertyDateProperties): Array<
  * Builds the request transform. It judges the value the client sent, read under the property's exposed name, so the outcome does not depend on decorator order or on class-transformer's implicit conversion.
  * A value sent outside the published form becomes a DtoPropertyDateRejectedValue, which no later transform can turn into a valid value and the validator refuses.
  * A published `DATE_TIME` value becomes a Date; `DATE` and `TIME` values stay text, so the stored text does not depend on the process time zone. A value the client did not send, such as a Date the server set, is judged as the transform chain left it.
- * An array property wraps a single value and judges each item.
+ * An array property judges each item. It wraps a lone text value, and leaves one in a JSON body for `IsArray` to refuse, as `DtoRequestWireListTransform` does for the other types.
  * @param {TApiPropertyDateProperties} properties - The property configuration
  * @returns {Array<PropertyDecorator>} The request transform, or none for a response property
  * @private
@@ -274,27 +275,26 @@ function buildTransformDecorators(properties: TApiPropertyDateProperties): Array
 
 	if (!properties.isResponse) {
 		const format: EApiPropertyDateType = properties.format;
-		const isArray: boolean = properties.isArray ?? false;
 
 		decorators.push((target: object, propertyKey: string | symbol): void => {
-			ClassTransformerAutomatorTransform(
-				({ obj, value }: TransformFnParams): unknown => {
-					const sent: unknown = readSentValue(obj, target, propertyKey);
+			if (properties.isArray !== true) {
+				ClassTransformerAutomatorTransform(({ obj, value }: TransformFnParams): unknown => toRequestValue(value, readSentValue(obj, target, propertyKey), format), { toClassOnly: true })(target, propertyKey);
 
-					if (!isArray) {
-						return toRequestValue(value, sent, format);
-					}
+				return;
+			}
 
-					if (value === undefined || value === null) {
-						return value;
-					}
+			const readItems = ({ obj, value }: TransformFnParams): unknown => {
+				if (value === undefined || value === null) {
+					return value;
+				}
 
-					const sentItems: Array<unknown> = Array.isArray(sent) ? sent : [sent];
+				const sent: unknown = readSentValue(obj, target, propertyKey);
+				const sentItems: Array<unknown> = Array.isArray(sent) ? sent : [sent];
 
-					return (Array.isArray(value) ? (value as Array<unknown>) : [value]).map((item: unknown, index: number): unknown => toRequestValue(item, sentItems[index], format));
-				},
-				{ toClassOnly: true },
-			)(target, propertyKey);
+				return (Array.isArray(value) ? (value as Array<unknown>) : [value]).map((item: unknown, index: number): unknown => toRequestValue(item, sentItems[index], format));
+			};
+
+			DtoRequestWireTransform(readItems, (parameters: TransformFnParams): unknown => (Array.isArray(parameters.value) ? readItems(parameters) : parameters.value))(target, propertyKey);
 		});
 	}
 

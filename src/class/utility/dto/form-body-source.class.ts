@@ -2,8 +2,8 @@ const FORM_MEDIA_TYPES: ReadonlySet<string> = new Set<string>(["application/x-ww
 const SOURCES: WeakSet<object> = new WeakSet<object>();
 
 /**
- * Remembers the objects of a form or multipart request body, whose fields are text on the wire, so `ApiPropertyNumber` and `ApiPropertyBoolean` convert their canonical text there as they do in a query.
- * Any other body is JSON, whose number and boolean fields must arrive as JSON numbers and booleans.
+ * Remembers the objects of a form or multipart request body, whose fields are text on the wire, so `ApiPropertyNumber` and `ApiPropertyBoolean` convert their canonical text there and a list takes a lone value, as in a query.
+ * Any other body is JSON, whose number, boolean and list fields must arrive as JSON numbers, booleans and lists.
  */
 export class DtoFormBodySource {
 	/**

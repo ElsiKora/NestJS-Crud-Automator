@@ -18,8 +18,8 @@ const JSON_ORIGINS: WeakMap<object, string> = new WeakMap<object, string>();
 const TEXT_ORIGINS: WeakMap<object, string> = new WeakMap<object, string>();
 
 /**
- * Binds a request DTO class to the part of the request a route reads it from, which decides whether its `ApiPropertyNumber` and `ApiPropertyBoolean` properties convert text.
- * A query or a path is text, so each such property of the class, inherited ones included, gets the conversion on the class itself, and so does each DTO class nested in it through `@Type`.
+ * Binds a request DTO class to the part of the request a route reads it from, which decides whether its `ApiPropertyNumber` and `ApiPropertyBoolean` properties convert text and whether its `@ApiProperty*` lists take a lone value.
+ * A query or a path is text, so each such property of the class, inherited ones included, gets the text reading on the class itself, and so does each DTO class nested in it through `@Type`.
  * A JSON body converts nothing; the class, its parents and its nested classes are only recorded, so that one class is never read from both.
  * A property of a generated DTO already follows its DTO type, and a class without such properties is not recorded. Binding a class again to the same part changes nothing.
  * @param {unknown} dto - DTO class; anything else, such as `Object` or `String`, is ignored.
@@ -153,7 +153,7 @@ function collectNestedClasses(storage: TStorage, dto: TDtoClass): Array<TDtoClas
 
 /**
  * Lists the text conversion of each property a class reads, from the nearest class that declares an Automator transform for it.
- * A property is left out when that class converts its text already, or when an Automator decorator other than `ApiPropertyNumber` and `ApiPropertyBoolean` redeclares it.
+ * A property is left out when that class converts its text already, or when an Automator decorator that reads text and JSON alike, such as that of a single string, redeclares it.
  * @param {TStorage} storage - class-transformer metadata storage.
  * @param {object} dto - DTO class.
  * @returns {Map<string, TParser>} The conversion of each property that keeps its value as sent.
@@ -194,7 +194,7 @@ function collectParsers(storage: TStorage, dto: object): Map<string, TParser> {
  * @private
  */
 function createConflict(dto: object, textOrigin: string, jsonOrigin: string): Error {
-	return ErrorException(`DTO ${String((dto as { name?: string }).name)} is read from text in ${textOrigin} and from a JSON body in ${jsonOrigin}. Its ApiPropertyNumber and ApiPropertyBoolean properties convert text only in a query or a path, and a JSON body must send JSON numbers and booleans, so one class cannot serve both: declare a separate DTO for each`);
+	return ErrorException(`DTO ${String((dto as { name?: string }).name)} is read from text in ${textOrigin} and from a JSON body in ${jsonOrigin}. Its number and boolean properties convert text, and its list properties take a lone value, only in a query or a path; a JSON body must send JSON numbers, booleans and lists, so one class cannot serve both: declare a separate DTO for each`);
 }
 
 /**

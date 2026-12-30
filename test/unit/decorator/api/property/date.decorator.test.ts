@@ -224,7 +224,7 @@ describe("ApiPropertyDate", () => {
 			expect(validateSync(rejected).map((error) => error.constraints)).toEqual([{ isDateFormatValue: "each value in slots must be in HH:mm:ss format" }]);
 		});
 
-		it("parses each value of a DATE_TIME array and wraps a single value", () => {
+		it("parses each value of a DATE_TIME array and leaves a single JSON value for the array validator to refuse", () => {
 			class InstantArrayDto {
 				@ApiPropertyDate({
 					description: "instants",
@@ -240,10 +240,11 @@ describe("ApiPropertyDate", () => {
 				public instants!: Array<Date>;
 			}
 
-			const instance = plainToInstance(InstantArrayDto, { instants: "2026-03-01T00:00:00.000Z" });
+			const instance = plainToInstance(InstantArrayDto, { instants: ["2026-03-01T00:00:00.000Z"] });
 
 			expect(instance.instants.map((value: Date): string => value.toISOString())).toEqual(["2026-03-01T00:00:00.000Z"]);
 			expect(validateSync(instance)).toHaveLength(0);
+			expect(validateSync(plainToInstance(InstantArrayDto, { instants: "2026-03-01T00:00:00.000Z" }))[0]?.constraints?.isArray).toBe("instants must be an array");
 		});
 	});
 

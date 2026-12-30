@@ -462,7 +462,7 @@ Do not set `shouldKeepDiscriminatorProperty: false` on an `@ApiPropertyObject` r
 
 ## Number And Boolean Text In JSON Bodies
 
-Do not send `"5"` or `"true"` for an `ApiPropertyNumber` or `ApiPropertyBoolean` field of a JSON body: it returns the validation `400`, list items and nested objects included. Only a query, a path, and a form or multipart body convert canonical text. Do not reuse one hand-written DTO class for `@Body()` and for `@Query()` or `@Param()`: startup fails and names both routes, so declare one DTO for each. A `bigint` value stays a string through `BIGINT_STRING`.
+Do not send `"5"` or `"true"` for an `ApiPropertyNumber` or `ApiPropertyBoolean` field of a JSON body: it returns the validation `400`, list items and nested objects included. Only a query, a path, and a form or multipart body convert canonical text. Do not reuse one hand-written DTO class for `@Body()` and for `@Query()` or `@Param()`: startup fails and names both routes, so declare one DTO for each. A `bigint` value stays a string through `BIGINT_STRING`. Do not send a lone value for a list field of a JSON body either (`{ "countries": "RU" }`): from 7.0.0 it returns `400`; send `["RU"]`.
 
 ## Calendar Dates As `Date` Objects
 

@@ -11,8 +11,8 @@ import { ApiProperty, ApiResponseProperty } from "@nestjs/swagger";
 import { ApiPropertyGetArrayOptionsErrors } from "@utility/api/property-get-array-options-errors.utility";
 import { ApplyAutoDtoResponseExposure } from "@utility/apply-auto-dto-response-exposure.utility";
 import { ApplyAutoExpose } from "@utility/apply-auto-expose.utility";
-import { ClassTransformerAutomatorTransform } from "@utility/class-transformer/automator-transform.utility";
 import { RegisterManualDtoPropertyMetadata } from "@utility/dto/manual/property-metadata/register.utility";
+import { DtoRequestWireListTransform } from "@utility/dto/request-wire/list-transform.utility";
 import { ErrorException } from "@utility/error/exception.utility";
 import { WithResolvedPropertyEntity } from "@utility/with-resolved-property-entity.utility";
 import { ArrayUniqueItemsValidator } from "@validator/array-unique-items.validator";
@@ -235,7 +235,7 @@ function buildResponseDecorators(properties: TApiPropertyUuidProperties): Array<
 }
 
 /**
- * Builds the decorator that reads a lone request value of an array property as a one-item list.
+ * Builds the decorator that reads a lone text value of an array property as a one-item list, and leaves one in a JSON body for `IsArray` to refuse.
  * A request UUID keeps the letter case it was sent in: a route of `ApiMethod` refuses one that is not lower-case before any pipe runs.
  * @param {TApiPropertyUuidProperties} properties - The property configuration
  * @returns {Array<PropertyDecorator>} An array with the list transformer, empty for responses and single values
@@ -246,8 +246,8 @@ function buildTransformDecorators(properties: TApiPropertyUuidProperties): Array
 		return [];
 	}
 
-	// A lone value, such as `?ids=<uuid>`, is a one-item list, as for every list type; a comma list is one item, which is rejected.
-	return [ClassTransformerAutomatorTransform(({ value }: { value: unknown }): unknown => (value === undefined || value === null || Array.isArray(value) ? value : [value]), { toClassOnly: true })];
+	// A lone text value, such as `?ids=<uuid>`, is a one-item list, as for every list type; a comma list is one item, which is rejected. A JSON body must send a list.
+	return [DtoRequestWireListTransform()];
 }
 
 /**

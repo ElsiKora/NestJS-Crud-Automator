@@ -600,11 +600,11 @@ The route enforces some rules itself and leaves others to a host `ValidationPipe
 | Other request bodies of generated and custom routes                         | Not validated, except that a UUID must be lower-case                        | Validated by the body DTO            |
 | Query DTOs and other path parameters of custom routes                       | Not validated, except that a query UUID must be lower-case                  | Validated by the route's DTO         |
 
-The body and query rules in this guide, such as canonical integers and decimal numbers, `true` and `false` only for `BOOLEAN`, a single value for a single-value field, and a one-item list for a lone value of a list field, are what the generated and copied DTOs accept when a host pipe applies them. Number and boolean text is converted only where the request carries text; a JSON body must send JSON numbers and booleans, see [Text And JSON Values](#text-and-json-values). `BOOLEAN` and `NUMBER` properties check exactly the value the client sent, whatever the `@Expose` name of the property and the conversion options of the pipe: `enableImplicitConversion` does not turn `"false"` into `true`, `"016"` into `16`, or `true` into `1`, and a property exposed as `is_active` rejects `?is_active=no`.
+The body and query rules in this guide, such as canonical integers and decimal numbers, `true` and `false` only for `BOOLEAN`, a single value for a single-value field, and a list for a list field, are what the generated and copied DTOs accept when a host pipe applies them. Number and boolean text is converted only where the request carries text; a JSON body must send JSON numbers and booleans, see [Text And JSON Values](#text-and-json-values). `BOOLEAN` and `NUMBER` properties check exactly the value the client sent, whatever the `@Expose` name of the property and the conversion options of the pipe: `enableImplicitConversion` does not turn `"false"` into `true`, `"016"` into `16`, or `true` into `1`, and a property exposed as `is_active` rejects `?is_active=no`.
 
 Number text follows one rule wherever a request carries it: an integer is canonical decimal text (`^-?(0|[1-9]\d*)$`), and a `DOUBLE` is decimal text with an optional fraction and exponent (`^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$`). Empty, padded, hexadecimal, `+`-signed, and named text such as `""`, `" 16 "`, `0x10`, `+1`, `.5`, and `Infinity` returns `400`.
 
-A list field follows one rule for every type (number, integer, boolean, string, UUID, enum, and date): a lone value, such as `?counts=7`, is a one-item list (`[7]`), and repeated values (`?counts=1&counts=2`) are the list. A comma is not a separator: `?counts=1,2` is the single item `1,2`, which fails a number, boolean, UUID, enum, or date item with `400`, and a string item only passes when its own `pattern` allows a comma.
+A list field follows one rule for every type (number, integer, boolean, string, UUID, enum, and date): a lone value where the request carries text, such as `?counts=7`, is a one-item list (`[7]`), and repeated values (`?counts=1&counts=2`) are the list. A comma is not a separator: `?counts=1,2` is the single item `1,2`, which fails a number, boolean, UUID, enum, or date item with `400`, and a string item only passes when its own `pattern` allows a comma.
 
 PARAMETERS transformers, `validators`, and `BEFORE` subscribers can still replace path values, so the route checks the values it is about to use once more after them. A transformer that writes `not-a-uuid` into a `UUID` key gets the `400`, not a database error.
 
@@ -616,16 +616,16 @@ The OpenAPI path parameters come from the same DTO, so they state the type and f
 
 A query, a path, and a form or multipart body carry every value as text, so `ApiPropertyNumber` and `ApiPropertyBoolean` convert canonical text there: `?count=5` and `/items/5` give the number `5`, and `?isActive=true` gives `true`. A JSON body carries types, so it converts nothing: a number field must be a JSON number and a boolean field a JSON boolean. `{ "count": "5" }` and `{ "isActive": "true" }` return `400` with the same body and message as any invalid value (`count must be an integer number`, `isActive must be a boolean value`), under every host pipe, with or without `enableImplicitConversion`, and under any `@Expose` name. This holds for POST, PUT, and PATCH bodies of generated and custom routes alike.
 
-- Lists follow the rule per item: `?counts=1&counts=2` gives `[1, 2]`, and `{ "counts": [1, "2"] }` returns `400`. A lone value is a one-item list in both, so `{ "counts": 7 }` gives `[7]`.
+- Lists follow the rule per item: `?counts=1&counts=2` gives `[1, 2]`, and `{ "counts": [1, "2"] }` returns `400`. A lone value is a one-item list only in text, which cannot tell the two apart: `?counts=7` gives `[7]`. JSON can, so from 7.0.0 a JSON body must send a list for a list field of any type: `{ "counts": 7 }` and `{ "countries": "RU" }` return `400` (`counts must be an array`), and `{ "counts": [7] }` passes.
 - Nested objects follow the part of the request their outer DTO is read from: an `ApiPropertyObject` property or a hand-written nested DTO under `@Type` in a JSON body needs JSON numbers and booleans too.
 - No `ApiPropertyNumber` format is sent as text in JSON: `INTEGER` is an OpenAPI `integer` and `DOUBLE` an OpenAPI `number`. A `bigint` column is described with `ApiPropertyString` and `EApiPropertyStringType.BIGINT_STRING`, whose wire form is a string in every part of the request, so `{ "total": "5" }` is still accepted and stays the string `"5"`.
-- A form or multipart body on an `@ApiMethod` route, sent as `application/x-www-form-urlencoded` or `multipart/form-data` and parsed by the host's own parser, converts its fields as a query does.
+- A form or multipart body on an `@ApiMethod` route, sent as `application/x-www-form-urlencoded` or `multipart/form-data` and parsed by the host's own parser, converts its fields as a query does and takes a lone value of a list field.
 
 Each DTO class learns where it is read as follows:
 
 - A generated DTO follows its DTO type: QUERY and PARAMETERS DTOs convert, BODY DTOs do not. The same holds for `ApiPropertyCopy` properties of those DTOs.
 - A hand-written DTO class keeps values as sent until a route reads it from a query or a path: a `@Query()` or `@Param()` argument, whole or keyed such as `@Query("filter")`, or a configured `dto[EApiDtoType.QUERY]` or `dto[EApiDtoType.PARAMETERS]` of a generated route. A class read with `@Body()` stays strict. Routes of `@ApiRouteCustom` and generated routes bind their classes when they are declared, and every controller, plain Nest controllers included, is bound at startup. The binding covers inherited properties and the classes nested in the DTO through `@Type`, and it is made on the class itself.
-- One class cannot be read both from a JSON body and from a query or a path. Startup fails with an error that names the class and both routes, such as `DTO ItemDto is read from text in the query of route list in controller ItemController and from a JSON body in the body of route create in controller ItemController`. Declare a separate DTO for each. A subclass of a body DTO may serve as a query DTO, but a subclass of a query or path DTO cannot be a body DTO, because it inherits the conversion.
+- One class cannot be read both from a JSON body and from a query or a path. Startup fails with an error that names the class and both routes, such as `DTO ItemDto is read from text in the query of route list in controller ItemController and from a JSON body in the body of route create in controller ItemController`. Declare a separate DTO for each. The rule covers every class with an `ApiPropertyNumber` or `ApiPropertyBoolean` property, and from 7.0.0 every class with a list property of any type. A subclass of a body DTO may serve as a query DTO, but a subclass of a query or path DTO cannot be a body DTO, because it inherits the conversion.
 - A class you only pass to `plainToInstance` yourself, outside any route, keeps values as sent.
 
 ## Validation in Subscribers
@@ -657,6 +657,17 @@ export class UserValidationSubscriber extends ApiRouteSubscriberBase<UserEntity>
 ```
 
 ## Migration Notes
+
+### 7.0.0
+
+A JSON body no longer takes a lone value for a list field. Before 7.0.0 `{ "countries": "RU" }` became `["RU"]` under a host pipe, although the OpenAPI schema declares an array; now it returns `400` with the usual validation body (`countries must be an array`). This holds for string, UUID, enum, date, number, and boolean lists, nested objects included. Queries, paths, and form or multipart bodies still read a lone value as a one-item list. See [Text And JSON Values](#text-and-json-values).
+
+Check your application:
+
+- Send a JSON array for every list field of a request body, also for one item. A client generated from the OpenAPI document already does.
+- A hand-written DTO class with a list field of any type that is read both with `@Body()` and with `@Query()` or `@Param()` now fails at startup, as one with number or boolean fields already did: split it into a body DTO and a query or path DTO. A subclass is enough: `class ItemQueryDto extends ItemBodyDto {}` reads the query.
+- A form body on a plain Nest route, outside `@ApiMethod`, is read as JSON, so a list field sent once there returns `400`. Declare the route with `@ApiMethod` or `@ApiRouteCustom`.
+- A DTO class you convert yourself with `plainToInstance` outside a route keeps a lone value as sent.
 
 ### 5.1.0
 
@@ -698,7 +709,7 @@ Check your application:
 
 - `BOOLEAN` values accept only `true` and `false`, as JSON booleans or as that exact text: in paths and list filters always, and in query DTOs and bodies under a host pipe, with or without `enableImplicitConversion` and under any `@Expose` name. `1`, `0`, `yes`, `no`, and `TRUE` now return `400`, and `"false"` is never read as `true`.
 - `DOUBLE` text must be decimal text with an optional fraction and exponent, in query DTOs and bodies under a host pipe and in list filters: `""`, `" 16 "`, `0x10`, `+1`, and `.5` now return `400` instead of becoming `0` or `16`.
-- A lone query or body value for a list field of any type now becomes a one-item list, as `BOOLEAN` and `DATE` lists already did: `?counts=7` is `[7]` under a host pipe instead of `400`. A comma list such as `?counts=1,2` stays `400` for typed items.
+- A lone query or body value for a list field of any type now becomes a one-item list, as `BOOLEAN` and `DATE` lists already did: `?counts=7` is `[7]` under a host pipe instead of `400`. A comma list such as `?counts=1,2` stays `400` for typed items. From 7.0.0 a JSON body must send a list, see [7.0.0](#700).
 - `NUMBER` properties of request DTOs check the value the client sent instead of a value `@Type(() => Number)` or `enableImplicitConversion` already converted: a JSON `true` or `"016"` for an integer returns `400` under every host pipe, under any `@Expose` name.
 - An empty query or body value is one empty item, checked by the item rule: an optional `DATE` or `DATE_TIME` field, single or list, given `""` (such as `?days=`) now returns `400` instead of dropping the value, as `NUMBER`, `BOOLEAN`, `UUID`, and `ENUM` already did. A string list gives `[""]` only if its item rules allow an empty string.
 - A single integer value sent as a list, such as `{ "count": ["7"] }` or `?count=1&count=2` for a single-value query field, now returns `400` under a host pipe instead of using the first item.
