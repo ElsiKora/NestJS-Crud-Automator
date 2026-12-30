@@ -514,7 +514,7 @@ export class ApiFunctionKeyPageLoader {
 	 * @template E The entity type
 	 * @param {Repository<E>} repository - Repository of the read
 	 * @param {O} options - Find options of the read
-	 * @returns {O} The options themselves when nothing binds or passes on, otherwise a copy with the bound where clause and the same prototype
+	 * @returns {O} The options themselves when the where clause holds no operator and nothing binds or passes on, otherwise a copy with a where clause of its own and the same prototype
 	 */
 	private static bindOptions<O extends FindOneOptions<E>, E extends ObjectLiteral>(repository: Repository<E>, options: O): O {
 		const where: unknown = options.where;
@@ -529,12 +529,13 @@ export class ApiFunctionKeyPageLoader {
 		// Bounds pass on to the joined columns first, so the copies bind like the conditions they copy.
 		const boundWhere: unknown = this.bindBranch(driver, repository.metadata, ApiFunctionJoinColumnBound.propagate(repository.metadata, where, options.withDeleted === true));
 
-		if (boundWhere === where) {
+		// TypeORM transforms the operands of a column with a `transformer` inside the operator, so a read works on operators of its own: the caller can use the same ones again, and a bound passed on, which sits under two columns, is transformed once for each.
+		const ownWhere: unknown = this.copyConditions(repository.metadata, boundWhere);
+
+		if (ownWhere === where) {
 			return options;
 		}
 
-		// A bound passed on sits under two columns, and each of them transforms its operand.
-		const ownWhere: unknown = this.copyConditions(repository.metadata, boundWhere);
 		const boundOptions: O = Object.create(Object.getPrototypeOf(options) as null | object) as O;
 
 		for (const key of Reflect.ownKeys(options)) {

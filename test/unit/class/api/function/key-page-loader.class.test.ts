@@ -738,7 +738,9 @@ describe("ApiFunctionKeyPageLoader", () => {
 
 			await ApiFunctionKeyPageLoader.findMany(oracleInstants, options);
 
-			expect(find.mock.calls[0]?.[0]).toBe(options);
+			// A copy with operators of its own, whose operands are as the caller gave them.
+			expect(find.mock.calls[0]?.[0]).not.toBe(options);
+			expect(find.mock.calls[0]?.[0]).toStrictEqual(options);
 		});
 
 		it("hands the transformer of a timestamp column each Date of a composed condition once and keeps the Dates", async () => {
@@ -754,16 +756,18 @@ describe("ApiFunctionKeyPageLoader", () => {
 		});
 
 		it.each([
-			["Not of one operator on a transformed timestamp column", { localTransformedAt: Not(MoreThan(INSTANT)) }],
-			["And on a timestamp column without a transformer", { localAt: And(MoreThanOrEqual(INSTANT), LessThan(LATER)) }],
-			["And on a transformed integer column", { count: And(MoreThanOrEqual(1), LessThan(5)) }],
-		])("leaves %s to TypeORM", async (_label, where) => {
+			["Not of one operator on a transformed timestamp column", () => ({ localTransformedAt: Not(MoreThan(INSTANT)) })],
+			["And on a timestamp column without a transformer", () => ({ localAt: And(MoreThanOrEqual(INSTANT), LessThan(LATER)) })],
+			["And on a transformed integer column", () => ({ count: And(MoreThanOrEqual(1), LessThan(5)) })],
+		])("leaves %s to TypeORM", async (_label, createWhere: () => object) => {
 			const find = vi.spyOn(instants, "find");
-			const options = { where: where as never };
+			const options = { where: createWhere() as never };
 
 			await ApiFunctionKeyPageLoader.findMany(instants, options);
 
-			expect(find.mock.calls[0]?.[0]).toBe(options);
+			// TypeORM transforms the operands inside a copy, and the operators of the caller keep their own.
+			expect(find.mock.calls[0]?.[0]).not.toBe(options);
+			expect(options).toStrictEqual({ where: createWhere() });
 		});
 
 		it("hands the transformer no operand of an operator that binds none", async () => {
@@ -783,7 +787,9 @@ describe("ApiFunctionKeyPageLoader", () => {
 
 			await ApiFunctionKeyPageLoader.findMany(instants, options);
 
-			expect(find.mock.calls[0]?.[0]).toBe(options);
+			// TypeORM transforms the operand inside a copy, and the operator of the caller keeps its own.
+			expect(find.mock.calls[0]?.[0]).not.toBe(options);
+			expect(options).toStrictEqual({ where: { localTransformedAt: MoreThan(INSTANT) } });
 			expect(entityQueries[0]?.parameters).toEqual([new Date("1800-06-01T12:00:01.000Z")]);
 		});
 
