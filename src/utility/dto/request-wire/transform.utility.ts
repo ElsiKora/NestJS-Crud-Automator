@@ -9,7 +9,7 @@ import { GetAutoDtoContext } from "@utility/get/auto-dto-context.utility";
 /**
  * Registers the request transform of a property whose value reads differently in text and in JSON.
  * A property of a generated QUERY or PARAMETERS DTO always reads text. Any other property reads JSON, unless the value came in a form or multipart body;
- * the text reading stays on its transform for `DtoRequestWireBindDto`, which adds it to a DTO class that a route reads from a query or a path.
+ * the text reading stays on its transform for `DtoRequestWireBindDto`, which puts it in place of this transform in a DTO class that a route reads from a query or a path.
  * @param {(parameters: TransformFnParams) => unknown} readText - Reads the value of a query, a path, or a form or multipart body.
  * @param {(parameters: TransformFnParams) => unknown} readJson - Reads the value of a JSON body.
  * @returns {PropertyDecorator} Decorator that registers the transform on the property.

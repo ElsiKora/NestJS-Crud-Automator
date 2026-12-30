@@ -16,6 +16,18 @@ export class DtoFormBodySource {
 	}
 
 	/**
+	 * Remembers a copy of an object of a form or multipart body, such as a body without its discriminator; a copy of any other object is left alone.
+	 * @param {object} source - Object the copy was made from.
+	 * @param {object} copy - The copy, whose nested objects are those of the source.
+	 * @returns {void}
+	 */
+	public static inherit(source: object, copy: object): void {
+		if (SOURCES.has(source)) {
+			SOURCES.add(copy);
+		}
+	}
+
+	/**
 	 * Remembers the body and every object inside it when the request sends a form or multipart body.
 	 * @param {Array<string> | string | undefined} contentType - `content-type` header of the request.
 	 * @param {unknown} body - Parsed request body.

@@ -105,6 +105,17 @@ class E2eScalarWireCustomBodyDto {
 	public count?: number;
 }
 
+class E2eScalarWireVariantDto {
+	@ApiPropertyNumber(COUNT)
+	public count?: number;
+
+	@ApiPropertyString({ description: "kind", entity: E2eScalarWireEntityReference, exampleValue: "item", format: EApiPropertyStringType.STRING, isRequired: false, maxLength: 10, minLength: 1, pattern: "/^[a-z]+$/" })
+	public kind?: string;
+
+	@ApiPropertyString(NAMES)
+	public names?: Array<string>;
+}
+
 class E2eScalarWirePlainQueryDto {
 	@ApiPropertyNumber(COUNT)
 	public count?: number;
@@ -191,6 +202,16 @@ class E2eScalarWireController {
 		route: { method: RequestMethod.POST, path: "custom" },
 	})
 	public customBody(@Body() body: E2eScalarWireCustomBodyDto): unknown {
+		return body;
+	}
+
+	@ApiRouteCustom<E2eScalarWireItemEntity>({
+		dto: { [EApiDtoType.BODY]: { discriminator: { mapping: { item: E2eScalarWireVariantDto }, propertyName: "kind", shouldKeepDiscriminatorProperty: false }, type: [E2eScalarWireVariantDto] } },
+		resource: { action: "scalarWire.variantBody", entity: E2eScalarWireItemEntity },
+		response: { serialization: { isEnabled: false }, status: HttpStatus.OK, type: E2eScalarWireResponseDto },
+		route: { method: RequestMethod.POST, path: "variant" },
+	})
+	public variantBody(@Body() body: E2eScalarWireVariantDto): unknown {
 		return body;
 	}
 
@@ -381,6 +402,12 @@ describe.each([
 			const response: IE2eScalarWireResponse = await send(`${base}/scalar-wire/body`, "POST", "counts=7&flags=true&names=abc", "application/x-www-form-urlencoded");
 
 			expect(response).toEqual({ body: { counts: [7], flags: [true], names: ["abc"] }, status: HttpStatus.OK });
+		});
+
+		it("reads the text of a discriminated form body whose discriminator is dropped, and refuses it in JSON", async () => {
+			expect(await send(`${base}/scalar-wire/variant`, "POST", "kind=item&count=5&names=abc", "application/x-www-form-urlencoded")).toEqual({ body: { count: 5, names: ["abc"] }, status: HttpStatus.OK });
+			expect((await send(`${base}/scalar-wire/variant`, "POST", { kind: "item", names: "abc" })).status).toBe(HttpStatus.BAD_REQUEST);
+			expect(await send(`${base}/scalar-wire/variant`, "POST", { count: 5, kind: "item", names: ["abc"] })).toEqual({ body: { count: 5, names: ["abc"] }, status: HttpStatus.OK });
 		});
 
 		it("refuses non-canonical text in a form body", async () => {

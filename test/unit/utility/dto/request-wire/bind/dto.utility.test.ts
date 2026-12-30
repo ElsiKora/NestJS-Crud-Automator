@@ -11,7 +11,7 @@ import { EApiDtoType, EApiPropertyDateIdentifier, EApiPropertyDateType, EApiProp
 import { PickType } from "@nestjs/swagger";
 import { DtoAutoContextPop, DtoAutoContextPush } from "@utility/dto/auto/context";
 import { DtoRequestWireBindDto } from "@utility/dto/request-wire/bind";
-import { plainToInstance } from "class-transformer";
+import { plainToInstance, Transform } from "class-transformer";
 import { defaultMetadataStorage } from "class-transformer/cjs/storage.js";
 import { validateSync } from "class-validator";
 import { describe, expect, it } from "vitest";
@@ -19,6 +19,7 @@ import { describe, expect, it } from "vitest";
 class RequestWireEntity {}
 
 const COUNT_OPTIONS = { description: "count", entity: RequestWireEntity, exampleValue: 1, format: EApiPropertyNumberType.INTEGER, isRequired: false, maximum: 100, minimum: 0, multipleOf: 1 } as const;
+const NAMES_OPTIONS = { description: "names", entity: RequestWireEntity, exampleValue: ["a"] as Array<string>, format: EApiPropertyStringType.STRING, isArray: true, isRequired: false, isUniqueItems: false, maxItems: 5, maxLength: 5, minItems: 1, minLength: 1, pattern: "/^.+$/" } as const;
 const FLAG_OPTIONS = { description: "flag", entity: RequestWireEntity, isRequired: false } as const;
 
 /**
@@ -119,7 +120,7 @@ describe("DtoRequestWireBindDto", () => {
 		expect(read(BodyDto, { items: [{ count: 5, flag: true }] }).errors).toEqual([]);
 	});
 
-	it("adds the conversion once however often a class is bound", () => {
+	it("reads the same however often a class is bound, and writes nothing to it", () => {
 		const dto: new () => object = createScalarDto();
 
 		class QueryDto extends dto {}
@@ -127,7 +128,7 @@ describe("DtoRequestWireBindDto", () => {
 		DtoRequestWireBindDto(QueryDto, EApiDtoType.QUERY, "a test query");
 		DtoRequestWireBindDto(QueryDto, EApiDtoType.QUERY, "another test query");
 
-		expect(defaultMetadataStorage._transformMetadatas.get(QueryDto)?.get("count")).toHaveLength(1);
+		expect(defaultMetadataStorage._transformMetadatas.get(QueryDto)?.get("count")).toBeUndefined();
 		expect(read(QueryDto, { count: "5" }).instance.count).toBe(5);
 	});
 
@@ -161,16 +162,77 @@ describe("DtoRequestWireBindDto", () => {
 		}).toThrow(/DTO ScalarDto is read from text in the query of route [ab] and from a JSON body in the body of route [ab]\. .* declare a separate DTO for each$/);
 	});
 
-	it("refuses a query class that a body class inherits from, which would inherit its conversion", () => {
+	it("lets a body class inherit from a query class, and reads JSON in it", () => {
 		const parent: new () => object = createScalarDto();
 
 		class BodyDto extends parent {}
 
 		DtoRequestWireBindDto(parent, EApiDtoType.QUERY, "the query of route a");
+		DtoRequestWireBindDto(BodyDto, EApiDtoType.BODY, "the body of route b");
 
-		expect(() => {
-			DtoRequestWireBindDto(BodyDto, EApiDtoType.BODY, "the body of route b");
-		}).toThrow("DTO ScalarDto is read from text in the query of route a and from a JSON body in the body of route b");
+		expect(read(parent, { count: "5" }).instance.count).toBe(5);
+		expect(read(BodyDto, { count: "5" }).errors).toEqual(["count"]);
+	});
+
+	it("reads JSON in a mapped type made from a class that is bound to a query already", () => {
+		class QueryDto {
+			@ApiPropertyNumber(COUNT_OPTIONS)
+			public count?: unknown;
+
+			@ApiPropertyString(NAMES_OPTIONS)
+			public names?: Array<string>;
+		}
+
+		DtoRequestWireBindDto(QueryDto, EApiDtoType.QUERY, "the query of route a");
+
+		class PickedBodyDto extends PickType(QueryDto, ["count", "names"] as const) {}
+
+		DtoRequestWireBindDto(PickedBodyDto, EApiDtoType.BODY, "the body of route b");
+
+		expect(read(QueryDto, { count: "5", names: "a" })).toEqual({ errors: [], instance: { count: 5, names: ["a"] } });
+		expect(read(PickedBodyDto, { count: "5", names: "a" }).errors).toEqual(["count", "names"]);
+		expect(read(PickedBodyDto, { count: 5, names: ["a"] }).errors).toEqual([]);
+	});
+
+	it("runs a transform of the application in a query class before or after the text reading, as declared", () => {
+		class SplitDto {
+			@Transform(({ value }: { value: string }): Array<string> => value.split(","))
+			@ApiPropertyString(NAMES_OPTIONS)
+			public names?: Array<string>;
+		}
+
+		class UpperDto {
+			@ApiPropertyString(NAMES_OPTIONS)
+			@Transform(({ value }: { value: Array<string> }): Array<string> => value.map((item: string): string => item.toUpperCase()))
+			public names?: Array<string>;
+		}
+
+		class InheritedUpperDto extends UpperDto {}
+
+		for (const dto of [SplitDto, UpperDto, InheritedUpperDto]) {
+			DtoRequestWireBindDto(dto, EApiDtoType.QUERY, "a test query");
+		}
+
+		expect(read(SplitDto, { names: "a,b" })).toEqual({ errors: [], instance: { names: ["a", "b"] } });
+		expect(read(SplitDto, { names: "a" })).toEqual({ errors: [], instance: { names: ["a"] } });
+		expect(read(UpperDto, { names: "a" })).toEqual({ errors: [], instance: { names: ["A"] } });
+		expect(read(InheritedUpperDto, { names: "a" })).toEqual({ errors: [], instance: { names: ["A"] } });
+	});
+
+	it("reads the nearest declaration of a property a query class redeclares", () => {
+		class ListDto {
+			@ApiPropertyString(NAMES_OPTIONS)
+			public names?: unknown;
+		}
+
+		class SingleQueryDto extends ListDto {
+			@ApiPropertyNumber(COUNT_OPTIONS)
+			declare public names?: unknown;
+		}
+
+		DtoRequestWireBindDto(SingleQueryDto, EApiDtoType.QUERY, "a test query");
+
+		expect(read(SingleQueryDto, { names: "5" }).instance.names).toBe(5);
 	});
 
 	it("lets a class without number, boolean or list properties serve a body and a query", () => {

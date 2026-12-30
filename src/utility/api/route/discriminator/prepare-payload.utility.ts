@@ -1,5 +1,7 @@
 import type { TApiRouteDiscriminatedDtoProperties } from "@type/decorator/api/route";
 
+import { DtoFormBodySource } from "@class/utility/dto/form-body-source.class";
+
 /**
  * Removes the discriminator property from a root DTO payload when the config requests it.
  * @param {TApiRouteDiscriminatedDtoProperties} properties - Route-level discriminated DTO config.
@@ -11,9 +13,13 @@ export function ApiRoutePrepareDiscriminatedDtoPayload(properties: TApiRouteDisc
 		return payload;
 	}
 
-	return Object.fromEntries(
+	const prepared: Record<string, unknown> = Object.fromEntries(
 		Object.entries(payload as Record<string, unknown>).filter(([key]: [string, unknown]): boolean => {
 			return key !== properties.discriminator.propertyName;
 		}),
 	);
+
+	DtoFormBodySource.inherit(payload, prepared);
+
+	return prepared;
 }
