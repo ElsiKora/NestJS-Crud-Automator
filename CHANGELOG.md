@@ -1,3 +1,16 @@
+# [7.0.0](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v6.1.1...v7.0.0) (2026-12-30)
+
+- feat(dto)!: refuse a lone value for a list in a json body ([b27b193](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/b27b193af888be457b7940b8fa13abb2a5aee4bf))
+
+### Bug Fixes
+
+- **dto:** bind the configured dtos of a custom route at startup too ([d5406b6](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/d5406b64655b132f6b956188f657d8726d864a23))
+- **dto:** read text in place in a class bound to a query or a path ([69a260b](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/69a260b46c7a0530d48a975f447772fa5601b500))
+
+### BREAKING CHANGES
+
+- a lone value for a list property in a JSON body answers 400, send an array. A hand-written DTO class with a list property read both from a JSON body and from a query or a path fails at startup, declare a class for each. A form body on a plain Nest route outside ApiMethod is read as JSON.
+
 ## [6.1.1](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v6.1.0...v6.1.1) (2026-12-30)
 
 ### Bug Fixes
