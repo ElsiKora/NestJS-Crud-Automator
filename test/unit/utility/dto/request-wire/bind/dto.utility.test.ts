@@ -219,6 +219,32 @@ describe("DtoRequestWireBindDto", () => {
 		expect(read(InheritedUpperDto, { names: "a" })).toEqual({ errors: [], instance: { names: ["A"] } });
 	});
 
+	it("gives a transform above a number the text as sent, and one below it the number", () => {
+		const received: Array<unknown> = [];
+		const keep = ({ value }: { value: unknown }): unknown => {
+			received.push(value);
+
+			return value;
+		};
+
+		class QueryDto {
+			@Transform(keep)
+			@ApiPropertyNumber(COUNT_OPTIONS)
+			@Transform(keep)
+			public count?: unknown;
+		}
+
+		class InheritedQueryDto extends QueryDto {}
+
+		for (const dto of [QueryDto, InheritedQueryDto]) {
+			DtoRequestWireBindDto(dto, EApiDtoType.QUERY, "a test query");
+
+			expect(read(dto, { count: "5" }).instance.count).toBe(5);
+		}
+
+		expect(received).toEqual(["5", 5, "5", 5]);
+	});
+
 	it("reads the nearest declaration of a property a query class redeclares", () => {
 		class ListDto {
 			@ApiPropertyString(NAMES_OPTIONS)

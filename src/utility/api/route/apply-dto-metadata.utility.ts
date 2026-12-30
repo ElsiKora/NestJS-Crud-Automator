@@ -5,6 +5,7 @@ import type { Type } from "@nestjs/common";
 import type { TApiControllerPropertiesRoute } from "@type/decorator/api/controller";
 import type { TApiRouteDiscriminatedDtoProperties } from "@type/decorator/api/route";
 
+import { REQUEST_WIRE_DTO_CONSTANT } from "@constant/dto/request-wire.constant";
 import { SWAGGER_METADATA_CONSTANT } from "@constant/swagger";
 import { EApiDtoType, EApiRouteType } from "@enum/decorator/api";
 import { applyDecorators } from "@nestjs/common";
@@ -16,7 +17,7 @@ import { ApiRouteBuildDiscriminatedDtoOpenApiSchema, ApiRouteIsDiscriminatedDtoP
 import { ApiRouteCollectDtoWithRegisteredChildren } from "@utility/api/route/dto-collect-with-registered-children.utility";
 import { CamelCaseString } from "@utility/camel-case-string.utility";
 import { DtoGenerate } from "@utility/dto";
-import { DtoRequestWireBindDto, DtoRequestWireBindRoute } from "@utility/dto/request-wire/bind";
+import { DtoRequestWireBindRoute } from "@utility/dto/request-wire/bind";
 import { ErrorException } from "@utility/error/exception.utility";
 import { GenerateEntityInformation } from "@utility/generate-entity-information.utility";
 
@@ -64,16 +65,18 @@ export function ApiRouteApplyDtoMetadata<E extends IApiBaseEntity>(target: objec
 	}
 
 	// A configured DTO counts where the route reads it even without an argument: the guard runs the PARAMETERS DTO on the path values.
-	const routeOrigin: string = `route ${handlerName} in controller ${target.constructor.name}`;
-
+	// The startup pass binds them again, because a DTO whose `entity` resolves late has no properties yet.
+	Reflect.defineMetadata(
+		REQUEST_WIRE_DTO_CONSTANT.CONFIGURED_DTOS_METADATA_KEY,
+		new Map<EApiDtoType, Array<unknown>>([
+			[EApiDtoType.BODY, ApiRouteIsDiscriminatedDtoProperties(bodyDto) ? bodyDto.type : [bodyDto]],
+			[EApiDtoType.PARAMETERS, [parametersDto]],
+			[EApiDtoType.QUERY, [queryDto]],
+		]),
+		target,
+		propertyKey,
+	);
 	DtoRequestWireBindRoute(target.constructor, propertyKey);
-
-	for (const dto of ApiRouteIsDiscriminatedDtoProperties(bodyDto) ? bodyDto.type : [bodyDto]) {
-		DtoRequestWireBindDto(dto, EApiDtoType.BODY, `the body of ${routeOrigin}`);
-	}
-
-	DtoRequestWireBindDto(parametersDto, EApiDtoType.PARAMETERS, `the parameters of ${routeOrigin}`);
-	DtoRequestWireBindDto(queryDto, EApiDtoType.QUERY, `the query of ${routeOrigin}`);
 
 	const requestDtos: Array<Type<unknown>> = [];
 
