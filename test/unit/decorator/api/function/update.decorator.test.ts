@@ -569,6 +569,9 @@ function createPatchFixture() {
 	const metadata = {
 		columns,
 		deleteDateColumn: undefined as (typeof columns)[number] | undefined,
+		findColumnWithPropertyPathStrict: (propertyPath: string) => columns.find((column) => column.propertyPath === propertyPath),
+		findEmbeddedWithPropertyPath: (_propertyPath: string): undefined => undefined,
+		findRelationWithPropertyPath: (propertyPath: string) => relations.find((relation) => relation.propertyPath === propertyPath),
 		hasEmbeddedWithPropertyPath: (_propertyPath: string): boolean => false,
 		hasRelationWithPropertyPath: (propertyPath: string): boolean => relations.some((relation) => relation.propertyPath === propertyPath),
 		primaryColumns: columns.filter((column) => column.isPrimary),

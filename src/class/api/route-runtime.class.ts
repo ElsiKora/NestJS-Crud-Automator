@@ -36,6 +36,7 @@ import { ApiControllerGetListCursorRuntime } from "@class/api/controller/get-lis
 import { ApiControllerGetListQueryRuntime } from "@class/api/controller/get-list/query";
 import { ApiControllerRequestRelationsValidator } from "@class/api/controller/request-relations-validator.class";
 import { ApiFunctionContextStorage } from "@class/api/function/context-storage.class";
+import { ApiFunctionKeyPageLoader } from "@class/api/function/key-page-loader.class";
 import { ApiFunctionPrincipalStorage } from "@class/api/function/principal-storage.class";
 import { ApiFunctionTransactionRuntime } from "@class/api/function/transaction/runtime.class";
 import { ApiServiceBase } from "@class/api/service-base.class";
@@ -1033,13 +1034,16 @@ export class ApiRouteRuntime {
 	 * @throws {InternalServerErrorException} When the where clause names several rows.
 	 */
 	private static async findKeyMatches<E extends IApiBaseEntity>(service: ApiServiceBase<E>, where: NonNullable<TApiAuthorizationScopeWhere<E>>, primaryFields: ReadonlyArray<string>, eventManager: EntityManager | undefined): Promise<Array<E>> {
-		const matches: { entities: Array<E>; raw: Array<unknown> } = await this.resolveActiveRepository(service, eventManager)
+		const repository: Repository<E> = this.resolveActiveRepository(service, eventManager);
+
+		const matches: { entities: Array<E>; raw: Array<unknown> } = await repository
 			.createQueryBuilder()
 			.setFindOptions({
 				// eslint-disable-next-line @elsikora/typescript/naming-convention
 				loadEagerRelations: false,
 				select: Object.fromEntries(primaryFields.map((field: string): [string, boolean] => [field, true])) as FindOptionsSelect<E>,
-				where,
+				// The read or write that follows uses the same scope, so this statement must leave its operators alone.
+				where: ApiFunctionKeyPageLoader.copyConditions(repository.metadata, where),
 			})
 			.distinct(true)
 			.limit(PATH_MATCH_LIMIT)

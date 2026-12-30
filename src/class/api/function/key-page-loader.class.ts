@@ -102,6 +102,18 @@ export class ApiFunctionKeyPageLoader {
 	}
 
 	/**
+	 * Copies every find operator of a where clause, see `copyOperator`.
+	 * TypeORM transforms operands inside the operator, so a statement that shares its where clause with another one, such as a check before a write, must run on a copy: the second statement would transform the operands again and match other rows.
+	 * @template W - Where clause type.
+	 * @param {EntityMetadata} metadata - Metadata of the entity the where clause filters
+	 * @param {W} where - Where clause or an array of its branches
+	 * @returns {W} The where clause itself when no column condition of it is an operator, otherwise a copy with operators of its own
+	 */
+	public static copyConditions<W>(metadata: EntityMetadata, where: W): W {
+		return this.mapConditions(metadata, where, (_column: TTypeOrmColumnMetadata, condition: unknown): unknown => this.copyOperator(condition)) as W;
+	}
+
+	/**
 	 * Finds entities and counts all matches like `Repository.findAndCount` with exact temporal page keys.
 	 * @template E The entity type
 	 * @param {Repository<E>} repository - Repository to read from
@@ -514,7 +526,7 @@ export class ApiFunctionKeyPageLoader {
 	 * @template E The entity type
 	 * @param {Repository<E>} repository - Repository of the read
 	 * @param {O} options - Find options of the read
-	 * @returns {O} The options themselves when the where clause holds no operator and nothing binds or passes on, otherwise a copy with a where clause of its own and the same prototype
+	 * @returns {O} The options themselves when no column condition is an operator and nothing binds or passes on, otherwise a copy with a where clause of its own and the same prototype
 	 */
 	private static bindOptions<O extends FindOneOptions<E>, E extends ObjectLiteral>(repository: Repository<E>, options: O): O {
 		const where: unknown = options.where;
@@ -563,16 +575,6 @@ export class ApiFunctionKeyPageLoader {
 		builder.expressionMap.wheres = builder.expressionMap.wheres.map((clause: SelectQueryBuilder<E>["expressionMap"]["wheres"][number]): SelectQueryBuilder<E>["expressionMap"]["wheres"][number] => (typeof clause.condition === "string" ? { ...clause, condition: `(${clause.condition})` } : clause));
 
 		return builder;
-	}
-
-	/**
-	 * Copies every find operator of a where clause, see `copyOperator`.
-	 * @param {EntityMetadata} metadata - Metadata of the entity the where clause filters
-	 * @param {unknown} where - Where clause or an array of its branches
-	 * @returns {unknown} The where clause itself when it holds no operator, otherwise a copy with operators of its own
-	 */
-	private static copyConditions(metadata: EntityMetadata, where: unknown): unknown {
-		return this.mapConditions(metadata, where, (_column: TTypeOrmColumnMetadata, condition: unknown): unknown => this.copyOperator(condition));
 	}
 
 	/**

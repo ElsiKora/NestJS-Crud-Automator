@@ -2,6 +2,7 @@ import type { IApiBaseEntity } from "@interface/api-base-entity.interface";
 import type { TTypeOrmColumnMetadata } from "@type/utility/typeorm";
 import type { FindOptionsSelect, FindOptionsWhere, Repository } from "typeorm";
 
+import { ApiFunctionKeyPageLoader } from "@class/api/function/key-page-loader.class";
 import { DATABASE_DRIVER_TYPE_CONSTANT } from "@constant/database-driver-type.constant";
 import { DatabaseTypeOrmAssertRequiredWhere } from "@utility/database/typeorm/assert/required-where.utility";
 
@@ -26,7 +27,8 @@ export async function DatabaseTypeOrmLockRow<E extends IApiBaseEntity>(repositor
 		loadEagerRelations: false,
 		lock: DATABASE_DRIVER_TYPE_CONSTANT.ROW_LOCK_UNSUPPORTED.has(driverType) ? undefined : { mode: "pessimistic_write", tables: DATABASE_DRIVER_TYPE_CONSTANT.ROW_LOCK_NAMES_TABLE.has(driverType) ? [repository.metadata.tableNameWithoutPrefix] : undefined },
 		select: Object.fromEntries(repository.metadata.primaryColumns.map((column: TTypeOrmColumnMetadata): [string, boolean] => [column.propertyName, true])) as FindOptionsSelect<E>,
-		where,
+		// The write that follows uses the same conditions, so this statement must leave their operators alone.
+		where: ApiFunctionKeyPageLoader.copyConditions(repository.metadata, where),
 		withDeleted: isWithDeleted,
 	});
 
