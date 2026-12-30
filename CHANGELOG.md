@@ -1,3 +1,10 @@
+## [6.1.1](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v6.1.0...v6.1.1) (2026-12-30)
+
+### Bug Fixes
+
+- **api:** hold a scope on a transformed column for every statement of a request ([18e539f](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/18e539f1ffcb246d0329f6ef7d33ef854032fcd5))
+- **api:** leave the find operators of a service caller alone ([d3c288a](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/d3c288a91380fc2b76a8e161b9c08f43d2442c3d))
+
 # [6.1.0](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v6.0.2...v6.1.0) (2026-12-29)
 
 ### Bug Fixes
