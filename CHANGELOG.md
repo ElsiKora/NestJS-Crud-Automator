@@ -1,3 +1,9 @@
+## [7.0.2](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v7.0.1...v7.0.2) (2026-12-31)
+
+### Bug Fixes
+
+- **error:** name error classes of up to 128 characters in log evidence ([2d71d0d](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/2d71d0dd4963880f16c2d43745d1eb19b34ba4ee))
+
 ## [7.0.1](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v7.0.0...v7.0.1) (2026-12-31)
 
 # [7.0.0](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v6.1.1...v7.0.0) (2026-12-30)
