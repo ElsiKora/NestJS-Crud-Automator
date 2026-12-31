@@ -1,3 +1,5 @@
+## [7.0.1](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v7.0.0...v7.0.1) (2026-12-31)
+
 # [7.0.0](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v6.1.1...v7.0.0) (2026-12-30)
 
 - feat(dto)!: refuse a lone value for a list in a json body ([b27b193](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/b27b193af888be457b7940b8fa13abb2a5aee4bf))
