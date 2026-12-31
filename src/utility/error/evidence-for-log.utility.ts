@@ -1,4 +1,4 @@
-const ERROR_TYPE_TOKEN_PATTERN: RegExp = /^[A-Za-z][A-Za-z0-9]{0,63}$/u;
+const ERROR_TYPE_TOKEN_PATTERN: RegExp = /^[A-Za-z][A-Za-z0-9]{0,127}$/u;
 const MAXIMUM_VISITED_OBJECTS: number = 8;
 const SQL_STATE_PATTERN: RegExp = /^[0-9A-Z]{5}$/u;
 

@@ -38,8 +38,8 @@ describe("FormatErrorEvidenceForLog", () => {
 		defineDataProperty(error, "name", "Query.Failed");
 
 		expect(FormatErrorEvidenceForLog(error)).toBe("errorType=UnknownError");
-		expect(FormatErrorEvidenceForLog({ name: "A".repeat(64) })).toBe(`errorType=${"A".repeat(64)}`);
-		expect(FormatErrorEvidenceForLog({ name: "A".repeat(65) })).toBe("errorType=UnknownError");
+		expect(FormatErrorEvidenceForLog({ name: "A".repeat(128) })).toBe(`errorType=${"A".repeat(128)}`);
+		expect(FormatErrorEvidenceForLog({ name: "A".repeat(129) })).toBe("errorType=UnknownError");
 	});
 
 	it("never invokes getters, enumeration, string conversion, or JSON conversion", () => {
