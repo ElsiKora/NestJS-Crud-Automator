@@ -1,3 +1,13 @@
+# [7.1.0](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v7.0.2...v7.1.0) (2027-01-02)
+
+### Bug Fixes
+
+- **filter:** leave a column of an unknown type to the database ([fd42074](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/fd420746b6ee8e1cc78dac3fcc2a535f024913d5))
+
+### Features
+
+- **filter:** offer only the operations a column can answer ([29c8852](https://github.com/ElsiKora/NestJS-Crud-Automator/commit/29c8852a6749f360a4b9ae86ede1844147323921))
+
 ## [7.0.2](https://github.com/ElsiKora/NestJS-Crud-Automator/compare/v7.0.1...v7.0.2) (2026-12-31)
 
 ### Bug Fixes
