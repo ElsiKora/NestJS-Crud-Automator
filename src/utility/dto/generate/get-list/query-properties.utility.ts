@@ -137,11 +137,11 @@ export function DtoGenerateGetListQueryProperties<E>(
 /**
  * Lists the operations of a described kind its column can answer, when the column cannot answer all of them.
  * @param {TApiPropertyDescribeProperties} metadata - Describe metadata of the property.
- * @param {Pick<IApiEntityColumn<unknown>, "isArray" | "type"> | undefined} column - The filtered column.
+ * @param {Pick<IApiEntityColumn<unknown>, "isArray" | "managedType" | "type"> | undefined} column - The filtered column.
  * @returns {{ allowedOperations?: ReadonlyArray<EFilterOperation> }} The narrowed operations, or nothing when the whole kind applies.
  * @private
  */
-function readColumnOperations(metadata: TApiPropertyDescribeProperties, column: Pick<IApiEntityColumn<unknown>, "isArray" | "type"> | undefined): { allowedOperations?: ReadonlyArray<EFilterOperation> } {
+function readColumnOperations(metadata: TApiPropertyDescribeProperties, column: Pick<IApiEntityColumn<unknown>, "isArray" | "managedType" | "type"> | undefined): { allowedOperations?: ReadonlyArray<EFilterOperation> } {
 	const kindOperations: ReadonlyArray<EFilterOperation> = FILTER_COLUMN_OPERATION_CONSTANT.KIND_OPERATIONS[metadata.type];
 	const allowedOperations: ReadonlyArray<EFilterOperation> = column ? kindOperations.filter((operation: EFilterOperation): boolean => ApiControllerGetListQueryGetColumnOperationRefusal(operation, column) === undefined) : kindOperations;
 

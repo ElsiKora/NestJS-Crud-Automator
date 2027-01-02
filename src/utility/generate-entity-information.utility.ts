@@ -12,6 +12,14 @@ import { IsBigIntColumnType } from "@utility/is/bigint-column-type.utility";
 import { ResolveMetadataTarget } from "@utility/resolve/metadata-target.utility";
 import { DefaultNamingStrategy, getMetadataArgsStorage } from "typeorm";
 
+// Column modes whose type TypeORM takes from the driver when the decorator declares none.
+const MANAGED_COLUMN_TYPES: ReadonlyMap<string, DateConstructor | NumberConstructor> = new Map<string, DateConstructor | NumberConstructor>([
+	["createDate", Date],
+	["deleteDate", Date],
+	["updateDate", Date],
+	["version", Number],
+]);
+
 /**
  * Generates metadata information about an entity including columns, table name, and primary key
  * @param {TApiEntityReference} entity - The entity to generate information for
@@ -57,6 +65,7 @@ export function GenerateEntityInformation<E>(entity: TApiEntityReference): IApiE
 				isPrimary: Boolean(options.primary),
 				isSelected: options.select !== false,
 				...(IsBigIntColumnType(options.type) && options.array !== true && options.unsigned !== true && mode !== "virtual-property" && { isSignedBigInt: true }),
+				...(options.type === undefined && MANAGED_COLUMN_TYPES.has(mode) && { managedType: MANAGED_COLUMN_TYPES.get(mode) }),
 				metadata,
 				name: propertyName as keyof E,
 				precision: options.precision,

@@ -213,16 +213,17 @@ The current 3.x package owns this server-side route contract but does not ship a
 
 A filter offers an operation only when the property's `@ApiPropertyDescribe` kind has it and the TypeORM column can answer it. From 7.1.0 this holds for every generated list, with or without a typed filter, and for a field of a related entity such as `owner.balance`:
 
-| Column                                                                                              | Operations it does not take                                                                                              |
-| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| A column that stores no text, such as `bigint`, `decimal`, `uuid`, `enum`, `json`, a date or a time | The text searches: `cont`, `contl`, `starts`, `startsl`, `ends`, `endsl`, `eql`, `nel`, `inl`, `notinl`, `excl`, `excll` |
-| An array column (`array: true`)                                                                     | Everything but `isnull` and `notnull`                                                                                    |
+| Column                                                                                               | Operations it does not take                                                                                              |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| A column that stores no text, such as `bigint`, `decimal`, `uuid`, `enum`, `jsonb`, a date or a time | The text searches: `cont`, `contl`, `starts`, `startsl`, `ends`, `endsl`, `eql`, `nel`, `inl`, `notinl`, `excl`, `excll` |
+| A `json`, `jsonpath`, `xml` or `polygon` column                                                      | Everything but `isnull` and `notnull`, because PostgreSQL has no equality for it                                         |
+| An array column (`array: true`)                                                                      | Everything but `isnull` and `notnull`                                                                                    |
 
-A `bigint` or a `decimal` is often described as a string, because it travels as text. The database still holds a number, and PostgreSQL has no `LIKE` for it. `simple-array` and `simple-json` columns are text in the database, so they keep every operation of their kind. The rule is the same on every database. To search part of a number, store it in a text column or a generated one and describe that.
+A `bigint` or a `decimal` is often described as a string, because it travels as text. The database still holds a number, and PostgreSQL has no `LIKE` for it. `simple-array` and `simple-json` columns are text in the database, so they keep every operation of their kind. A property described as a list still takes its operand in `[values]` only, so there an operation of one value, such as `eq` or `cont`, answers `400` as before. A column whose type is not known keeps them too: a computed column without a `type`, or a relation described as a scalar. Other geometric types, such as `point` or `box`, are checked for text searches only. The rule is the same on every database. To search part of a number, store it in a text column or a generated one and describe that.
 
 The QUERY DTO and the OpenAPI document publish only the remaining operations, and a request with another one answers `400` before any SQL. A typed filter that names such an operation in `allowedOperations` stops startup, and the error names the field, the operation and the reason: `GET_LIST filter operation "cont" is incompatible with field "amount": a text search needs a text column, and its column type is "bigint"`.
 
-Before 7.1.0 these operations were published, and on PostgreSQL each of them answered `500`. On upgrade:
+Before 7.1.0 these operations were published, and on PostgreSQL they answered `500`, with two exceptions that answer `400` now: `cont`, `starts` and `ends` over a `bytea` column described as a string, and `in` and `notin` on an array column with a PostgreSQL array literal such as `tags[values]={a}`. On upgrade:
 
 - Remove the operations from `allowedOperations` where startup names them.
 - Regenerate API clients. In a list without a typed filter such a field gets an operation enum of its own in place of `EFilterOperationString`.

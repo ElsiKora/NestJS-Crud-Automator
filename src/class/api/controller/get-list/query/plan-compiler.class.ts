@@ -1027,7 +1027,7 @@ export class ApiControllerGetListQueryPlanCompiler {
 		return fingerprint;
 	}
 
-	private static createFilterField(path: string, metadata: TApiPropertyDescribeProperties, isNullable: boolean, column: Pick<IApiEntityColumn<unknown>, "isArray" | "isSignedBigInt" | "type">): IApiControllerGetListQueryPlanFilterField {
+	private static createFilterField(path: string, metadata: TApiPropertyDescribeProperties, isNullable: boolean, column: Pick<IApiEntityColumn<unknown>, "isArray" | "isSignedBigInt" | "managedType" | "type">): IApiControllerGetListQueryPlanFilterField {
 		const allowedOperations: ReadonlyArray<EFilterOperation> = Object.freeze(
 			Object.values(EFilterOperation).filter((operation: EFilterOperation): boolean => {
 				const descriptor: IApiControllerGetListQueryOperator = FILTER_OPERATOR_REGISTRY_CONSTANT.OPERATORS[operation];
@@ -1039,7 +1039,7 @@ export class ApiControllerGetListQueryPlanCompiler {
 
 		return Object.freeze({
 			allowedOperations,
-			columnType: column.type,
+			columnType: column.type ?? column.managedType,
 			...(column.isArray && { isArrayColumn: true }),
 			// An array column that is never null has no operation left.
 			isEnabled: allowedOperations.length > 0,
