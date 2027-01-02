@@ -6,9 +6,11 @@ import type { TApiPropertyDescribeProperties } from "@type/decorator/api/propert
 
 export interface IApiControllerGetListQueryPlanFilterField {
 	allowedOperations: ReadonlyArray<EFilterOperation>;
-	/** TypeORM type of the filtered column, as `IApiEntityColumn.type` holds it; a value of a signed 64-bit integer column is checked for that range. */
+	/** TypeORM type of the filtered column, as `IApiEntityColumn.type` holds it; a value of a signed 64-bit integer column is checked for that range, and a text search needs a type that stores text. */
 	columnType?: unknown;
 	defaultCondition?: IApiControllerGetListQueryPlanCondition;
+	/** Whether the column is an array, which only takes the operations without a value. */
+	isArrayColumn?: boolean;
 	isEnabled: boolean;
 	isNullable: boolean;
 	/** Whether the column stores one signed 64-bit integer, so its values held as text compare as numbers. */

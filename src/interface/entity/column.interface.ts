@@ -3,6 +3,8 @@ import type { TTypeOrmRelationMetadataArguments } from "@type/utility/typeorm";
 import type { ColumnType } from "typeorm";
 
 export interface IApiEntityColumn<E> {
+	/** Whether each row stores an array of values in the column (`array: true`), which PostgreSQL compares as a whole. */
+	isArray?: boolean;
 	isPrimary: boolean;
 	/** False for a column TypeORM leaves out of every query unless asked (`select: false`); unset for a relation property. */
 	isSelected?: boolean;

@@ -53,6 +53,7 @@ export function GenerateEntityInformation<E>(entity: TApiEntityReference): IApiE
 			const metadata: Record<string, unknown> | undefined = storage.getMetadata(metadataTarget, propertyName);
 
 			return {
+				...(options.array === true && { isArray: true }),
 				isPrimary: Boolean(options.primary),
 				isSelected: options.select !== false,
 				...(IsBigIntColumnType(options.type) && options.array !== true && options.unsigned !== true && mode !== "virtual-property" && { isSignedBigInt: true }),

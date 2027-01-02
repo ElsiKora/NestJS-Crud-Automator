@@ -45,6 +45,7 @@ import { EApiControllerGetListQueryFilterMissingBehavior, EApiControllerGetListQ
 import { EFilterOperand, EFilterOperation, EFilterOrderDirection } from "@enum/filter";
 import { EManualDtoPropertyMetadataDecorator } from "@enum/utility/manual-dto-property-metadata-decorator.enum";
 import { ApiControllerGetListIsHiddenColumn } from "@utility/api/controller/get-list/is-hidden-column.utility";
+import { ApiControllerGetListQueryGetColumnOperationRefusal } from "@utility/api/controller/get-list/query/get-column-operation-refusal.utility";
 import { ApiControllerGetListQueryIsOperationCompatible } from "@utility/api/controller/get-list/query/is-operation-compatible.utility";
 import { ApiControllerGetListQueryResolveCursorOrderFields } from "@utility/api/controller/get-list/query/resolve-cursor-order-fields.utility";
 import { ApiControllerGetListResponsePublishedFields } from "@utility/api/controller/get-list/response-published-fields.utility";
@@ -489,7 +490,10 @@ export class ApiControllerGetListQueryPlanCompiler {
 			}
 
 			if (!ApiControllerGetListQueryIsOperationCompatible(rawOperation, field)) {
-				throw ErrorException(`GET_LIST filter operation "${rawOperation}" is incompatible with field "${field.path}"`);
+				const refusal: string | undefined = ApiControllerGetListQueryGetColumnOperationRefusal(rawOperation, { isArray: field.isArrayColumn, type: field.columnType });
+				const message: string = `GET_LIST filter operation "${rawOperation}" is incompatible with field "${field.path}"`;
+
+				throw ErrorException(refusal === undefined ? message : `${message}: ${refusal}`);
 			}
 
 			if (!operations.includes(rawOperation)) {
@@ -1023,12 +1027,12 @@ export class ApiControllerGetListQueryPlanCompiler {
 		return fingerprint;
 	}
 
-	private static createFilterField(path: string, metadata: TApiPropertyDescribeProperties, isNullable: boolean, column: Pick<IApiEntityColumn<unknown>, "isSignedBigInt" | "type">): IApiControllerGetListQueryPlanFilterField {
+	private static createFilterField(path: string, metadata: TApiPropertyDescribeProperties, isNullable: boolean, column: Pick<IApiEntityColumn<unknown>, "isArray" | "isSignedBigInt" | "type">): IApiControllerGetListQueryPlanFilterField {
 		const allowedOperations: ReadonlyArray<EFilterOperation> = Object.freeze(
 			Object.values(EFilterOperation).filter((operation: EFilterOperation): boolean => {
 				const descriptor: IApiControllerGetListQueryOperator = FILTER_OPERATOR_REGISTRY_CONSTANT.OPERATORS[operation];
 
-				return descriptor.kinds.includes(metadata.type) && (descriptor.operand !== EFilterOperand.NONE || isNullable);
+				return descriptor.kinds.includes(metadata.type) && (descriptor.operand !== EFilterOperand.NONE || isNullable) && ApiControllerGetListQueryGetColumnOperationRefusal(operation, column) === undefined;
 			}),
 		);
 		const planMetadata: Readonly<TApiPropertyDescribeProperties> = this.createPlanMetadata(metadata);
@@ -1036,7 +1040,9 @@ export class ApiControllerGetListQueryPlanCompiler {
 		return Object.freeze({
 			allowedOperations,
 			columnType: column.type,
-			isEnabled: true,
+			...(column.isArray && { isArrayColumn: true }),
+			// An array column that is never null has no operation left.
+			isEnabled: allowedOperations.length > 0,
 			isNullable,
 			...(column.isSignedBigInt && { isSignedBigIntColumn: true }),
 			metadata: planMetadata,

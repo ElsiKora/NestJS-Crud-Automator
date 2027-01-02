@@ -7,9 +7,11 @@ import type { TApiPropertyDescribeProperties } from "@type/decorator/api/propert
 
 import { PROPERTY_DESCRIBE_DECORATOR_API_CONSTANT } from "@constant/decorator/api";
 import { GET_LIST_QUERY_DTO_FACTORY_CONSTANT } from "@constant/factory-dto-get-list-query.constant";
+import { FILTER_COLUMN_OPERATION_CONSTANT } from "@constant/filter";
 import { EApiDtoType, EApiPropertyDescribeType, EApiRouteType } from "@enum/decorator/api";
 import { ApiControllerGetListIsHiddenColumn } from "@utility/api/controller/get-list/is-hidden-column.utility";
 import { ApiControllerGetListIsToOneRelation } from "@utility/api/controller/get-list/is-to-one-relation.utility";
+import { ApiControllerGetListQueryGetColumnOperationRefusal } from "@utility/api/controller/get-list/query/get-column-operation-refusal.utility";
 import { DtoIsPropertyShouldBeMarked } from "@utility/dto/is/property/should-be-marked.utility";
 import { ErrorException } from "@utility/error/exception.utility";
 import { GenerateEntityInformation } from "@utility/generate-entity-information.utility";
@@ -18,6 +20,7 @@ import { GenerateRelationEntityInformation } from "@utility/generate-relation-en
 /**
  * Resolves metadata-backed GET_LIST filter properties for legacy or normalized-plan DTO generation.
  * A legacy filter leaves out columns the list response hides; a typed plan has already left them out.
+ * A legacy property whose column cannot answer every operation of its kind names the ones it can; any other takes the shared enum of its kind.
  * @param {IApiEntity<E>} entityMetadata - Root entity metadata.
  * @param {Array<{isPrimary: boolean; metadata: TApiPropertyDescribeProperties; name: keyof E}>} markedProperties - Legacy metadata-visible root properties.
  * @param {Type<CanActivate>} currentGuard - Active route guard used by legacy visibility checks.
@@ -89,6 +92,10 @@ export function DtoGenerateGetListQueryProperties<E>(
 
 		if (property.metadata.type !== EApiPropertyDescribeType.RELATION) {
 			queryFilterProperties.push({
+				...readColumnOperations(
+					property.metadata,
+					entityMetadata.columns.find((column: IApiEntityColumn<E>): boolean => column.name === property.name),
+				),
 				entityMetadata: entityMetadata as IApiEntity<unknown>,
 				metadata: property.metadata,
 				name: property.name as string,
@@ -116,6 +123,7 @@ export function DtoGenerateGetListQueryProperties<E>(
 			if (ApiControllerGetListIsHiddenColumn(entityMetadata, `${property.name as string}.${relationPropertyName}`, currentGuard)) continue;
 
 			queryFilterProperties.push({
+				...readColumnOperations(relationPropertyMetadata, relationProperty),
 				entityMetadata: relationEntityMetadata,
 				metadata: relationPropertyMetadata,
 				name: `${property.name as string}.${relationPropertyName}`,
@@ -124,4 +132,18 @@ export function DtoGenerateGetListQueryProperties<E>(
 	}
 
 	return queryFilterProperties;
+}
+
+/**
+ * Lists the operations of a described kind its column can answer, when the column cannot answer all of them.
+ * @param {TApiPropertyDescribeProperties} metadata - Describe metadata of the property.
+ * @param {Pick<IApiEntityColumn<unknown>, "isArray" | "type"> | undefined} column - The filtered column.
+ * @returns {{ allowedOperations?: ReadonlyArray<EFilterOperation> }} The narrowed operations, or nothing when the whole kind applies.
+ * @private
+ */
+function readColumnOperations(metadata: TApiPropertyDescribeProperties, column: Pick<IApiEntityColumn<unknown>, "isArray" | "type"> | undefined): { allowedOperations?: ReadonlyArray<EFilterOperation> } {
+	const kindOperations: ReadonlyArray<EFilterOperation> = FILTER_COLUMN_OPERATION_CONSTANT.KIND_OPERATIONS[metadata.type];
+	const allowedOperations: ReadonlyArray<EFilterOperation> = column ? kindOperations.filter((operation: EFilterOperation): boolean => ApiControllerGetListQueryGetColumnOperationRefusal(operation, column) === undefined) : kindOperations;
+
+	return allowedOperations.length === kindOperations.length ? {} : { allowedOperations };
 }

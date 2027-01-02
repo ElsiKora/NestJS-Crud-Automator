@@ -263,6 +263,8 @@ Do not point a placeholder at a column the entity does not have: from 5.4.0 star
 
 Do not list `gt`, `gte`, `lt`, `lte` or `between` for a `BIGINT_STRING` property unless its TypeORM column is `bigint` or `int8` (from 6.1.0): over `varchar`, `numeric`, `decimal`, an unsigned or array `bigint`, or a `@VirtualColumn` the route fails at bootstrap. A `defaultCondition` or `relationConditions` value of such an operation must be canonical decimal text too, or the route fails at bootstrap. List them in `allowedOperations` of a typed filter field; an untyped route and an inherited field keep the string operations. Send the value as canonical decimal text, never as a JavaScript number, which loses digits above 2^53.
 
+Do not list `cont`, `starts`, `ends`, `eql`, `nel`, `inl`, `notinl` or their kin for a property whose column stores no text, such as a `bigint` or `decimal` described as a string, nor any operation but `isnull` and `notnull` for an `array: true` column: from 7.1.0 the route fails at bootstrap. Do not expect a list without a typed filter to offer them either.
+
 ## IAM Deny Scope
 
 Do not assume a resource-conditioned Deny blocks the whole request. Generated routes evaluate IAM before loading the row, so a Deny whose `resource.*` keys compile is a row exclusion: the list omits those rows and GET/UPDATE/DELETE answer `404`, not `403`. Only Deny statements without `resource.*` keys, non-compilable ones, `resource.*` Deny on CREATE, and an UPDATE whose body moves the row into the excluded state return `403`.
