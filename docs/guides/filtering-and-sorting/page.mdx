@@ -219,15 +219,15 @@ A filter offers an operation only when the property's `@ApiPropertyDescribe` kin
 | A `json`, `jsonpath`, `xml` or `polygon` column                                                      | Everything but `isnull` and `notnull`, because PostgreSQL has no equality for it                                         |
 | An array column (`array: true`)                                                                      | Everything but `isnull` and `notnull`                                                                                    |
 
-A `bigint` or a `decimal` is often described as a string, because it travels as text. The database still holds a number, and PostgreSQL has no `LIKE` for it. `simple-array` and `simple-json` columns are text in the database, so they keep every operation of their kind. A property described as a list still takes its operand in `[values]` only, so there an operation of one value, such as `eq` or `cont`, answers `400` as before. A column whose type is not known keeps them too: a computed column without a `type`, or a relation described as a scalar. Other geometric types, such as `point` or `box`, are checked for text searches only. The rule is the same on every database. To search part of a number, store it in a text column or a generated one and describe that.
+A `bigint` or a `decimal` is often described as a string, because it travels as text. The database still holds a number, and PostgreSQL has no `LIKE` for it. `simple-array` and `simple-json` columns are text in the database, so they keep every operation of their kind. A property described as a list still takes its operand in `[values]` only, so there an operation of one value, such as `eq` or `cont`, answers `400` as before. A column whose type is not known keeps them too: a computed column without a `type`, a view column, or a relation described as a scalar. Other geometric types, such as `point` or `box`, are checked for text searches only. The rule is the same on every database. To search part of a number, store it in a text column or a generated one and describe that.
 
 The QUERY DTO and the OpenAPI document publish only the remaining operations, and a request with another one answers `400` before any SQL. A typed filter that names such an operation in `allowedOperations` stops startup, and the error names the field, the operation and the reason: `GET_LIST filter operation "cont" is incompatible with field "amount": a text search needs a text column, and its column type is "bigint"`.
 
-Before 7.1.0 these operations were published, and on PostgreSQL they answered `500`, with two exceptions that answer `400` now: `cont`, `starts` and `ends` over a `bytea` column described as a string, and `in` and `notin` on an array column with a PostgreSQL array literal such as `tags[values]={a}`. On upgrade:
+Before 7.1.0 these operations were published, and on PostgreSQL they answered `500`, with two exceptions that answer `400` now: `cont`, `starts` and `ends` over a `bytea` column described as a string, and a comparison of an array column with a PostgreSQL array literal such as `{a}`: `in` and `notin`, and also `eq` and `ne` when the column is described as a single value. On upgrade:
 
 - Remove the operations from `allowedOperations` where startup names them.
-- Regenerate API clients. In a list without a typed filter such a field gets an operation enum of its own in place of `EFilterOperationString`.
-- On SQLite and MySQL a text search over a number used to work, and now answers `400`.
+- Regenerate API clients. The `[operator]` enum of such a field gets shorter.
+- On SQLite and MySQL a text search over a number, a UUID, a date or an enum used to work, as could a comparison with a `json` column. They now answer `400`.
 - A cursor issued before the upgrade by a list with such a field may answer `400 CURSOR_NOT_VALID` once; start again from the first page.
 
 ### String Operations
